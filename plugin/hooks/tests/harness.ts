@@ -25,6 +25,13 @@ export type World = {
 	callDecision: 'allow' | 'deny'
 	// Set to make every tool call come back as an error result (a rejected dialog does).
 	toolError: string | null
+	// What a tool call answers with, when not the plain 'ran'.
+	toolResult: unknown
+	// The ids the mod ended with TaskStop, and those the engine refuses to end.
+	stoppedTasks: string[]
+	taskStopErrors: string[]
+	// Set to make $.turn.abort reject.
+	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
 	mcpError: string | null
 	mcpReplies: string[]
@@ -98,6 +105,10 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		checkDecision: 'allow',
 		callDecision: 'allow',
 		toolError: null,
+		toolResult: 'ran',
+		stoppedTasks: [],
+		taskStopErrors: [],
+		abortError: null,
 		mcpError: null,
 		mcpReplies: [],
 		sent: [],
@@ -153,11 +164,17 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('turn.start', (_$, e) => ({ turnId: e.turnId }))
 	on('turn.complete', (_$, e) => ({ text: e.answer }))
 	on('tool.call', async (_$, e) => {
+		if (e.tool === 'TaskStop') {
+			const id = String(e.task_id)
+			if (w.taskStopErrors.includes(id)) return { result: `No task found with ID: ${id}`, isError: true as const }
+			w.stoppedTasks.push(id)
+			return { result: `Successfully stopped task: ${id}` }
+		}
 		w.toolInputs.push({ ...e })
 		// A test holding a call open sets toolGate and resolves it to let the call finish.
 		if (w.toolGate !== null) await w.toolGate
 		if (w.toolError !== null) return { result: w.toolError, isError: true as const }
-		return { result: 'ran' }
+		return { result: w.toolResult as string }
 	})
 	// The kit raises tool.check for each $.tool.call too, with the call's
 	// tool_use_id. checkDecision answers only the mod's own query (no
@@ -174,6 +191,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		return { text: e.text }
 	})
 	on('turn.abort', (_$, e) => {
+		if (w.abortError !== null) return { deny: w.abortError }
 		w.aborted.push(e.turnId)
 		return { value: undefined }
 	})
