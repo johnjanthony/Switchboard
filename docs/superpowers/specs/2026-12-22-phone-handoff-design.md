@@ -61,6 +61,19 @@ Claude Win   I've taken over. Carrying on with <next step>.
 
 **When something goes wrong.** If the session was not cleared, or the new one has not reported within 60 s, John gets a message saying so, with the next-session prompt in it. Nothing is lost: the summary is in the conversation and the old transcript is on disk for `/resume`. "Handing off..." ends by itself after 30 minutes, also with a message.
 
+## As built
+
+- **A message already waiting now answers a question.** Found live: in away mode the request could arrive just before the agent asked John something, and then waited behind that question. A waiting phone message, a handoff request included, is now returned as the question's answer, and the question is not sent. This holds for every phone message.
+- **Stop until the last moment.** The mod looks at the inbox once more before the clear, and a Stop then cancels the handoff. A cancelled or failed one can be asked for again at once.
+- A turn that ends in an API error, such as a full context, is still handed off.
+- A turn that slips in between the summary and the clear is passed on to the fresh session as something the summary leaves out.
+- Peers' messages the old session had not read are unread for the fresh one too.
+- After a service restart in the middle of a switch that then also fails, the 60 s notice is not sent; the fresh session joins the conversation by itself.
+- The mod keeps the summary and the next step itself, so a service restart in the middle loses nothing; the server keeps only the next step, for its notice.
+- A phone message that arrives with the `hand_off` call goes to the fresh session, not the one being cleared.
+- In the conversation's info popover the agent's name, its model and the buttons now have a line each.
+- **Live, 2026-12-22, away mode on:** Windows sessions and one in WSL, approved and not approved, one with a phone message sent during the switch, which the fresh session acted on, and one through the phone app's own button on the emulator while a question was open. The fresh session took over 5 to 11 s after the request. Not checked: the desktop app, and a real ticket handoff through cerebro.
+
 ## Approaches considered
 
 - **Clear in place (picked).** Same terminal, same thread, no new tab. Terminal sessions only until the desktop app is checked.

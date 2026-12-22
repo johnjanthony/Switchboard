@@ -254,6 +254,7 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 | `/session_end` | POST | The mod's `session.end`: `{session_id, reason}`; runs `handle_session_end`, which marks the member dormant (§2.2); the route then closes the session's approvals (§6.1). Always 200. | Gated; rate-limited |
 | `/sessions` | GET | The session roster as JSON, with `cli_session_id` redacted to an 8-char prefix. | Gated |
 | `/sessions/{sid}/inbox` | GET | The mod's 2 s poll and the session's liveness heartbeat (§6, §10.6): `{notices, stop, away, pending_ask, control}`, popping the queued notices and a stop under 30 s old, with `away` and `pending_ask` read fresh; `control` is an unconfirmed model or effort pick, repeated until confirmed (§10.8). An unknown session's poll creates its record (source `poll`), with no notices and no stop. Its access-log lines are filtered out. | Gated |
+| `/sessions/{sid}/succeed` | POST | `{from}`: the mod of a handed-off session claims the old session's conversation for the new id (§10.9). 404 when there is none. | Gated; rate-limited |
 | `/sessions/{sid}/stop` | POST | Queues a stop for what the session is running, delivered by its next inbox poll. The phone and Operator write `stop_commands/` instead (§10.8). | Gated; rate-limited |
 | `/sessions/{sid}/telemetry` | POST | The mod's telemetry report (§10.5): context, rate limits, model, effort, title and the phone pick in force, validated field by field. Always 200. | Gated; rate-limited |
 | `/sessions/{sid}/commands` | POST | The slash commands the session's agent can run (§10.7), written to `session_commands/<sid>`. 404 for a session with no live record, 400 malformed, 503 when the write fails; the mod retries after the next turn. | Gated; rate-limited |
@@ -547,6 +548,7 @@ combine_commands/<push_id>/     # phone → server, or server-internal
 
 session_control_commands/<push_id>/  # phone → server (model and effort pick, §10.8)
 stop_commands/<push_id>/       # phone, Operator → server ({session_id, issued_at}, §10.8)
+handoff_commands/<push_id>/    # phone, Operator → server ({session_id, issued_at}, §10.9)
   session_id
   model                         (catalog id; absent = the session's own)
   effort                        (tier; absent = the session's own)
@@ -651,6 +653,8 @@ sessions/<cli_session_id>/      # the SessionRegistry roster; source for Android
   control_request              {id, model, effort, requested_at} | null  # accepted, not confirmed yet; hydrated
   background_agents            int | null   # subagents running now, as the mod reports them; null = a mod that cannot stop them
   stop_pending                 bool         # a stop the session has not taken yet; never hydrated
+  can_hand_off                 bool         # the session can clear itself for a fresh one, as its mod reports it (§10.9)
+  handoff_requested_at         (iso-8601 str | null) # a handoff under way
 
 session_commands/<cli_session_id>/   # server → phone (§10.7); deleted alongside the session record on prune
   commands[]                    [{name, description, argument_hint?}]
@@ -736,6 +740,10 @@ The mod reports the commands a session's agent can run (`$.command.list()` joine
 A pick from the phone's session detail sheet or Page B info popover is checked by `server/session_control.py`, held on the record as `control_request`, and carried by each inbox poll until the mod's telemetry names its id; after 10 minutes it is dropped with a notice. The mod applies it to every main-loop request at `turn.step`, so nothing is saved and it takes effect mid-turn. It ends with the process, at `/clear`, when the desk runs `/model` or `/effort` or the session's own model changes, and when its first turn fails. Design and as-built: `docs/superpowers/specs/2026-12-22-session-model-effort-controls-design.md`.
 
 **Stop.** The same two places on the phone, and Operator's session row, offer Stop while the session is `active` or `awaiting_agent` or has background agents, with one confirming tap. The server refuses a stop for a session that is gone, one on a mod that never reported `background_agents`, and one pressed more than 60 s ago (the other commands stay good for 10 minutes; a late stop could end work John started since). An accepted stop waits in memory for the next inbox poll and is dropped with a notice after 30 s. The mod aborts the turn, ends the command it was running and the session's subagents with `TaskStop`, drops the subagents' wake-ups, and tells the agent with its next prompt. Commands the agent backgrounded itself continue.
+
+### 10.9 Handing a session off
+
+**Hand off**, beside Stop, asks a terminal session to save its notes and let a fresh one take over the same terminal and the same conversation. The request goes to that session's agent alone. It runs its handoff routine and ends with the `hand_off` tool: a summary, the first step for the fresh session, and whether John has already approved that step. The summary is posted to the conversation. Once the turn ends the mod clears the session, which goes on under a new session id, reports that id (`POST /sessions/{new}/succeed`), and submits the fresh session's first prompt. The fresh session carries on when the step was approved and asks John first when it was not. It keeps the old one's sender name, waiting messages and open questions. A clear that fails, a fresh session that does not report within 60 s, and a handoff not finished within 30 minutes are each told to John, the first two with the next-session prompt. An ordinary `/clear` still ends the member. Design and as-built: `docs/superpowers/specs/2026-12-22-phone-handoff-design.md`.
 
 ## 11. Hydration and restart-survival
 
