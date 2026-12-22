@@ -35,6 +35,8 @@ fun SessionDetailSheet(
 	onOpenConversation: (String) -> Unit,
 	onResume: (() -> Unit)?,
 	onChangeModel: (() -> Unit)? = null,
+	stopping: Boolean = false,
+	onStop: (() -> Unit)? = null,
 ) {
 	val sheetState = rememberModalBottomSheetState()
 
@@ -64,7 +66,10 @@ fun SessionDetailSheet(
 				)
 			}
 
-			DetailRow("State", rec.state + (rec.stateDetail?.let { " · $it" } ?: ""))
+			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+				DetailRow("State", if (stopping) "Stopping..." else rec.state + (rec.stateDetail?.let { " · $it" } ?: ""), Modifier.weight(1f))
+				if (!stopping && onStop != null) TextButton(onClick = onStop) { Text("Stop") }
+			}
 			DetailRow("Provenance", rec.lastTransitionSource ?: "-")
 			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
 				DetailRow("Model", if (rec.controlRequest != null) "Switching..." else sessionModelDetail(rec), Modifier.weight(1f))

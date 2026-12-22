@@ -216,6 +216,10 @@ data class RegistrySession(
 	@get:PropertyName("control_model") @set:PropertyName("control_model") var controlModel: String? = null,
 	@get:PropertyName("control_effort") @set:PropertyName("control_effort") var controlEffort: String? = null,
 	@get:PropertyName("control_request") @set:PropertyName("control_request") var controlRequest: ControlRequest? = null,
+	// Subagents running now; null when the session's mod is too old to report them or to stop anything.
+	@get:PropertyName("background_agents") @set:PropertyName("background_agents") var backgroundAgents: Int? = null,
+	// A stop the session has not taken yet.
+	@get:PropertyName("stop_pending") @set:PropertyName("stop_pending") var stopPending: Boolean = false,
 )
 
 @IgnoreExtraProperties

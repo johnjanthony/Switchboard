@@ -17,6 +17,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.SessionStopPolicy
 import io.github.johnjanthony.switchboard.ringForMember
 import io.github.johnjanthony.switchboard.network.ConversationRow
 import io.github.johnjanthony.switchboard.network.RegistrySession
@@ -33,6 +34,7 @@ fun TabInfoPopover(
 	onToggleAway: () -> Unit,
 	canChangeModel: (RegistrySession?) -> Boolean = { false },
 	onChangeModel: (RegistrySession) -> Unit = {},
+	onStop: (RegistrySession) -> Unit = {},
 ) {
 	AlertDialog(
 		onDismissRequest = onDismiss,
@@ -64,6 +66,11 @@ fun TabInfoPopover(
 							ModelChip(session, modifier = Modifier.padding(horizontal = 8.dp))
 							if (session != null && canChangeModel(session)) {
 								TextButton(onClick = { onChangeModel(session) }) { Text("Change") }
+							}
+							if (session?.stopPending == true) {
+								Text("Stopping...", style = MaterialTheme.typography.bodySmall)
+							} else if (session != null && SessionStopPolicy.canStop(session)) {
+								TextButton(onClick = { onStop(session) }) { Text("Stop") }
 							}
 							val ring = ringForMember(member, rings)
 							if (ring != null) {

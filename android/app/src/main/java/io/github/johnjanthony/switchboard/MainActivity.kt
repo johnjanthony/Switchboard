@@ -64,6 +64,7 @@ import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
 import io.github.johnjanthony.switchboard.ui.SessionControlSheet
+import io.github.johnjanthony.switchboard.ui.StopSessionDialog
 import io.github.johnjanthony.switchboard.ui.SessionDetailSheet
 import io.github.johnjanthony.switchboard.ui.SessionsBoardScreen
 import io.github.johnjanthony.switchboard.ui.SpawnResumeDialog
@@ -157,6 +158,9 @@ private fun SwitchboardNavHost(
 	// Task 11: the resume-target sheet, shared by the board's long-press menu and the
 	// detail sheet's Resume button.
 	var controlSheetSession by remember {
+		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
+	}
+	var stopDialogSession by remember {
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
 	var resumeSheetSession by remember {
@@ -351,6 +355,7 @@ private fun SwitchboardNavHost(
 					onToggleAway = { viewModel.requestAwayModeToggle(null, !awayActive) },
 					canChangeModel = { SessionControlPolicy.canChange(it, spawnOptions) },
 					onChangeModel = { controlSheetSession = it; infoOpen = false },
+					onStop = { stopDialogSession = it },
 				)
 			}
 		}
@@ -451,6 +456,19 @@ private fun SwitchboardNavHost(
 			onChangeModel = if (SessionControlPolicy.canChange(registrySessions[rec.cliSessionId], spawnOptions)) {
 				{ controlSheetSession = registrySessions[rec.cliSessionId] ?: rec; detailSession = null }
 			} else null,
+			stopping = registrySessions[rec.cliSessionId]?.stopPending == true,
+			onStop = registrySessions[rec.cliSessionId]?.takeIf { SessionStopPolicy.canStop(it) }?.let { live -> { stopDialogSession = live } },
+		)
+	}
+
+	stopDialogSession?.let { rec ->
+		StopSessionDialog(
+			rec = rec,
+			onDismiss = { stopDialogSession = null },
+			onStop = {
+				viewModel.stopSession(rec.cliSessionId)
+				stopDialogSession = null
+			},
 		)
 	}
 
