@@ -29,6 +29,7 @@ data class Pending(
 	val cancelled: Boolean = false,
 	val msgId: String? = null,
 	val suggestions: List<String>? = null,
+	val cliSessionId: String? = null,
 )
 
 const val AGENT_STATUS_RECENCY_MS = 30L * 60L * 1000L  // 30 minutes

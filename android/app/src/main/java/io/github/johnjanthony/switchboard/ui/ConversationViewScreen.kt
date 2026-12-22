@@ -17,7 +17,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -29,12 +28,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -55,6 +54,8 @@ import io.github.johnjanthony.switchboard.AwayModePillChip
 import io.github.johnjanthony.switchboard.PendingSendPolicy
 import io.github.johnjanthony.switchboard.QueuedCommand
 import io.github.johnjanthony.switchboard.SeenSend
+import io.github.johnjanthony.switchboard.SlashCommand
+import io.github.johnjanthony.switchboard.SlashCommandPolicy
 import io.github.johnjanthony.switchboard.network.ConversationRow
 import io.github.johnjanthony.switchboard.network.Pending
 
@@ -81,6 +82,8 @@ fun ConversationViewScreen(
 	onWithdrawPendingSend: (key: String) -> Unit = {},
 	onRetryPendingSend: (key: String, text: String) -> Unit = { _, _ -> },
 	onDismissPendingSend: (key: String) -> Unit = {},
+	commands: List<SlashCommand> = emptyList(),
+	onCommandSession: (sessionId: String?) -> Unit = {},
 ) {
 	val messages = row.messages
 	val currentPending = row.pendingQuestions
@@ -119,6 +122,10 @@ fun ConversationViewScreen(
 			selectedRequestId = null
 		}
 	}
+
+	val commandSession = SlashCommandPolicy.sessionFor(activePending[selectedRequestId], row.members)
+	LaunchedEffect(commandSession) { onCommandSession(commandSession) }
+	DisposableEffect(Unit) { onDispose { onCommandSession(null) } }
 
 	androidx.compose.runtime.LaunchedEffect(scrollToMessageId, messages.size, pendingSends.size) {
 		val targetId = scrollToMessageId
@@ -185,6 +192,7 @@ fun ConversationViewScreen(
 			if (selected != null) {
 				ReplyInputBar(
 					pending = selected,
+					commands = commands,
 					onSubmit = { text ->
 						onSubmitReply(selected.sender, text, selected.requestId)
 						// Optimistically clear selection if more remain
@@ -209,10 +217,10 @@ fun ConversationViewScreen(
 							)
 						}
 					}
-					MessageInputBar(text = messageDraft, onTextChange = { messageDraft = it }, onSubmit = onSendMessage)
+					MessageInputBar(text = messageDraft, commands = commands, onTextChange = { messageDraft = it }, onSubmit = onSendMessage)
 				}
 			} else if (row.state == "active") {
-				MessageInputBar(text = messageDraft, onTextChange = { messageDraft = it }, onSubmit = onSendMessage)
+				MessageInputBar(text = messageDraft, commands = commands, onTextChange = { messageDraft = it }, onSubmit = onSendMessage)
 			}
 		},
 	) { padding ->
@@ -348,6 +356,7 @@ private fun PredecessorBanner(title: String, onClick: () -> Unit) {
 @Composable
 private fun ReplyInputBar(
 	pending: Pending,
+	commands: List<SlashCommand>,
 	onSubmit: (String) -> Unit,
 ) {
 	var text by remember(pending.requestId) { mutableStateOf("") }
@@ -367,15 +376,7 @@ private fun ReplyInputBar(
 					)
 				}
 			}
-			Row(verticalAlignment = Alignment.CenterVertically) {
-				OutlinedTextField(
-					value = text,
-					onValueChange = { text = it },
-					modifier = Modifier.weight(1f),
-					placeholder = { Text("Reply to ${pending.sender}…") },
-					maxLines = 4,
-					shape = RoundedCornerShape(24.dp),
-				)
+			SlashCommandField(text, { text = it }, "Reply to ${pending.sender}…", commands) {
 				Spacer(Modifier.width(8.dp))
 				IconButton(onClick = { if (text.isNotBlank()) { onSubmit(text); text = "" } }) {
 					Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
@@ -389,18 +390,10 @@ private fun ReplyInputBar(
 // branches when a pending question arrives, and bar-local state was discarded with
 // the branch, silently losing whatever was being typed.
 @Composable
-private fun MessageInputBar(text: String, onTextChange: (String) -> Unit, onSubmit: (String) -> Unit) {
+private fun MessageInputBar(text: String, commands: List<SlashCommand>, onTextChange: (String) -> Unit, onSubmit: (String) -> Unit) {
 	Surface(tonalElevation = 2.dp) {
 		Column(modifier = Modifier.fillMaxWidth().padding(8.dp)) {
-			Row(verticalAlignment = Alignment.CenterVertically) {
-				OutlinedTextField(
-					value = text,
-					onValueChange = onTextChange,
-					modifier = Modifier.weight(1f),
-					placeholder = { Text("Message the agents...") },
-					maxLines = 4,
-					shape = RoundedCornerShape(24.dp),
-				)
+			SlashCommandField(text, onTextChange, "Message the agents...", commands) {
 				Spacer(Modifier.width(8.dp))
 				IconButton(onClick = { if (text.isNotBlank()) { onSubmit(text); onTextChange("") } }) {
 					Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")

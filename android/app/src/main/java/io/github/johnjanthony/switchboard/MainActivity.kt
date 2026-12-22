@@ -137,6 +137,7 @@ private fun SwitchboardNavHost(
 	val projectMru by viewModel.projectMru.collectAsState()
 	val activeConversations by viewModel.activeConversations.collectAsState()
 	val wslAvailable by viewModel.wslAvailable.collectAsState()
+	val sessionCommands by viewModel.sessionCommands.collectAsState()
 	val spawnOptions by viewModel.spawnOptions.collectAsState()
 	val widgetRings by viewModel.widgetRings.collectAsState()
 	val widgetQuota by viewModel.widgetQuota.collectAsState()
@@ -328,6 +329,8 @@ private fun SwitchboardNavHost(
 				onWithdrawPendingSend = { key -> viewModel.withdrawQueuedMessage(key) },
 				onRetryPendingSend = { key, text -> viewModel.retryMessage(convId, key, text) },
 				onDismissPendingSend = { key -> viewModel.dismissUndelivered(key) },
+				commands = sessionCommands,
+				onCommandSession = { viewModel.watchSessionCommands(it) },
 			)
 			if (infoOpen) {
 				TabInfoPopover(

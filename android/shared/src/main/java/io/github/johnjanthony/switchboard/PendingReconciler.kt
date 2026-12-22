@@ -32,6 +32,7 @@ fun pendingFromNode(
 	cancelled: Boolean,
 	msgId: String?,
 	suggestions: List<String>?,
+	cliSessionId: String? = null,
 ): Pending? {
 	if (sender == null || questionText == null) return null
 	return Pending(
@@ -41,5 +42,6 @@ fun pendingFromNode(
 		cancelled = cancelled,
 		msgId = msgId,
 		suggestions = suggestions,
+		cliSessionId = cliSessionId,
 	)
 }

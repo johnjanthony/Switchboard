@@ -105,6 +105,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	private val _spawnOptions = MutableStateFlow<SpawnOptions?>(null)
 	val spawnOptions: StateFlow<SpawnOptions?> = _spawnOptions.asStateFlow()
 
+	// The commands offered in the open conversation's reply box, and the session they belong to.
+	private val _sessionCommands = MutableStateFlow<List<SlashCommand>>(emptyList())
+	val sessionCommands: StateFlow<List<SlashCommand>> = _sessionCommands.asStateFlow()
+	private var commandSession: String? = null
+	private var commandListener: ValueEventListener? = null
+
 	private val _widgetRings = MutableStateFlow<Map<String, WidgetRing>>(emptyMap())
 	val widgetRings: StateFlow<Map<String, WidgetRing>> = _widgetRings.asStateFlow()
 
@@ -196,6 +202,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	override fun onCleared() {
 		super.onCleared()
 		subscriptions.dispose()
+		watchSessionCommands(null)
 		// Detach the dynamic per-conversation message listeners.
 		for ((convId, listener) in conversationMessageListeners) {
 			database.getReference("messages/$convId").removeEventListener(listener)
@@ -379,6 +386,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		}
 		ref.addValueEventListener(listener)
 		subscriptions.add { ref.removeEventListener(listener) }
+	}
+
+	/**
+	 * Listen to session_commands/<sessionId>, one session at a time: the lists are too
+	 * large to load for every session. Null stops listening.
+	 */
+	fun watchSessionCommands(sessionId: String?) {
+		if (sessionId == commandSession) return
+		commandListener?.let { database.getReference("session_commands/$commandSession").removeEventListener(it) }
+		commandListener = null
+		commandSession = sessionId
+		_sessionCommands.value = emptyList()
+		if (sessionId == null) return
+		val listener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) {
+				_sessionCommands.value = snapshot.child("commands").children.mapNotNull { node ->
+					val entry = node.value as? Map<*, *> ?: return@mapNotNull null
+					val name = entry["name"] as? String ?: return@mapNotNull null
+					SlashCommand(name, entry["description"] as? String ?: "", entry["argument_hint"] as? String)
+				}
+			}
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "session_commands listener cancelled ($sessionId): $error")
+			}
+		}
+		commandListener = listener
+		database.getReference("session_commands/$sessionId").addValueEventListener(listener)
 	}
 
 	private fun startMessageCommandListeners() {
@@ -715,6 +749,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 						msgId = child.child("msgId").getValue(String::class.java),
 						suggestions = child.child("suggestions").getValue(object :
 							com.google.firebase.database.GenericTypeIndicator<List<String>>() {}),
+						cliSessionId = child.child("cliSessionId").getValue(String::class.java),
 					)
 					if (p != null) parsed[requestId] = p
 				}
