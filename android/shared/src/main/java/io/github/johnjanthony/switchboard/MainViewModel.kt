@@ -978,6 +978,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		writeReporting(database.getReference("stop_commands").push(), record, "stop session")
 	}
 
+	/** Ask a session to save its notes and let a fresh one take over its terminal and conversation. */
+	fun handOffSession(sessionId: String) {
+		val record = mapOf("session_id" to sessionId, "issued_at" to nowIso())
+		writeReporting(database.getReference("handoff_commands").push(), record, "hand off session")
+	}
+
 	/** Acknowledge a session's current state (e.g. dismiss a stale/ended badge on the board). */
 	fun ackSession(sessionId: String) {
 		writeReporting(database.getReference("session_acks/$sessionId"), nowIso(), "ack session")

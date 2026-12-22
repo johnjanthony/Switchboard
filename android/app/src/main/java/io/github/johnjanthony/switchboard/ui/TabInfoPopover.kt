@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.SessionHandoffPolicy
 import io.github.johnjanthony.switchboard.SessionStopPolicy
 import io.github.johnjanthony.switchboard.ringForMember
 import io.github.johnjanthony.switchboard.network.ConversationRow
@@ -34,6 +35,7 @@ fun TabInfoPopover(
 	canChangeModel: (RegistrySession?) -> Boolean = { false },
 	onChangeModel: (RegistrySession) -> Unit = {},
 	onStop: (RegistrySession) -> Unit = {},
+	onHandOff: (RegistrySession) -> Unit = {},
 ) {
 	AlertDialog(
 		onDismissRequest = onDismiss,
@@ -71,6 +73,14 @@ fun TabInfoPopover(
 									Spacer(Modifier.weight(1f))
 									if (canChangeModel(session)) {
 										TextButton(onClick = { onChangeModel(session) }) { Text("Change") }
+									}
+								}
+								Row(verticalAlignment = Alignment.CenterVertically) {
+									Spacer(Modifier.weight(1f))
+									if (SessionHandoffPolicy.isHandingOff(session)) {
+										Text("Handing off...", style = MaterialTheme.typography.bodySmall)
+									} else if (SessionHandoffPolicy.canHandOff(session)) {
+										TextButton(onClick = { onHandOff(session) }) { Text("Hand off") }
 									}
 									if (session.stopPending) {
 										Text("Stopping...", style = MaterialTheme.typography.bodySmall)

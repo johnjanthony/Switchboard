@@ -220,6 +220,9 @@ data class RegistrySession(
 	@get:PropertyName("background_agents") @set:PropertyName("background_agents") var backgroundAgents: Int? = null,
 	// A stop the session has not taken yet.
 	@get:PropertyName("stop_pending") @set:PropertyName("stop_pending") var stopPending: Boolean = false,
+	// Whether the session can hand its conversation to a fresh one, and when a handoff under way was asked for.
+	@get:PropertyName("can_hand_off") @set:PropertyName("can_hand_off") var canHandOff: Boolean = false,
+	@get:PropertyName("handoff_requested_at") @set:PropertyName("handoff_requested_at") var handoffRequestedAt: String? = null,
 )
 
 @IgnoreExtraProperties

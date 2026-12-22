@@ -64,6 +64,7 @@ import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
 import io.github.johnjanthony.switchboard.ui.SessionControlSheet
+import io.github.johnjanthony.switchboard.ui.HandOffDialog
 import io.github.johnjanthony.switchboard.ui.StopSessionDialog
 import io.github.johnjanthony.switchboard.ui.SessionDetailSheet
 import io.github.johnjanthony.switchboard.ui.SessionsBoardScreen
@@ -161,6 +162,9 @@ private fun SwitchboardNavHost(
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
 	var stopDialogSession by remember {
+		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
+	}
+	var handOffDialogSession by remember {
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
 	var resumeSheetSession by remember {
@@ -356,6 +360,7 @@ private fun SwitchboardNavHost(
 					canChangeModel = { SessionControlPolicy.canChange(it, spawnOptions) },
 					onChangeModel = { controlSheetSession = it; infoOpen = false },
 					onStop = { stopDialogSession = it },
+					onHandOff = { handOffDialogSession = it },
 				)
 			}
 		}
@@ -462,6 +467,19 @@ private fun SwitchboardNavHost(
 			onStop = if (SessionStopPolicy.canStop(rec)) {
 				{ stopDialogSession = rec }
 			} else null,
+			onHandOff = if (SessionHandoffPolicy.canHandOff(rec)) {
+				{ handOffDialogSession = rec }
+			} else null,
+		)
+	}
+
+	handOffDialogSession?.let { rec ->
+		HandOffDialog(
+			onDismiss = { handOffDialogSession = null },
+			onHandOff = {
+				viewModel.handOffSession(rec.cliSessionId)
+				handOffDialogSession = null
+			},
 		)
 	}
 

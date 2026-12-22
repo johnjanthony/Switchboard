@@ -16,6 +16,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.SessionHandoffPolicy
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import io.github.johnjanthony.switchboard.sessionBoardLabel
 import io.github.johnjanthony.switchboard.sessionModelDetail
@@ -37,6 +38,7 @@ fun SessionDetailSheet(
 	onChangeModel: (() -> Unit)? = null,
 	stopping: Boolean = false,
 	onStop: (() -> Unit)? = null,
+	onHandOff: (() -> Unit)? = null,
 ) {
 	val sheetState = rememberModalBottomSheetState()
 
@@ -67,7 +69,7 @@ fun SessionDetailSheet(
 			}
 
 			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-				DetailRow("State", if (stopping) "Stopping..." else rec.state + (rec.stateDetail?.let { " · $it" } ?: ""), Modifier.weight(1f))
+				DetailRow("State", if (stopping) "Stopping..." else if (SessionHandoffPolicy.isHandingOff(rec)) "Handing off..." else rec.state + (rec.stateDetail?.let { " · $it" } ?: ""), Modifier.weight(1f))
 				if (!stopping && onStop != null) TextButton(onClick = onStop) { Text("Stop") }
 			}
 			DetailRow("Provenance", rec.lastTransitionSource ?: "-")
@@ -89,6 +91,9 @@ fun SessionDetailSheet(
 				modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
 				horizontalArrangement = Arrangement.End,
 			) {
+				if (onHandOff != null) {
+					TextButton(onClick = onHandOff) { Text("Hand off") }
+				}
 				if (rec.conversationId != null) {
 					TextButton(onClick = { onOpenConversation(rec.conversationId!!) }) {
 						Text("Open conversation")
