@@ -13,7 +13,7 @@ import io.github.johnjanthony.switchboard.network.RegistrySession
 @Composable
 fun ModelChip(rec: RegistrySession?, modifier: Modifier = Modifier) {
 	if (rec == null) return
-	val label = rec.modelLabel
+	val label = if (rec.controlRequest != null) "Switching..." else rec.modelLabel
 	if (label.isNullOrBlank()) return
 	Text(
 		text = label,

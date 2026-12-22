@@ -63,6 +63,7 @@ import io.github.johnjanthony.switchboard.ui.MarkdownViewerScreen
 import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
+import io.github.johnjanthony.switchboard.ui.SessionControlSheet
 import io.github.johnjanthony.switchboard.ui.SessionDetailSheet
 import io.github.johnjanthony.switchboard.ui.SessionsBoardScreen
 import io.github.johnjanthony.switchboard.ui.SpawnResumeDialog
@@ -155,6 +156,9 @@ private fun SwitchboardNavHost(
 	}
 	// Task 11: the resume-target sheet, shared by the board's long-press menu and the
 	// detail sheet's Resume button.
+	var controlSheetSession by remember {
+		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
+	}
 	var resumeSheetSession by remember {
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
@@ -345,6 +349,8 @@ private fun SwitchboardNavHost(
 						else viewModel.hideConversation(convId)
 					},
 					onToggleAway = { viewModel.requestAwayModeToggle(null, !awayActive) },
+					canChangeModel = { SessionControlPolicy.canChange(it, spawnOptions) },
+					onChangeModel = { controlSheetSession = it; infoOpen = false },
 				)
 			}
 		}
@@ -442,6 +448,21 @@ private fun SwitchboardNavHost(
 			onResume = if (isSessionResumable(rec)) {
 				{ resumeSheetSession = rec; detailSession = null }
 			} else null,
+			onChangeModel = if (SessionControlPolicy.canChange(registrySessions[rec.cliSessionId], spawnOptions)) {
+				{ controlSheetSession = registrySessions[rec.cliSessionId] ?: rec; detailSession = null }
+			} else null,
+		)
+	}
+
+	controlSheetSession?.let { rec ->
+		SessionControlSheet(
+			rec = rec,
+			options = spawnOptions,
+			onDismiss = { controlSheetSession = null },
+			onApply = { model, effort ->
+				viewModel.controlSession(rec.cliSessionId, model, effort)
+				controlSheetSession = null
+			},
 		)
 	}
 

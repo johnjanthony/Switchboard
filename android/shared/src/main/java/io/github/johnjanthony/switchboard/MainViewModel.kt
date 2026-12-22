@@ -964,6 +964,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
 	// --- Session registry board command writers (convening chunk 4) ---
 
+	/** Change a running session's model and effort; null means the session's own. */
+	fun controlSession(sessionId: String, model: String?, effort: String?) {
+		val record = mutableMapOf<String, Any>("session_id" to sessionId, "issued_at" to nowIso())
+		if (model != null) record["model"] = model
+		if (effort != null) record["effort"] = effort
+		writeReporting(database.getReference("session_control_commands").push(), record, "change model")
+	}
+
 	/** Acknowledge a session's current state (e.g. dismiss a stale/ended badge on the board). */
 	fun ackSession(sessionId: String) {
 		writeReporting(database.getReference("session_acks/$sessionId"), nowIso(), "ack session")

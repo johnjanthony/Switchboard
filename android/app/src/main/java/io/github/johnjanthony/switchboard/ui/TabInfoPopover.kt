@@ -31,6 +31,8 @@ fun TabInfoPopover(
 	onDismiss: () -> Unit,
 	onToggleHidden: () -> Unit,
 	onToggleAway: () -> Unit,
+	canChangeModel: (RegistrySession?) -> Boolean = { false },
+	onChangeModel: (RegistrySession) -> Unit = {},
 ) {
 	AlertDialog(
 		onDismissRequest = onDismiss,
@@ -58,7 +60,11 @@ fun TabInfoPopover(
 								overflow = TextOverflow.Ellipsis,
 								modifier = Modifier.weight(1f),
 							)
-							ModelChip(sessions[member.cliSessionId], modifier = Modifier.padding(horizontal = 8.dp))
+							val session = sessions[member.cliSessionId]
+							ModelChip(session, modifier = Modifier.padding(horizontal = 8.dp))
+							if (session != null && canChangeModel(session)) {
+								TextButton(onClick = { onChangeModel(session) }) { Text("Change") }
+							}
 							val ring = ringForMember(member, rings)
 							if (ring != null) {
 								ContextBadge(pct = ring.pct)

@@ -34,6 +34,7 @@ fun SessionDetailSheet(
 	onDismiss: () -> Unit,
 	onOpenConversation: (String) -> Unit,
 	onResume: (() -> Unit)?,
+	onChangeModel: (() -> Unit)? = null,
 ) {
 	val sheetState = rememberModalBottomSheetState()
 
@@ -65,7 +66,10 @@ fun SessionDetailSheet(
 
 			DetailRow("State", rec.state + (rec.stateDetail?.let { " · $it" } ?: ""))
 			DetailRow("Provenance", rec.lastTransitionSource ?: "-")
-			DetailRow("Model", sessionModelDetail(rec))
+			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+				DetailRow("Model", if (rec.controlRequest != null) "Switching..." else sessionModelDetail(rec), Modifier.weight(1f))
+				if (onChangeModel != null) TextButton(onClick = onChangeModel) { Text("Change") }
+			}
 			DetailRow("Context", rec.contextPct?.let { "${(it * 100).roundToInt()}%" } ?: "-")
 			DetailRow("Path", rec.cwd)
 			DetailRow("Surface", rec.surface)
@@ -94,8 +98,8 @@ fun SessionDetailSheet(
 }
 
 @Composable
-private fun DetailRow(label: String, value: String, monospace: Boolean = false) {
-	Row(modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)) {
+private fun DetailRow(label: String, value: String, modifier: Modifier = Modifier, monospace: Boolean = false) {
+	Row(modifier = modifier.fillMaxWidth().padding(vertical = 2.dp)) {
 		Text(
 			text = "$label: ",
 			style = MaterialTheme.typography.bodySmall,

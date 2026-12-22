@@ -210,6 +210,18 @@ data class RegistrySession(
 	// Resolved by the server (server/model_label.py): observed model + effort, else the spawn pick.
 	@get:PropertyName("model_label") @set:PropertyName("model_label") var modelLabel: String? = null,
 	@get:PropertyName("model_source") @set:PropertyName("model_source") var modelSource: String? = null,
+	// The phone's model and effort pick (server/session_control.py): whether the session can take
+	// one, the one in force, and one the session has not picked up yet.
+	@get:PropertyName("control_supported") @set:PropertyName("control_supported") var controlSupported: Boolean = false,
+	@get:PropertyName("control_model") @set:PropertyName("control_model") var controlModel: String? = null,
+	@get:PropertyName("control_effort") @set:PropertyName("control_effort") var controlEffort: String? = null,
+	@get:PropertyName("control_request") @set:PropertyName("control_request") var controlRequest: ControlRequest? = null,
+)
+
+@IgnoreExtraProperties
+data class ControlRequest(
+	@get:PropertyName("model") @set:PropertyName("model") var model: String? = null,
+	@get:PropertyName("effort") @set:PropertyName("effort") var effort: String? = null,
 )
 
 // --- Spawn model/effort catalog: mirrors the server-published spawn_options/ node.
