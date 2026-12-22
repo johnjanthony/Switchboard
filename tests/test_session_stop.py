@@ -158,3 +158,15 @@ async def test_the_sweep_tells_the_phone_a_stop_was_not_picked_up():
 	backend = MagicMock(send_text=AsyncMock())
 	await _session_sweep_once(reg, lost_after_seconds=900, poll_lost_after_seconds=90, retention_hours=72, backend=backend)
 	backend.send_text.assert_awaited_once_with("Not stopped: Fix the parser did not pick up the stop within 30 seconds.")
+
+
+def test_a_cancelled_wait_does_not_wake_a_session_whose_turn_already_ended():
+	reg = _reg()
+	reg.upsert_from_hook("S1", event="PreToolUse", state="awaiting_human")
+	assert reg.get("S1").state == "awaiting_human"
+	reg.mark_wait_cancelled("S1")
+	assert reg.get("S1").state == "active"
+	# A stop, or Esc, ends the turn first; the cancel of its question comes after.
+	reg.upsert_from_hook("S1", event="Stop", state="idle")
+	reg.mark_wait_cancelled("S1")
+	assert reg.get("S1").state == "idle"

@@ -569,9 +569,11 @@ class SessionRegistry:
 
 	def mark_wait_cancelled(self, cli_session_id: str) -> None:
 		"""John cancelled the blocking tool call from the CLI; without this the
-		roster shows a stale awaiting_* chip until the next hook event."""
+		roster shows a stale awaiting_* chip until the next hook event. The cancel
+		can also come after the turn's own end (Esc, or a stop), which has already
+		set the state and which no hook event follows."""
 		rec = self._records.get(cli_session_id)
-		if rec is None:
+		if rec is None or rec.state not in SWEEP_EXEMPT_STATES:
 			return
 		rec.state = "active"
 		rec.state_detail = "wait-cancelled"
