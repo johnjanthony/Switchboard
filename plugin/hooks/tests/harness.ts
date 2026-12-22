@@ -36,6 +36,8 @@ export type World = {
 	// Commands the mod ran itself; a clear goes on under the next session id unless refused.
 	commandsRun: string[]
 	clearRefused: boolean
+	// Runs while a clear is under way, before the session id changes.
+	onClear: (() => Promise<void>) | null
 	// The status the server answers a successor's report with.
 	succeedStatus: number
 	// Set to make $.turn.abort reject.
@@ -119,6 +121,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		agents: [],
 		commandsRun: [],
 		clearRefused: false,
+		onClear: null,
 		succeedStatus: 200,
 		abortError: null,
 		mcpError: null,
@@ -249,8 +252,9 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		return { value: { status: w.inboxStatus, ok, headers: {}, text: w.inboxRaw ?? JSON.stringify(answer) } }
 	})
 	on('session.measure', (_$, e) => ({ changed: e.changed }))
-	on('command.run', (_$, e) => {
+	on('command.run', async (_$, e) => {
 		w.commandsRun.push(e.command)
+		if (e.command === 'clear') await w.onClear?.()
 		if (e.command === 'clear' && !w.clearRefused) w.sessionId = `S${Number(w.sessionId.slice(1)) + 1}`
 		return { text: `ran ${e.command}` }
 	})

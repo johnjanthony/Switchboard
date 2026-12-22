@@ -392,7 +392,7 @@ function startPoller($: EngineInterface): void {
 }
 
 async function tick($: EngineInterface): Promise<void> {
-	if (isPolling) return
+	if (isPolling || isSwitching) return
 	const now = await $.clock.now()
 	if (now < resumeAt) return
 	isPolling = true
@@ -414,7 +414,8 @@ async function tick($: EngineInterface): Promise<void> {
 }
 
 async function holdNotices($: EngineInterface, notices: readonly string[]): Promise<void> {
-	if (notices.length > 0) await update($, held, list => [...list, ...notices])
+	if (isSwitching) arrivedMeanwhile.push(...notices)
+	else if (notices.length > 0) await update($, held, list => [...list, ...notices])
 }
 
 async function absorb($: EngineInterface, answer: InboxAnswer): Promise<void> {
@@ -573,28 +574,66 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 let canClear = false
 // An accepted hand_off whose turn has not ended yet.
 let handoff: Handoff | null = null
-// From the clear to the first prompt: a phone message must not start a turn ahead of it.
+// From the end of that turn to the fresh session's first prompt. Nothing is polled
+// or delivered meanwhile, so no phone message starts a turn ahead of that prompt.
 let isSwitching = false
+// Phone messages that still arrived meanwhile, kept out of $.state, which the clear resets.
+let arrivedMeanwhile: string[] = []
+// Prompts the old session still answered after its summary was written.
+let lateTurns: string[] = []
 
-const REPORT_ATTEMPTS = 8
+const REPORT_ATTEMPTS = 30
 
 async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
 	const from = await $.session.id()
-	const messages = await takeHeld($)
-	isSwitching = true
+	let isCleared = false
+	let messages: string[] = []
 	try {
+		// A poll under way may hold a message or a stop: let it land first.
+		for (let waited = 0; isPolling && waited < 40; waited += 1) await $.clock.sleep(50)
+		if (await isStoppedMeanwhile($, from)) {
+			await endWork($, null)
+			await leaveStopNote($)
+			await backOut($, from, HANDOFF_CANCELLED)
+			return
+		}
+		messages = await takeHeld($)
 		await $.command.run({ command: 'clear' })
 		const to = await $.session.id()
 		if (to === from) throw new Error('the session was not cleared')
+		isCleared = true
+		await update($, busy, () => true)
 		const isLinked = await reportSuccessor($, from, to)
-		if (!(await submitPrompt($, successorPrompt(h, { isAway: lastAway, isLinked, messages }), []))) throw new Error('its first prompt was refused')
+		messages = [...messages, ...arrivedMeanwhile.splice(0)]
+		if (!(await submitPrompt($, successorPrompt(h, { isAway: lastAway, isLinked, messages, lateTurns }), []))) throw new Error('its first prompt was refused')
 	} catch (error) {
-		await update($, held, list => [...messages, ...list])
-		await setIdle($)
-		await tellJohn($, handoffFailedText(h, error instanceof Error ? error.message : String(error)))
+		arrivedMeanwhile.unshift(...messages)
+		await backOut($, from, handoffFailedText(h, error instanceof Error ? error.message : String(error), isCleared))
 	} finally {
 		isSwitching = false
+		lateTurns = []
+		await holdNotices($, arrivedMeanwhile.splice(0))
 	}
+}
+
+// The last look at the inbox before the clear: a Stop pressed since the last poll,
+// and the messages the fresh session should start with.
+async function isStoppedMeanwhile($: EngineInterface, sessionId: string): Promise<boolean> {
+	try {
+		const answer = await fetchInbox($, sessionId)
+		lastAway = answer.away
+		await holdNotices($, answer.notices)
+		if (answer.stop) return true
+	} catch (error) {
+		$.ui.log(`switchboard: handing off without a last look at the inbox: ${String(error)}`, { to: 'debug' })
+	}
+	return stopDue
+}
+
+async function backOut($: EngineInterface, sessionId: string, message: string): Promise<void> {
+	postTelemetry($, sessionId, { handoff_cancelled: true })
+	await setIdle($)
+	await tellJohn($, message)
 }
 
 // Retried, since a service restart takes some seconds. False when the server has
@@ -691,21 +730,28 @@ async function askFromPhone($: EngineInterface, questions: readonly AskQuestion[
 	return { result: { questions, answers } }
 }
 
+// Reads the inbox from inside a turn's tool call. A stop then runs from a timer: it
+// aborts the turn the caller's hook runs in, and that hook's `$` calls with it.
+async function readInboxInTurn($: EngineInterface): Promise<InboxAnswer> {
+	const answer = await fetchInbox($, await $.session.id())
+	if (answer.stop) $.clock.after(0, () => void stopSession($))
+	await absorb($, { ...answer, stop: false })
+	return answer
+}
+
 // undefined: run the dialog in the terminal as usual (at the desk, or away
 // mode unreadable).
 async function answerIfAway($: EngineInterface, questions: readonly AskQuestion[], signal: AbortSignal): Promise<ToolCallResult | undefined> {
 	let away: boolean
 	try {
-		const answer = await fetchInbox($, await $.session.id())
-		// From a timer: the stop aborts the turn this hook runs in, and its `$` calls with it.
-		if (answer.stop) $.clock.after(0, () => void stopSession($))
-		await absorb($, { ...answer, stop: false })
-		away = answer.away
+		away = (await readInboxInTurn($)).away
 	} catch (error) {
 		$.ui.log(`switchboard: could not read away mode, so AskUserQuestion runs in the terminal: ${String(error)}`, { to: 'debug' })
 		return undefined
 	}
-	return away ? askFromPhone($, questions, signal) : undefined
+	if (!away) return undefined
+	const waiting = await takeHeld($)
+	return waiting.length > 0 ? { deny: overtakenText(waiting) } : askFromPhone($, questions, signal)
 }
 
 // -- send_document_human from WSL ----------------------------------------------
@@ -847,6 +893,7 @@ export const register: Register = on => {
 			if (!(await read($, busy))) postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
 			return { drop: 'John stopped this agent' }
 		}
+		if (isSwitching && !isOwnSubmit(e.origin)) lateTurns.push(e.text)
 		// A prompt from anywhere but this mod is new input.
 		if (!isOwnSubmit(e.origin)) await update($, redirects, () => 0)
 		const items = [...(await takeStopNote($)), ...(await takeHeld($))]
@@ -865,9 +912,10 @@ export const register: Register = on => {
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', ...preToolState(tool, input as Record<string, unknown>) })
 		let call = SWITCHBOARD_TOOL.test(tool) ? ({ ...e, cli_session_id: sessionId, cwd } as typeof e) : e
 		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, next.signal) : undefined
-		if (agentId === undefined && !own && lastAway && isBlockingAsk(tool, input as Record<string, unknown>)) {
+		if (agentId === undefined && !own && isBlockingAsk(tool, input as Record<string, unknown>)) {
 			// Held messages ride a tool result, and this one comes only when John replies.
-			const waiting = await takeHeld($)
+			await readInboxInTurn($).catch((error: unknown) => $.ui.log(`switchboard: asking without a look at the inbox: ${String(error)}`, { to: 'debug' }))
+			const waiting = lastAway ? await takeHeld($) : []
 			if (waiting.length > 0) answered = { result: overtakenText(waiting) }
 		}
 		const docPath = (input as Record<string, unknown>).path
@@ -936,13 +984,18 @@ export const register: Register = on => {
 		void reportCommands($)
 		const due = handoff
 		handoff = null
-		if (due !== null && e.reason === 'answer') {
-			// Still busy, so nothing is delivered to the session about to be cleared. From
-			// a timer: the engine refuses a command run inside a hook the turn waits on.
+		if (due !== null && e.reason !== 'aborted') {
+			// From a timer: the engine refuses a command run inside a hook the turn waits on.
+			isSwitching = true
 			$.clock.after(0, () => void switchOver($, due))
 			return next(e)
 		}
-		if (due !== null) void tellJohn($, HANDOFF_CANCELLED)
+		// A turn that slipped in ahead of the clear: the switch goes on.
+		if (isSwitching) return next(e)
+		if (due !== null) {
+			postTelemetry($, await $.session.id(), { handoff_cancelled: true })
+			void tellJohn($, HANDOFF_CANCELLED)
+		}
 		if (e.reason === 'answer') await checkTurnEnd($)
 		else await setIdle($)
 		return next(e)

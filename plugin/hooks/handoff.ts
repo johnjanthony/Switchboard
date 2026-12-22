@@ -39,7 +39,7 @@ export function acceptedHandoff(input: Readonly<Record<string, unknown>>, ran: u
 
 // Never starts with the next prompt itself: the engine refuses a submitted text
 // that starts with a slash, and a ticket's take line does.
-export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boolean; messages: readonly string[] }): string {
+export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boolean; messages: readonly string[]; lateTurns: readonly string[] }): string {
 	const tell = at.isAway ? 'with notify_human' : 'here'
 	const ask = at.isAway ? 'with ask_human' : 'here'
 	const go = h.approved
@@ -50,12 +50,16 @@ export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boo
 		'You are taking over from an earlier session in this terminal, which John asked to hand off. All you know of it is written here.',
 		at.isLinked ? thread : `${thread} Call join_conversation with ref "${h.conversationId}" first, since the server could not link you to it.`,
 		`Its summary:\n\n${h.summary}`,
+		...(at.lateTurns.length > 0 ? [`After writing that summary, the old session also got and answered this, which the summary leaves out:\n\n${at.lateTurns.join('\n\n')}`] : []),
 		`What to do first:\n\n${h.nextPrompt}`,
 		go,
 		...(at.messages.length > 0 ? [`John wrote this while you were being set up. Act on it first:\n\n${at.messages.join('\n\n')}`] : []),
 	].join('\n\n')
 }
 
-export function handoffFailedText(h: Handoff, why: string): string {
-	return `The handoff did not work (${why}), so this is still the same session. To start the fresh one yourself, give it the summary above and this:\n\n${h.nextPrompt}`
+export function handoffFailedText(h: Handoff, why: string, isCleared: boolean): string {
+	const what = isCleared
+		? `The session was cleared for the handoff, but the fresh one did not start (${why}). To start it, send it`
+		: `The handoff did not work (${why}), so this is still the same session. To start a fresh one yourself, give it`
+	return `${what} the summary above and this:\n\n${h.nextPrompt}`
 }

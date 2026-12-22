@@ -190,7 +190,7 @@ test('a message already waiting answers a question instead of waiting behind it'
 	const w = world(on)
 	await startSession($, w)
 	await $.turn.start({ text: '', turnId: 'T1' })
-	w.inbox.push({ notices: [HI], away: true })
+	w.inbox.push({ notices: [HI], away: true }, { away: true })
 	await w.clock.advance(2000)
 	const ran = await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
 	expect(w.toolInputs).toEqual([])
@@ -198,6 +198,27 @@ test('a message already waiting answers a question instead of waiting behind it'
 	expect(String(ran.result)).toContain('was not sent')
 	await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
 	expect(w.toolInputs).toHaveLength(1)
+})
+
+test('a message still at the server is fetched before a question goes out', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: '', turnId: 'T1' })
+	w.inbox.push({ notices: [HI], away: true })
+	const ran = await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
+	expect(String(ran.result)).toContain(HI)
+	expect(w.toolInputs).toEqual([])
+})
+
+test('a waiting message also overtakes an AskUserQuestion bound for the phone', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: '', turnId: 'T1' })
+	w.inbox.push({ notices: [HI], away: true })
+	const questions = [{ question: 'Which one?', header: 'Pick', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }], multiSelect: false }]
+	const ran = await $.tool.call({ tool: 'AskUserQuestion', questions } as Parameters<typeof $.tool.call>[0])
+	expect(String(ran.deny ?? ran.result)).toContain(HI)
+	expect(w.mcpCalls).toEqual([])
 })
 
 test('a background question, a subagent\'s and one at the desk go out as before', async ($, on) => {
@@ -209,7 +230,7 @@ test('a background question, a subagent\'s and one at the desk go out as before'
 	await $.tool.call({ ...ASK, agentId: 'A1' } as Parameters<typeof $.tool.call>[0])
 	await $.tool.call({ ...ASK, background: true } as Parameters<typeof $.tool.call>[0])
 	expect(w.toolInputs).toHaveLength(2)
-	w.inbox.push({ notices: [HI], away: false })
+	w.inbox.push({ notices: [HI], away: false }, { away: false })
 	await w.clock.advance(2000)
 	await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
 	expect(w.toolInputs).toHaveLength(3)

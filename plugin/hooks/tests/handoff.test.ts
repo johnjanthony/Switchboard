@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'claude-code/testing'
 
 import type { Handoff } from '../handoff'
-import { acceptedHandoff, HAND_OFF_TOOL, successorPrompt } from '../handoff'
+import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, successorPrompt } from '../handoff'
 import type { World } from './harness'
 import { postsTo, startSession, world } from './harness'
 
@@ -11,16 +11,21 @@ const INPUT = { sender: 'Claude Win', summary: 'Done: the "parser".\nLeft: tests
 const OK = JSON.stringify({ result: JSON.stringify({ status: 'ok', conversation_id: 'conv-1', next: 'End your turn now.' }) })
 const H: Handoff = { sender: 'Claude Win', summary: INPUT.summary, nextPrompt: INPUT.next_prompt, approved: true, conversationId: 'conv-1' }
 
+const AWAY = { isAway: true, isLinked: true, messages: [], lateTurns: [] }
+
 async function handOff($: $, w: World, input: Record<string, unknown> = INPUT, answer: unknown = OK): Promise<void> {
 	await $.turn.start({ text: '', turnId: 'T1' })
 	w.toolResult = answer
 	await $.tool.call({ tool: HAND_OFF_TOOL, ...input } as Parameters<typeof $.tool.call>[0])
 }
 
-async function end($: $, w: World, reason: 'answer' | 'aborted' = 'answer'): Promise<void> {
+async function end($: $, w: World, reason: 'answer' | 'aborted' | 'error' = 'answer'): Promise<void> {
 	await $.turn.complete({ answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId: 'T1', reason })
-	await w.clock.advance(1)
-	await w.clock.settle()
+	// The switch is a chain of engine calls, each settling on its own.
+	for (let i = 0; i < 8; i += 1) {
+		await w.clock.advance(1)
+		await w.clock.settle()
+	}
 }
 
 async function poll(w: World, answer: Record<string, unknown> = {}): Promise<void> {
@@ -29,6 +34,7 @@ async function poll(w: World, answer: Record<string, unknown> = {}): Promise<voi
 	await w.clock.settle()
 }
 
+const cancels = (w: World) => postsTo(w, '/sessions/S1/telemetry').filter(s => s.body?.handoff_cancelled === true).length
 const reports = (w: World) => postsTo(w, '/succeed').map(s => [s.url.split('/sessions/')[1], s.body])
 
 describe('the pure parts', () => {
@@ -41,12 +47,12 @@ describe('the pure parts', () => {
 	})
 
 	test('the first prompt never starts with a slash, and says whether to go ahead', () => {
-		const away = successorPrompt(H, { isAway: true, isLinked: true, messages: [] })
+		const away = successorPrompt(H, AWAY)
 		expect(away.startsWith('/')).toBe(false)
 		for (const part of [H.summary, H.nextPrompt, 'sender "Claude Win"', 'already approved', 'notify_human']) expect(away).toContain(part)
-		const ask = successorPrompt({ ...H, approved: false }, { isAway: true, isLinked: true, messages: [HI] })
+		const ask = successorPrompt({ ...H, approved: false }, { ...AWAY, messages: [HI] })
 		for (const part of ['has not approved', 'ask_human', 'change nothing', HI]) expect(ask).toContain(part)
-		const desk = successorPrompt({ ...H, approved: false }, { isAway: false, isLinked: false, messages: [] })
+		const desk = successorPrompt({ ...H, approved: false }, { ...AWAY, isAway: false, isLinked: false })
 		expect(desk).not.toContain('ask_human')
 		expect(desk).toContain('join_conversation with ref "conv-1"')
 		expect(away).not.toContain('join_conversation')
@@ -59,10 +65,11 @@ test('a handed-off session clears itself after its turn and starts the fresh one
 	await poll(w, { away: true })
 	await handOff($, w)
 	expect(w.commandsRun).toEqual([])
+	w.inbox.push({ away: true })
 	await end($, w)
 	expect(w.commandsRun).toEqual(['clear'])
 	expect(reports(w)).toEqual([['S2/succeed', { from: 'S1' }]])
-	expect(w.prompts.map(p => p.text)).toEqual([successorPrompt(H, { isAway: true, isLinked: true, messages: [] })])
+	expect(w.prompts.map(p => p.text)).toEqual([successorPrompt(H, AWAY)])
 })
 
 test('a refused hand_off, and an ordinary turn, clear nothing', async ($, on) => {
@@ -80,7 +87,8 @@ test('a turn John stopped after hand_off is not handed off, now or later', async
 	await handOff($, w)
 	await end($, w, 'aborted')
 	expect(w.commandsRun).toEqual([])
-	expect(w.mcpCalls.map(c => c.args.message)).toEqual(['The handoff was cancelled when the turn was stopped. This is still the same session.'])
+	expect(w.mcpCalls.map(c => c.args.message)).toEqual([HANDOFF_CANCELLED])
+	expect(cancels(w)).toBe(1)
 	await $.turn.start({ text: '', turnId: 'T1' })
 	await end($, w)
 	expect(w.commandsRun).toEqual([])
@@ -123,6 +131,8 @@ test('a session that was not cleared stays as it was, and John gets the prompt',
 	await end($, w)
 	expect(reports(w)).toEqual([])
 	expect(String(w.mcpCalls[0]?.args.message)).toContain(H.nextPrompt)
+	expect(String(w.mcpCalls[0]?.args.message)).toContain('still the same session')
+	expect(cancels(w)).toBe(1)
 	await poll(w)
 	expect(w.prompts.map(p => p.text)).toEqual([HI])
 })
@@ -136,7 +146,7 @@ test('the report is retried while the server restarts', async ($, on) => {
 	expect(w.prompts).toEqual([])
 	w.succeedStatus = 200
 	await w.clock.advance(2000)
-	await w.clock.settle()
+	for (let i = 0; i < 4; i += 1) await w.clock.settle()
 	expect(reports(w)).toHaveLength(2)
 	expect(w.prompts).toHaveLength(1)
 	expect(w.prompts[0]?.text).not.toContain('join_conversation')
@@ -165,4 +175,73 @@ test('a desktop session does not', async ($, on) => {
 	await $.session.attach({ clientId: 'c1' } as Parameters<typeof $.session.attach>[0])
 	await poll(w)
 	expect(postsTo(w, '/sessions/S1/telemetry').flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))).toEqual([false])
+})
+
+test('Stop pressed as the turn ends cancels the handoff', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	w.inbox.push({ stop: true, away: true })
+	await end($, w)
+	expect(w.commandsRun).toEqual([])
+	expect(cancels(w)).toBe(1)
+	expect(w.mcpCalls.map(c => c.args.message)).toEqual([HANDOFF_CANCELLED])
+	await poll(w, { notices: [HI] })
+	expect(w.prompts.map(p => p.text)).toHaveLength(1)
+	expect(w.prompts[0]?.text).toContain(HI)
+})
+
+test('a turn that ends in an API error is still handed off', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	await end($, w, 'error')
+	expect(w.commandsRun).toEqual(['clear'])
+	expect(w.prompts).toHaveLength(1)
+})
+
+test('nothing is polled while the session is being cleared, so no message is lost with its state', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	let during = -1
+	w.onClear = async () => {
+		const before = w.sent.filter(s => s.url.includes('/inbox')).length
+		w.inbox.push({ notices: [HI] })
+		await w.clock.advance(4000)
+		during = w.sent.filter(s => s.url.includes('/inbox')).length - before
+	}
+	await end($, w)
+	expect(during).toBe(0)
+	await $.turn.start({ text: '', turnId: 'T2' })
+	await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'T2', reason: 'answer' })
+	await poll(w)
+	expect(w.prompts.map(p => p.text).slice(1)).toEqual([HI])
+})
+
+test('a turn that slips in before the clear gets no redirect, and the fresh session hears of it', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w, { away: true })
+	await handOff($, w)
+	w.onClear = async () => {
+		await $.prompt.submit({ text: 'one more thing at the desk', wait: false, origin: { kind: 'composer' } })
+		await $.turn.start({ text: '', turnId: 'T9' })
+		w.inbox.unshift({ away: true })
+		await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'T9', reason: 'answer' })
+		await w.clock.settle()
+	}
+	w.inbox.push({ away: true })
+	await end($, w)
+	expect(w.prompts.map(p => p.text)).toEqual(['one more thing at the desk', successorPrompt(H, { ...AWAY, lateTurns: ['one more thing at the desk'] })])
+})
+
+test('a fresh session that does not start is told to John as such', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	w.rejectSubmit = true
+	await end($, w)
+	expect(String(w.mcpCalls[0]?.args.message)).toContain('was cleared')
+	expect(String(w.mcpCalls[0]?.args.message)).not.toContain('still the same session')
 })

@@ -33,7 +33,7 @@ export function isOwnSubmit(origin: { kind: string; name?: string } | undefined)
 	return origin !== undefined && origin.kind === 'plugin' && origin.name === 'switchboard'
 }
 
-// The answer to a question John's own message overtook (server/gateway/handlers.py words it the same).
+// The answer to a question John's own message overtook.
 export function overtakenText(messages: readonly string[]): string {
 	return ['[Your question was not sent: John wrote first. Act on this, then ask again if you still need to]', ...messages].join('\n\n')
 }
