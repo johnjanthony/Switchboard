@@ -57,7 +57,7 @@ It then reads "Stopping..." until the session has taken the stop.
 
 These values live in `$.state`, so they survive a plugin reload, and they end at `/clear`.
 
-**What the agent is told.** With its next prompt, wherever that comes from: "John pressed Stop. It ended your turn, the command it was running and your background agents. Do not resume or restart that work unless he asks. Commands you had left running in the background are still running."
+**What the agent is told.** With its next prompt, wherever that comes from: "John pressed Stop. It ended your turn, your background agents and the command you were running: that command is not running any more, whatever its result says about the background. Do not resume or restart that work unless he asks. Only commands you had started in the background yourself are still running."
 
 **Away mode.** A stopped turn gets no away-mode redirect, as today, so the session stays quiet until John sends it a message.
 
