@@ -209,7 +209,7 @@ class SessionRegistry:
 
 	def record_session_start(
 		self, cli_session_id: str, *, cwd: str, cli: str = "claude", start_source: str | None = None,
-		interactive: bool | None = None,
+		interactive: bool | None = None, reload: bool = False,
 	) -> SessionRecord:
 		from server.conversation_ops import _infer_surface
 		self._life[cli_session_id] = self._mono()
@@ -234,6 +234,8 @@ class SessionRegistry:
 		rec.control_supported = False
 		rec.control_model = None
 		rec.control_effort = None
+		if not reload:
+			rec.control_request = None
 		self._fire_mirror(rec)
 		return rec
 

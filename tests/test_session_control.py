@@ -90,6 +90,15 @@ def test_a_new_session_start_ends_the_pick():
 	assert (rec.control_supported, rec.control_model, rec.control_effort) == (False, None, None)
 
 
+def test_a_new_session_start_drops_an_unconfirmed_request_and_a_reload_keeps_it():
+	reg = _reg()
+	reg.request_control("S1", "sonnet", None)
+	reg.record_session_start("S1", cwd="C:/Work/X", reload=True)
+	assert reg.pending_control("S1") is not None
+	reg.record_session_start("S1", cwd="C:/Work/X")
+	assert reg.pending_control("S1") is None
+
+
 def test_an_unconfirmed_request_expires():
 	reg = _reg()
 	reg.request_control("S1", "sonnet", None)

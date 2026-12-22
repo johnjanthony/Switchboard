@@ -72,7 +72,7 @@ test('a repeat of a request already answered is confirmed again, never applied a
 	await poll(w, PICK)
 	await step($, OWN)
 	expect(w.requests).toEqual([OWN])
-	expect(controls(w).at(-1)).toEqual({ id: 'ctl-1', model: null, effort: null })
+	expect(controls(w)).toContainEqual({ id: 'ctl-1', model: null, effort: null })
 })
 
 test('a model switched at the desk clears the pick, however it was switched', async ($, on) => {
@@ -82,28 +82,57 @@ test('a model switched at the desk clears the pick, however it was switched', as
 	w.model = 'claude-haiku-5-5'
 	await step($, { model: 'claude-haiku-5-5', effort: 'low' })
 	expect(w.requests).toEqual([{ model: 'claude-haiku-5-5', effort: 'low' }])
-	await w.clock.settle()
+	await poll(w)
 	expect(controls(w).at(-1)).toEqual({ id: null, model: null, effort: null })
 })
 
-test('naming the session\'s own model at the desk clears the pick; a /model that changed nothing does not', async ($, on) => {
+test('running /model or /effort at the desk clears the pick, whatever came of it', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
-	await poll(w, PICK)
-	await runCommand($, 'model')
-	await step($, OWN)
-	await runCommand($, 'model', 'opus')
-	await step($, OWN)
-	expect(w.requests).toEqual([{ model: 'sonnet', effort: 'high' }, OWN])
+	for (const [i, command] of ['model', 'effort'].entries()) {
+		await poll(w, { ...PICK, id: `ctl-${i}` })
+		await step($, OWN)
+		await runCommand($, command)
+		await step($, OWN)
+	}
+	expect(w.requests.map(r => r.model)).toEqual(['sonnet', OWN.model, 'sonnet', OWN.model])
 })
 
-test('a fallback model or a turn\'s own effort does not read as a desk change', async ($, on) => {
+test('the engine\'s fallback model goes through, and the pick comes back after it', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await poll(w, PICK)
-	await step($, { model: 'claude-opus-5-5', effort: 'low' })
 	await step($, OWN)
-	expect(w.requests).toEqual([{ model: 'sonnet', effort: 'high' }, { model: 'sonnet', effort: 'high' }])
+	await step($, { model: 'claude-opus-5-5', effort: 'low' })
+	await step($, { ...OWN, effort: 'low' })
+	expect(w.requests).toEqual([{ model: 'sonnet', effort: 'high' }, { model: 'claude-opus-5-5', effort: 'low' }, { model: 'sonnet', effort: 'high' }])
+})
+
+test('a cleared pick is reported until the server answers', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w, PICK)
+	await runCommand($, 'effort', 'low')
+	const before = controls(w).length
+	w.telemetryStatus = 503
+	await poll(w)
+	w.telemetryStatus = 200
+	await poll(w)
+	await poll(w)
+	expect(controls(w).slice(before)).toEqual([{ id: null, model: null, effort: null }, { id: null, model: null, effort: null }])
+})
+
+test('a pick made while a request is being prepared is not overwritten', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w, PICK)
+	w.onModelRead = async () => {
+		w.onModelRead = null
+		await poll(w, { id: 'ctl-2', model: 'haiku', effort: 'low' })
+	}
+	await step($, OWN)
+	await step($, OWN)
+	expect(w.requests.at(-1)).toEqual({ model: 'haiku', effort: 'low' })
 })
 
 test('the chip gets the full model id once a turn has ended', async ($, on) => {
@@ -149,4 +178,7 @@ test('after /clear the new session runs on its own model and reports so', async 
 	await step($, OWN)
 	expect(w.requests).toEqual([OWN])
 	expect(controls(w, 'S2')).toEqual([{ id: null, model: null, effort: null }])
+	w.sessionId = 'S1'
+	await step($, OWN)
+	expect(w.requests.at(-1)).toEqual(OWN)
 })

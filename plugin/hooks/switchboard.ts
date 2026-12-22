@@ -279,7 +279,16 @@ function controlReport(id: string | null, p: Pick | null): Record<string, unknow
 
 async function pickFor($: EngineInterface, sessionId: string): Promise<Pick | null> {
 	const p = await read($, pick)
-	return p?.sessionId === sessionId ? p : null
+	if (p === null || p.sessionId === sessionId) return p
+	// The session was cleared or switched: its pick ends, even if it is resumed here later.
+	await replacePick($, p, null)
+	return null
+}
+
+// Writes over `p` alone: a newer pick can land while a hook awaits, and the
+// server, which has its confirmation, would not send it again.
+async function replacePick($: EngineInterface, p: Pick, to: Pick | null): Promise<void> {
+	await update($, pick, now => (now?.lastId === p.lastId && now.sessionId === p.sessionId ? to : now))
 }
 
 // The pick to put on this session's requests. A model switched at the desk since
@@ -293,8 +302,9 @@ async function activePick($: EngineInterface, sessionId: string): Promise<Pick |
 }
 
 async function dropPick($: EngineInterface, p: Pick): Promise<void> {
-	await update($, pick, () => cleared(p))
-	postTelemetry($, p.sessionId, controlReport(null, null))
+	await replacePick($, p, cleared(p))
+	// Told by the next poll, which repeats it until the server answers.
+	;(await telemetryFor($)).controlReported = false
 	await showModel($, null)
 }
 
@@ -327,6 +337,11 @@ async function reportControl($: EngineInterface): Promise<void> {
 	t.controlReported = res.ok
 }
 
+async function yieldToDesk($: EngineInterface): Promise<void> {
+	const p = await pickFor($, await $.session.id())
+	if (isActive(p)) await dropPick($, p)
+}
+
 async function judgePick($: EngineInterface, reason: string, answeredBy: string | undefined): Promise<void> {
 	const p = await pickFor($, await $.session.id())
 	if (!isActive(p)) return
@@ -335,7 +350,7 @@ async function judgePick($: EngineInterface, reason: string, answeredBy: string 
 		await dropPick($, p)
 		void tellJohn($, failedText(p))
 	} else if (after !== p) {
-		await update($, pick, () => after)
+		await replacePick($, p, after)
 		await showModel($, after)
 	}
 }
@@ -775,10 +790,12 @@ export const register: Register = on => {
 		t.freshLimits = true
 		if (e.agentId !== undefined) return yield* next(e)
 		t.ownEffort = effortLevel(e.effort)
-		const p = await activePick($, t.sessionId)
+		let p = await activePick($, t.sessionId)
+		// The engine is retrying on its fallback model: sending the pick again would undo that.
+		if (p?.model != null && p.stepModel !== null && e.model !== p.stepModel) p = null
 		noteModel($, t, p?.fullModel ?? p?.model ?? e.model, p?.effort ?? t.ownEffort)
 		if (p === null) return yield* next(e)
-		if (!p.used) await update($, pick, () => ({ ...p, used: true }))
+		if (p.stepModel === null) await replacePick($, p, { ...p, stepModel: e.model })
 		return yield* next({ ...e, model: p.model ?? e.model, effort: p.effort ?? e.effort })
 	})
 
@@ -796,20 +813,18 @@ export const register: Register = on => {
 		return ran
 	})
 
-	// A model or effort set at the desk wins over the phone's pick. Naming the
-	// session's own model changes nothing the engine can see, so it is read from the args.
+	// The desk wins over the phone's pick. The engine does not say whether a picker
+	// was cancelled or chose what the session already had, so running either command
+	// is enough.
 	on('command.run', { command: 'effort' }, async ($, e, next) => {
 		const ran = await next(e)
-		const p = await pickFor($, await $.session.id())
-		if (isActive(p)) await dropPick($, p)
+		await yieldToDesk($)
 		return ran
 	})
 
 	on('command.run', { command: 'model' }, async ($, e, next) => {
 		const ran = await next(e)
-		const p = await activePick($, await $.session.id())
-		const named = e.args.trim().toLowerCase()
-		if (p !== null && named !== '' && p.base.includes(named)) await dropPick($, p)
+		await yieldToDesk($)
 		return ran
 	})
 

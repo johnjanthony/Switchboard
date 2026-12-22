@@ -348,6 +348,7 @@ def _build_session_start_route(session_registry: SessionRegistry, logger, regist
 		interactive = body.get("interactive")
 		session_registry.record_session_start(
 			session_id, cwd=cwd, start_source=source, interactive=interactive if isinstance(interactive, bool) else None,
+			reload=body.get("reload") is True,
 		)
 		if registry is not None:
 			# The mod's session.start also fires after a hot reload inside the same

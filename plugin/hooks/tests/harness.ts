@@ -59,6 +59,10 @@ export type World = {
 	invalidated: string[]
 	// What $.session.model() answers: the session's own model.
 	model: string
+	// Runs inside the next $.session.model() call, before it answers.
+	onModelRead: (() => Promise<void>) | null
+	// The status the server answers a telemetry post with.
+	telemetryStatus: number
 	// The model and effort of each request that reached the engine.
 	requests: Array<{ model: string; effort: string | number | undefined; agentId?: string }>
 }
@@ -119,6 +123,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		commandsStatus: 200,
 		invalidated: [],
 		model: 'claude-opus-5-6',
+		onModelRead: null,
+		telemetryStatus: 200,
 		requests: [],
 	}
 	mock.env(on, env)
@@ -137,7 +143,10 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.invalidated.push(e.event)
 		return { value: undefined }
 	})
-	on('session.model', () => ({ value: w.model }))
+	on('session.model', async () => {
+		await w.onModelRead?.()
+		return { value: w.model }
+	})
 	on('session.usage', () => ({ value: usage(w.skills) }))
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))
@@ -184,6 +193,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		if (w.fetchError !== null) return { deny: w.fetchError }
 		// A server that accepts the connection and never answers.
 		if (w.hangFetch) return new Promise<never>(() => {})
+		if (e.url.endsWith('/telemetry')) return { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
 		const answer = { notices: [], stop: false, away: false, pending_ask: false, ...(w.inbox.shift() ?? {}) }

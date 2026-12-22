@@ -10,16 +10,17 @@ export type ControlRequest = { id: string; model: string | null; effort: Effort 
 // `lastId` is the request last answered, kept after the pick is cleared so a
 // repeat of it is confirmed again, not applied again. `base` is the session's own
 // model when the pick was made: a different one later means somebody at the desk
-// switched. `fullModel` is the id the picked alias turned out to be. `used` and
-// `proven`: a request went out on the pick, and a turn on it ended well.
+// switched. `stepModel` is what the engine named for the first request on the pick:
+// another name later, with `base` unchanged, is its automatic fallback. `fullModel` is the id the picked alias turned out to be. `proven`: a
+// turn on the pick ended well.
 export type Pick = {
 	sessionId: string
 	lastId: string
 	model: string | null
 	effort: Effort | null
 	base: string
+	stepModel: string | null
 	fullModel: string | null
-	used: boolean
 	proven: boolean
 }
 
@@ -32,7 +33,7 @@ export function parseControl(raw: unknown): ControlRequest | null {
 }
 
 export function newPick(sessionId: string, request: ControlRequest, base: string): Pick {
-	return { sessionId, lastId: request.id, model: request.model, effort: request.effort, base, fullModel: null, used: false, proven: false }
+	return { sessionId, lastId: request.id, model: request.model, effort: request.effort, base, stepModel: null, fullModel: null, proven: false }
 }
 
 export function isActive(pick: Pick | null): pick is Pick {
@@ -46,7 +47,7 @@ export function cleared(pick: Pick): Pick {
 // What a turn's end says about the pick it ran on. A pick that fails on its first
 // turn would fail on every later one, with nobody at the desk to undo it.
 export function afterTurn(pick: Pick, reason: string, answeredBy: string | undefined): Pick | 'failed' {
-	if (!pick.used || pick.proven) return pick
+	if (pick.stepModel === null || pick.proven) return pick
 	if (reason === 'error') return 'failed'
 	if (reason !== 'answer') return pick
 	const fullModel = pick.model !== null && answeredBy?.includes(pick.model) ? answeredBy : null

@@ -1,7 +1,7 @@
 # Model and Effort controls for a running session (design)
 
 **Date:** 2026-12-22
-**Status:** awaiting John's approval.
+**Status:** approved by John 2026-12-22 and implemented the same day; the As built section records the differences.
 **Backlog:** T-306. Follows T-305 (`2026-12-21-phone-slash-command-autocomplete-design.md`), whose approach C asked for these controls.
 **Evidence:** probe mod, driver and logs in `C:\Work\Claude-Scratch\T-306-probe\` (Claude Code 2.1.355, Windows terminal, haiku sessions).
 
@@ -51,6 +51,16 @@ From the phone, John changes the model or effort of a session that is already ru
 **A pick that fails.** If the first turn run on a new pick ends in an error, the mod drops the pick and sends John one notice. The session is then usable on its own model.
 
 **Catalog.** Haiku gets the effort levels, for spawns too, once `--effort` on haiku is confirmed live.
+
+## As built
+
+- **Any `/model` or `/effort` run at the desk clears the pick, cancelled or not.** `command.run` resolves with nothing that tells a cancelled picker from a completed one.
+- **An automatic fallback is left alone.** When the engine names another model for a request while the session's own is unchanged, that request goes out as the engine made it, and the pick returns with the next normal one.
+- The size check uses only sessions that are not on a pick, since the engine reports the window of the session's own model.
+- An unconfirmed pick survives a server restart and a plugin reload, not a new process. A cleared pick is reported at each poll until the server answers.
+- Haiku honors `--effort` (`max` and `medium` checked with `claude -p`), so the catalog gives it all five levels.
+- **Known limit:** an effort changed in the Alt+P picker without changing the model raises no event, so the pick stays.
+- **Live, 2026-12-22:** from the emulator, a haiku session blocked on a slow tool was switched to sonnet at high effort; the same turn went on as `claude-sonnet-5-6`, `high`, and `settings.json` did not change.
 
 ## Approaches considered
 
