@@ -162,7 +162,7 @@ test('an abort the engine rejects leaves no note and ends no later command', asy
 	expect(w.prompts).toEqual([{ text: 'go on', context: [] }])
 })
 
-test('an agent that cannot be stopped does not keep the others or the count', async ($, on) => {
+test('an agent that cannot be stopped stays counted, John is told, and its own report still arrives', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await start($, 'T-A', 'A1')
@@ -171,7 +171,84 @@ test('an agent that cannot be stopped does not keep the others or the count', as
 	await poll(w, { stop: true })
 	await poll(w)
 	expect(w.stoppedTasks).toEqual(['A2'])
-	expect(counts(w).at(-1)).toBe(0)
+	expect(counts(w).at(-1)).toBe(1)
+	expect(w.mcpCalls.map(c => c.args.message)).toEqual(['Stop could not end 1 background agent, which is still working.'])
+	await end($, w, 'T-A', 'answer', 'A1')
+	await notified($, 'A1')
+	expect(w.prompts.map(p => p.text)).toEqual([wakeUp('A1')])
+})
+
+test('a teammate waiting for a message is not something to stop', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.agents = [{ id: 'mate', status: 'idle' }]
+	await poll(w, { stop: true })
+	expect(w.stoppedTasks).toEqual([])
+	expect(counts(w)).toEqual([0])
+})
+
+test('a phone message held while a command runs is not lost to the stop', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await start($, 'T1')
+	let release = (): void => {}
+	w.toolGate = new Promise<void>(done => { release = done })
+	w.toolResult = ABORTED
+	const call = $.tool.call({ tool: 'Bash', command: 'sleep 60' })
+	await poll(w, { notices: [HI] })
+	await poll(w, { stop: true })
+	release()
+	expect((await call).context).toBeUndefined()
+	await end($, w, 'T1', 'aborted')
+	await poll(w)
+	expect(w.prompts.map(p => p.text)).toEqual([`${STOP_NOTE}\n\n${HI}`])
+})
+
+test('a stop the turn-end check takes ends the agents and starts no redirect', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await start($, 'T1')
+	await start($, 'T-A', 'A1')
+	w.inbox.push({ stop: true, away: true })
+	await end($, w, 'T1', 'answer')
+	await poll(w, { away: true })
+	expect(w.stoppedTasks).toEqual(['A1'])
+	expect(w.prompts).toEqual([])
+	await typed($, 'go on')
+	expect(w.prompts).toEqual([{ text: 'go on', context: [STOP_NOTE] }])
+})
+
+test('a stop between a submitted prompt and its turn aborts that turn, and no later one', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w, { notices: [HI] })
+	await poll(w, { stop: true })
+	expect(w.aborted).toEqual([])
+	await start($, 'T2')
+	await w.clock.advance(1)
+	await w.clock.settle()
+	expect(w.aborted).toEqual(['T2'])
+	await end($, w, 'T2', 'aborted')
+	await start($, 'T3')
+	await w.clock.advance(1)
+	await w.clock.settle()
+	expect(w.aborted).toEqual(['T2'])
+})
+
+test('a stop for a prompt the engine then refuses is not kept for a later turn', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await start($, 'T1')
+	await end($, w, 'T1', 'answer')
+	w.inbox.push({ away: true })
+	await start($, 'T2')
+	await end($, w, 'T2', 'answer')
+	await poll(w, { stop: true, away: true })
+	await end($, w, 'T3', 'aborted')
+	await start($, 'T4')
+	await w.clock.advance(1)
+	await w.clock.settle()
+	expect(w.aborted).toEqual([])
 })
 
 test('the count is reported at the first poll and when it changes', async ($, on) => {

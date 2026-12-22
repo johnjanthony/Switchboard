@@ -30,6 +30,9 @@ export type World = {
 	// The ids the mod ended with TaskStop, and those the engine refuses to end.
 	stoppedTasks: string[]
 	taskStopErrors: string[]
+	// The subagents $.agent.list() names. A subagent's turn.start and turn.complete, and
+	// a TaskStop that works, keep it as the engine does.
+	agents: Array<{ id: string; status: 'running' | 'idle' | 'completed' | 'killed' }>
 	// Set to make $.turn.abort reject.
 	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
@@ -108,6 +111,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		toolResult: 'ran',
 		stoppedTasks: [],
 		taskStopErrors: [],
+		agents: [],
 		abortError: null,
 		mcpError: null,
 		mcpReplies: [],
@@ -161,13 +165,30 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.usage', () => ({ value: usage(w.skills) }))
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))
-	on('turn.start', (_$, e) => ({ turnId: e.turnId }))
-	on('turn.complete', (_$, e) => ({ text: e.answer }))
+	const setAgent = (id: string, status: World['agents'][number]['status']): void => {
+		w.agents = [...w.agents.filter(a => a.id !== id), { id, status }]
+	}
+	on('turn.start', (_$, e) => {
+		if (e.agentId !== undefined) setAgent(e.agentId, 'running')
+		return { turnId: e.turnId }
+	})
+	on('turn.complete', (_$, e) => {
+		if (e.agentId !== undefined) setAgent(e.agentId, e.reason === 'aborted' ? 'killed' : 'completed')
+		return { text: e.answer }
+	})
+	on('agent.list', () => ({
+		value: w.agents.map(a => ({
+			...a, description: a.id, type: 'general-purpose', kind: 'local_agent' as const, label: a.id, startTime: 0, cwd: w.cwd,
+			tokenCount: 0, tokenSamples: [], hasRow: true,
+			taskStatus: a.status === 'idle' ? ('running' as const) : a.status,
+		})),
+	}))
 	on('tool.call', async (_$, e) => {
 		if (e.tool === 'TaskStop') {
 			const id = String(e.task_id)
 			if (w.taskStopErrors.includes(id)) return { result: `No task found with ID: ${id}`, isError: true as const }
 			w.stoppedTasks.push(id)
+			if (w.agents.some(a => a.id === id)) setAgent(id, 'killed')
 			return { result: `Successfully stopped task: ${id}` }
 		}
 		w.toolInputs.push({ ...e })

@@ -15,7 +15,7 @@ import type { ModFile } from './fingerprint'
 import { fromBase64, modFingerprint } from './fingerprint'
 import { backoffMs, POLL_MS } from './inbox'
 import { isOwnCall, preToolState } from './status'
-import { abortedTaskId, STOP_NOTE, wakeUpTaskId } from './stop'
+import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
 import { claudeConfigRoots, effortLevel, latestTitle, measureReport } from './telemetry'
 import { askedJohn, isOwnSubmit, REDIRECT_CAP_NOTICE, redirectPlan } from './turn-end'
@@ -40,9 +40,6 @@ const turnId = atom({ plugin: 'switchboard', key: 'turnId' } as const, null as s
 const warned401 = atom({ plugin: 'switchboard', key: 'warned401' } as const, false)
 // Bare redirects the turn-end check has submitted since the session's last real input.
 const redirects = atom({ plugin: 'switchboard', key: 'redirects' } as const, 0)
-// Subagents running now, by id. They run in the background, so often past the end of
-// the main turn.
-const agents = atom({ plugin: 'switchboard', key: 'agents' } as const, [] as string[])
 // Subagents a stop ended whose wake-up prompt has not come yet.
 const stoppedAgents = atom({ plugin: 'switchboard', key: 'stoppedAgents' } as const, [] as string[])
 // The session whose next prompt tells the agent that John stopped it.
@@ -428,13 +425,28 @@ async function absorb($: EngineInterface, answer: InboxAnswer): Promise<void> {
 // True from a stop's abort to the end of the turn it aborted, so a command the
 // abort sent to the background is ended, and one Esc sent there at the desk is not.
 let stopping = false
+// A stop that found a prompt submitted and its turn not started yet: for that turn.
+let stopDue = false
+
+// Not busy any more, so a stop still due has lost the turn it was for.
+async function setIdle($: EngineInterface): Promise<void> {
+	stopDue = false
+	await update($, busy, () => false)
+}
 
 // A stop applies only to what runs now: one that finds nothing running is
 // dropped, so it can never end work John starts later.
 async function stopSession($: EngineInterface): Promise<void> {
-	const running = (await read($, busy)) ? await read($, turnId) : null
-	const ids = await read($, agents)
-	let stopped = ids.length > 0
+	const isBusy = await read($, busy)
+	const running = isBusy ? await read($, turnId) : null
+	if (isBusy && running === null) stopDue = true
+	await endWork($, running)
+}
+
+// Ends the turn, if one is given, and the session's subagents.
+async function endWork($: EngineInterface, running: string | null): Promise<void> {
+	const ids = await workingAgents($)
+	let isEnded = false
 	// Before the abort: the aborted command's result and the agents' wake-ups can
 	// arrive while this still awaits.
 	await update($, stoppedAgents, list => [...list, ...ids])
@@ -442,18 +454,31 @@ async function stopSession($: EngineInterface): Promise<void> {
 		stopping = true
 		try {
 			await $.turn.abort({ turnId: running })
-			stopped = true
+			isEnded = true
 		} catch (error) {
 			stopping = false
 			$.ui.log(`switchboard: stop from phone did not apply: ${String(error)}`, { to: 'debug' })
 		}
 	}
-	if (!stopped) return
-	const sessionId = await $.session.id()
-	await update($, stopNote, () => sessionId)
 	for (const id of ids) await endTask($, id)
-	await update($, agents, list => list.filter(id => !ids.includes(id)))
+	const stillWorking = ids.length === 0 ? [] : (await workingAgents($)).filter(id => ids.includes(id))
+	// Their own reports are real ones, so they must still reach the agent.
+	await update($, stoppedAgents, list => list.filter(id => !stillWorking.includes(id)))
+	if (stillWorking.length > 0) void tellJohn($, unstoppedText(stillWorking.length))
+	if (!isEnded && stillWorking.length === ids.length) return
+	await leaveStopNote($)
 	$.ui.log('Stopped from phone')
+}
+
+// The engine's own list, so it holds across a reload and a /clear. A workflow's
+// agents are not on it, and a teammate waiting for a message is not working.
+async function workingAgents($: EngineInterface): Promise<string[]> {
+	try {
+		return (await $.agent.list()).filter(agent => agent.status === 'running').map(agent => agent.id)
+	} catch (error) {
+		$.ui.log(`switchboard: could not list the session's agents: ${String(error)}`, { to: 'debug' })
+		return []
+	}
 }
 
 async function endTask($: EngineInterface, id: string): Promise<void> {
@@ -468,10 +493,15 @@ async function endTask($: EngineInterface, id: string): Promise<void> {
 // From the poller, since only a polling session can receive a stop.
 async function reportAgents($: EngineInterface): Promise<void> {
 	const t = await telemetryFor($)
-	const count = (await read($, agents)).length
+	const count = (await workingAgents($)).length
 	if (t.agentsReported === count) return
 	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count })
 	if (res.ok) t.agentsReported = count
+}
+
+async function leaveStopNote($: EngineInterface): Promise<void> {
+	const sessionId = await $.session.id()
+	await update($, stopNote, () => sessionId)
 }
 
 // The note for this session's next prompt, if a stop left one. A /clear drops it.
@@ -516,16 +546,13 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 	try {
 		const submitted = await $.prompt.submit({ text: [...note, text].join('\n\n') })
 		if ('drop' in submitted) {
-			await update($, busy, () => false)
+			await setIdle($)
 			$.ui.log('switchboard: a hook dropped the phone-message prompt', { to: 'debug' })
 		}
 	} catch (error) {
 		await update($, held, list => [...items, ...list])
-		if (note.length > 0) {
-			const sessionId = await $.session.id()
-			await update($, stopNote, () => sessionId)
-		}
-		await update($, busy, () => false)
+		if (note.length > 0) await leaveStopNote($)
+		await setIdle($)
 		$.ui.log(`switchboard: could not submit a phone message: ${String(error)}`, { to: 'debug' })
 	}
 }
@@ -614,7 +641,9 @@ async function answerIfAway($: EngineInterface, questions: readonly AskQuestion[
 	let away: boolean
 	try {
 		const answer = await fetchInbox($, await $.session.id())
-		await absorb($, answer)
+		// From a timer: the stop aborts the turn this hook runs in, and its `$` calls with it.
+		if (answer.stop) $.clock.after(0, () => void stopSession($))
+		await absorb($, { ...answer, stop: false })
 		away = answer.away
 	} catch (error) {
 		$.ui.log(`switchboard: could not read away mode, so AskUserQuestion runs in the terminal: ${String(error)}`, { to: 'debug' })
@@ -665,6 +694,14 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 	} catch (error) {
 		$.ui.log(`switchboard: turn-end check could not reach the server: ${String(error)}`, { to: 'debug' })
 	}
+	// John pressed Stop as the turn was ending: this request took it, or a poll did meanwhile.
+	if (answer?.stop || stopDue) {
+		await endWork($, null)
+		await leaveStopNote($)
+		await update($, redirects, () => 0)
+		await setIdle($)
+		return
+	}
 	// A live blocking ask is the agent's handback (the harness backgrounds
 	// ask_human calls past ~120s), so it ends the turn quietly.
 	if (answer !== null && answer.away && !answer.pending_ask) {
@@ -679,7 +716,7 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 	} else if (answer !== null) {
 		await update($, redirects, () => 0)
 	}
-	await update($, busy, () => false)
+	await setIdle($)
 	void deliverIfIdle($)
 }
 
@@ -802,20 +839,19 @@ export const register: Register = on => {
 		if (aborted !== null) $.clock.after(0, () => void endTask($, aborted))
 		if (askedJohn(tool, input as Record<string, unknown>, ran)) await update($, redirects, () => 0)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PostToolUse', state: 'thinking' })
-		// Main loop only: a subagent must never receive John's message.
-		return agentId === undefined && !own ? withHeldContext($, ran) : ran
+		// Main loop only: a subagent must never receive John's message. Nor an aborted
+		// turn, whose results no model reads: it waits for the next prompt.
+		return agentId === undefined && !own && !stopping && !next.signal.aborted ? withHeldContext($, ran) : ran
 	})
 
-	// turn.start fires for the main loop only (a subagent's run raises none).
-	// A subagent's turn is tracked for the stop only: it is not the turn the
-	// session is running, and does not make the session busy.
+	// It fires for a subagent's run too, which is not the turn the session is
+	// running and does not make the session busy.
 	on('turn.start', async ($, e, next) => {
-		const { agentId } = e
-		if (agentId === undefined) {
+		if (e.agentId === undefined) {
 			await update($, busy, () => true)
 			await update($, turnId, () => e.turnId)
-		} else {
-			await update($, agents, list => (list.includes(agentId) ? list : [...list, agentId]))
+			if (stopDue) $.clock.after(0, () => void stopSession($))
+			stopDue = false
 		}
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'UserPromptSubmit', state: 'thinking' })
 		return next(e)
@@ -826,11 +862,7 @@ export const register: Register = on => {
 	// check (the Python Stop hook did not fire for those either); the poller
 	// delivers anything held once it sees the session idle.
 	on('turn.complete', async ($, e, next) => {
-		const { agentId } = e
-		if (agentId !== undefined) {
-			await update($, agents, list => list.filter(id => id !== agentId))
-			return next(e)
-		}
+		if (e.agentId !== undefined) return next(e)
 		stopping = false
 		await update($, turnId, () => null)
 		await judgePick($, e.reason, e.usage?.model)
@@ -839,7 +871,7 @@ export const register: Register = on => {
 		if (!(await telemetryFor($)).titleDone) void refreshTitle($)
 		void reportCommands($)
 		if (e.reason === 'answer') await checkTurnEnd($)
-		else await update($, busy, () => false)
+		else await setIdle($)
 		return next(e)
 	})
 
