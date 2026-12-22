@@ -37,6 +37,7 @@ from server.gateway.dispatch import (
 	dispatch_message_commands,
 	dispatch_session_control_commands,
 	dispatch_session_stop_commands,
+	dispatch_handoff_commands,
 	dispatch_convene_commands,
 	dispatch_force_end_commands,
 	dispatch_spawn_commands,
@@ -49,6 +50,7 @@ from server.gateway.dispatch import (
 from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_failure_hook
 from server.http_auth import TokenAuthMiddleware
 from server.console_logs import DropPolledAccessLines
+from server.handoff import succeed as handoff_succeed
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
 from server.registry import Registry
@@ -245,6 +247,22 @@ def _build_approvals_settled_route(approvals):
 		)
 		return JSONResponse({}, status_code=200)
 	return approvals_settled
+
+
+def _build_succeed_route(registry: Registry, session_registry, backend, logger):
+	"""POST /sessions/{sid}/succeed {"from": <old id>} - the mod of a handed-off
+	session, cleared and going on under {sid}, claims the old id's conversation."""
+	async def succeed(request: Request):
+		try:
+			body = await request.json()
+		except Exception:
+			body = None
+		old = body.get("from") if isinstance(body, dict) else None
+		if not isinstance(old, str) or not old:
+			return JSONResponse({}, status_code=400)
+		taken = await handoff_succeed(registry, session_registry, backend, logger, old=old, new=request.path_params["sid"])
+		return JSONResponse(taken or {}, status_code=200 if taken else 404)
+	return succeed
 
 
 def _build_session_commands_route(session_registry, backend, logger):
@@ -957,6 +975,33 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		)
 
 	@mcp.tool()
+	async def hand_off(
+		sender: str,
+		summary: str,
+		next_prompt: str,
+		approved: bool,
+		cli_session_id: str | None = None,
+		cwd: str | None = None,
+	) -> str:
+		"""Hand this session to a fresh one in the same terminal and the same
+		conversation. Call it LAST, after your handoff routine, and only when John
+		asked for the handoff from his phone or asked you to start the successor
+		here. Then end your turn: this session is cleared, and the fresh one knows
+		only what you pass here.
+
+		summary: state of work, open questions, files touched, commands left running.
+		next_prompt: what the fresh session should read and do first.
+		approved: true only if John has already approved that next step. When in
+		doubt pass false: the fresh session then asks him first.
+
+		cli_session_id and cwd identify your session. The switchboard mod
+		injects both automatically; do not pass them."""
+		return await handlers.hand_off(
+			sender, summary, next_prompt, approved,
+			cli_session_id=cli_session_id, cwd=cwd,
+		)
+
+	@mcp.tool()
 	async def set_away_mode(
 		value: bool,
 		cli_session_id: str | None = None,
@@ -1187,6 +1232,7 @@ async def _run(config: Config) -> None:
 		"dispatch_combine_commands": LoopSupervisor("dispatch_combine_commands", backend, logger.surface_error),
 		"dispatch_message_commands": LoopSupervisor("dispatch_message_commands", backend, logger.surface_error),
 		"dispatch_session_control_commands": LoopSupervisor("dispatch_session_control_commands", backend, logger.surface_error),
+		"dispatch_handoff_commands": LoopSupervisor("dispatch_handoff_commands", backend, logger.surface_error),
 		"dispatch_session_stop_commands": LoopSupervisor("dispatch_session_stop_commands", backend, logger.surface_error),
 		"dispatch_convene_commands": LoopSupervisor("dispatch_convene_commands", backend, logger.surface_error),
 		"dispatch_force_end_commands": LoopSupervisor("dispatch_force_end_commands", backend, logger.surface_error),
@@ -1274,6 +1320,11 @@ async def _run(config: Config) -> None:
 		methods=["GET"],
 	)
 	app.add_route(
+		"/sessions/{sid}/succeed",
+		_with_route_limit(_build_succeed_route(registry, session_registry, backend, logger), route_limiter, "/sessions/succeed", logger),
+		methods=["POST"],
+	)
+	app.add_route(
 		"/sessions/{sid}/stop",
 		_with_route_limit(_build_stop_route(session_registry), route_limiter, "/sessions/stop", logger),
 		methods=["POST"],
@@ -1353,6 +1404,10 @@ async def _run(config: Config) -> None:
 		)
 	)
 
+	handoff_task = asyncio.create_task(
+		dispatch_handoff_commands(registry, session_registry, backend, logger, loop_sups["dispatch_handoff_commands"])
+	)
+
 	session_stop_task = asyncio.create_task(
 		dispatch_session_stop_commands(session_registry, backend, logger, loop_sups["dispatch_session_stop_commands"])
 	)
@@ -1427,6 +1482,7 @@ async def _run(config: Config) -> None:
 		message_task.cancel()
 		session_control_task.cancel()
 		session_stop_task.cancel()
+		handoff_task.cancel()
 		convene_task.cancel()
 		force_end_task.cancel()
 		spawn_task.cancel()
@@ -1445,6 +1501,8 @@ async def _run(config: Config) -> None:
 			await session_control_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await session_stop_task
+		with contextlib.suppress(asyncio.CancelledError):
+			await handoff_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await convene_task
 		with contextlib.suppress(asyncio.CancelledError):

@@ -415,6 +415,51 @@ async def dispatch_session_stop_commands(session_registry, backend, logger, supe
 	await backend.start_session_stop_command_listener(_handle)
 
 
+async def dispatch_handoff_commands(registry, session_registry, backend, logger, supervisor):
+	"""Watch /handoff_commands for Hand off pressed on the phone or Operator.
+
+	command shape: {"session_id", "issued_at"}. The request goes to that one
+	session's agent, never to the others in its conversation."""
+	from server.handoff import REQUEST_TEXT, refusal
+	from server.inbound import deliver_to_session
+
+	async def _handle(cmd: dict):
+		try:
+			sid = cmd.get("session_id")
+			if not isinstance(sid, str) or not sid:
+				await logger.surface_error(f"handoff_command_invalid: {cmd}")
+				supervisor.record_success()
+				return
+			reason = refusal(session_registry, sid)
+			if reason is not None:
+				await logger.info(f"handoff_refused: session={sid} reason={reason}")
+				await backend.send_text(reason)
+			elif session_registry.get(sid).handoff_requested_at is None:
+				conversation_id = registry.session_to_conversation_id.get(sid)
+				conv = registry.conversations.get(conversation_id)
+				member = conv.members_active.get(sid) if conv is not None else None
+				if member is not None:
+					await backend.write_conversation_message(
+						conversation_id, "John", "human", f"Hand off {member.sender} to a fresh session.", suppress_push=True,
+					)
+				session_registry.request_handoff(sid)
+				rung = await deliver_to_session(registry, backend, session_registry, logger, conversation_id, sid, REQUEST_TEXT)
+				await logger.info(f"handoff_requested: session={sid} rung={rung}")
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			await _report_command_failure(
+				backend, logger, supervisor, exc,
+				kind="handoff",
+				notice=f"Handoff failed: {exc}. The command stays queued and replays on the next service restart; check logs.",
+			)
+			raise
+		else:
+			supervisor.record_success()
+
+	await backend.start_handoff_command_listener(_handle)
+
+
 async def dispatch_convene_commands(registry, session_registry, backend, logger, supervisor, spawn_handler=None):
 	"""Watch /convene_commands for phone/Operator convene requests.
 
@@ -777,6 +822,15 @@ async def _session_sweep_once(
 			except Exception as exc:
 				if logger is not None:
 					await logger.surface_error(f"session_control_notice_error: {exc}")
+	for rec in session_registry.expire_handoffs(now):
+		if logger is not None:
+			await logger.info(f"handoff_expired: session={rec.cli_session_id}")
+		if backend is not None:
+			try:
+				await backend.send_text(f"{rec.name or rec.sender or 'A session'} was not handed off within 30 minutes. It is still the same session.")
+			except Exception as exc:
+				if logger is not None:
+					await logger.surface_error(f"handoff_notice_error: {exc}")
 	for rec in session_registry.expire_stops():
 		if logger is not None:
 			await logger.info(f"session_stop_expired: session={rec.cli_session_id}")

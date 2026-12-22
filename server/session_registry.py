@@ -128,6 +128,10 @@ class SessionRecord:
 	# never hydrated.
 	background_agents: int | None = None
 	stop_pending: bool = False
+	# Whether the session can clear itself for a fresh one, as its mod reports it,
+	# and when a handoff now under way was asked for (server/handoff.py).
+	can_hand_off: bool = False
+	handoff_requested_at: str | None = None
 
 	def to_payload(self) -> dict:
 		payload = asdict(self)
@@ -243,7 +247,9 @@ class SessionRegistry:
 		rec.control_effort = None
 		# Reported again at the first poll, after a reload too.
 		rec.background_agents = None
+		rec.can_hand_off = False
 		if not reload:
+			rec.handoff_requested_at = None
 			rec.control_request = None
 			self._drop_stop(rec)
 		self._fire_mirror(rec)
@@ -306,6 +312,7 @@ class SessionRegistry:
 		rec.last_event_at = ended_at or self._now()
 		rec.last_transition_source = "session_end"
 		rec.in_tool = False
+		rec.handoff_requested_at = None
 		self._drop_stop(rec)
 		self._fire_mirror(rec)
 		return rec
@@ -370,6 +377,8 @@ class SessionRegistry:
 				rec.control_request = None
 		if "background_agents" in report:
 			rec.background_agents = report["background_agents"]
+		if "can_hand_off" in report:
+			rec.can_hand_off = report["can_hand_off"]
 		changed = before is None or rec.to_payload() != before
 		rec.last_event_at = self._now()
 		if changed:
@@ -500,6 +509,44 @@ class SessionRegistry:
 	def _drop_stop(self, rec: SessionRecord) -> None:
 		self._stops.pop(rec.cli_session_id, None)
 		rec.stop_pending = False
+
+	def request_handoff(self, cli_session_id: str) -> None:
+		"""Note that the session is handing off, for the phone's "Handing off..."."""
+		rec = self._records[cli_session_id]
+		if rec.handoff_requested_at is None:
+			rec.handoff_requested_at = self._now()
+			self._fire_mirror(rec)
+
+	def expire_handoffs(self, now_ts: float) -> list[SessionRecord]:
+		"""Drop the handoffs that did not finish in time, returning their sessions."""
+		from server.handoff import REQUEST_SECONDS
+		dropped = []
+		for rec in self._records.values():
+			if rec.handoff_requested_at is None:
+				continue
+			age = _age_seconds(rec.handoff_requested_at, now_ts)
+			if age is None or age > REQUEST_SECONDS:
+				rec.handoff_requested_at = None
+				self._fire_mirror(rec)
+				dropped.append(rec)
+		return dropped
+
+	def succeed(self, old: str, new: str) -> None:
+		"""The fresh session of a handoff goes on in the old one's process: it takes
+		what describes that process, its name until it has its own, and the
+		messages still waiting for it."""
+		rec = self._ensure(new, source="handoff")
+		before = self._records.get(old)
+		if before is None:
+			return
+		rec.cwd, rec.surface, rec.cli, rec.interactive = before.cwd, before.surface, before.cli, before.interactive
+		if not rec.name:
+			rec.name, rec.name_source = before.name, before.name_source
+		rec.pending_notices = [*before.pending_notices, *rec.pending_notices]
+		before.pending_notices = []
+		before.handoff_requested_at = None
+		self._fire_mirror(before)
+		self._fire_mirror(rec)
 
 	def request_control(self, cli_session_id: str, model: str | None, effort: str | None) -> str:
 		"""Hold an accepted model and effort pick for the session, replacing one it
@@ -637,6 +684,8 @@ class SessionRegistry:
 			control_model=data.get("control_model"),
 			control_effort=data.get("control_effort"),
 			control_request=_control_request(data.get("control_request")),
+			can_hand_off=data.get("can_hand_off") is True,
+			handoff_requested_at=data.get("handoff_requested_at"),
 			background_agents=data.get("background_agents") if isinstance(data.get("background_agents"), int) else None,
 		)
 		self._judge_mod(rec)

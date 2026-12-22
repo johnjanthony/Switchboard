@@ -58,5 +58,6 @@ async def test_mcp_tool_list_matches_current_surface(cfg):
 		"lookup_conversation_ids",
 		"leave_conversation",
 		"set_away_mode",
+		"hand_off",
 		"combine_conversations",
 	}

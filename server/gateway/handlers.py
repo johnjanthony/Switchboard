@@ -181,6 +181,7 @@ class ToolHandlers:
 	set_away_mode: Callable[..., Coroutine[None, None, str]]
 	combine_conversations: Callable[..., Coroutine[None, None, str]]
 	join_conversation: Callable[..., Coroutine[None, None, str]]
+	hand_off: Callable[..., Coroutine[None, None, str]]
 	handle_agent_status: Callable[..., Coroutine[None, None, None]]
 
 class _ToolHandlersBackend(MessageWriter, ConversationStore):
@@ -1211,6 +1212,35 @@ def build_tool_handlers(
 		except Exception as exc:
 			await logger.surface_error(f"agent_status_backend_error: {exc}")
 
+	@require_cli_session_id
+	@_touch_sessions
+	async def hand_off(
+		sender: str, summary: str, next_prompt: str, approved: bool, *, cli_session_id: str, cwd: str,
+	) -> str:
+		if err := _validate_sender(sender):
+			return err
+		if not summary.strip() or not next_prompt.strip():
+			return "ERROR: hand_off needs both a summary and a next_prompt: they are all the fresh session will know."
+		from server.conversation_ops import _resolve_conversation_and_member
+		from server.handoff import refusal, summary_message
+		if (reason := refusal(session_registry, cli_session_id)) is not None:
+			return f"ERROR: {reason} Give John the summary and the next-session prompt instead."
+		conversation_id = await _resolve_conversation_and_member(registry, cli_session_id, cwd, sender, backend=backend)
+		sender = _canonical_sender(registry, conversation_id, cli_session_id, sender)
+		text = summary_message(summary.strip(), next_prompt.strip(), approved=approved)
+		try:
+			await backend.write_conversation_message(conversation_id, sender, "notify", text, format="markdown")
+		except Exception as exc:
+			await logger.tool_error(None, conversation_id, str(exc))
+			return f"ERROR: {exc}"
+		await logger.notify_sent(conversation_id, text)
+		registry.handoffs[cli_session_id] = next_prompt.strip()
+		session_registry.request_handoff(cli_session_id)
+		return _envelope(
+			"ok", conversation_id=conversation_id,
+			next="End your turn now and say nothing more. This session is cleared once the turn ends, and a fresh one takes over here.",
+		)
+
 	return ToolHandlers(
 		ask_human=ask_human,
 		notify_human=notify_human,
@@ -1222,5 +1252,6 @@ def build_tool_handlers(
 		set_away_mode=set_away_mode,
 		combine_conversations=combine_conversations,
 		join_conversation=join_conversation,
+		hand_off=hand_off,
 		handle_agent_status=handle_agent_status,
 	)

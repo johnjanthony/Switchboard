@@ -82,48 +82,51 @@ async def deliver_human_message(registry, backend, session_registry, logger, con
 	return {"delivered": True, "resolved": resolved, "woken": sorted(woken), "noticed": noticed}
 
 
+async def deliver_to_session(
+	registry, backend, session_registry, logger, conversation_id: str | None, sid: str, payload: str, *, notices=(),
+) -> str:
+	"""The ladder for one session: resolve its live question, wake its wait, or
+	queue a notice, `notices` ahead of the payload. Returns the rung that took it."""
+	conv = registry.conversations.get(conversation_id)
+	cancel_request_id = None
+	if conv is not None:
+		async with conv.lock:
+			live = registry.live_blocking_pending(conversation_id, sid)
+			if live is not None:
+				popped = await terminate_pending(
+					registry, None, logger, live,
+					resolve_text="\n\n".join([*notices, *live.notices, payload]), mark_cancelled=False, remember_resolved=True,
+				)
+				if popped:
+					cancel_request_id = live.request_id
+			if cancel_request_id is None:
+				for entry in list(conv.wait_queue):
+					if entry["member"].cli_session_id == sid and not entry["future"].done():
+						conv.wait_queue.remove(entry)
+						entry["future"].set_result(payload)
+						return "woke_wait"
+	if cancel_request_id is not None:
+		try:
+			await backend.mark_question_cancelled(conversation_id, cancel_request_id)
+		except Exception as exc:
+			await logger.surface_error(f"inbound_mark_cancelled_failed: conv={conversation_id} req={cancel_request_id} {exc}")
+		return "resolved_ask"
+	if session_registry is not None:
+		for notice in (*notices, payload):
+			session_registry.queue_notice(sid, notice)
+	return "queued_notice"
+
+
 async def deliver_background_answer(registry, backend, session_registry, logger, record, answer_text: str) -> str:
 	try:
 		await backend.remove_pending_question_record(record.conversation_id, record.request_id)
 	except Exception as exc:
 		await logger.surface_error(f"background_pending_record_cleanup_failed: {exc}")
 	question = record.question or "(question unavailable)"
-	payload = f"John answered your earlier question '{question}': {answer_text}"
-	sid = record.cli_session_id
-	conv = registry.conversations.get(record.conversation_id)
-	rung = "queued_notice"
-	cancel_request_id = None
-	if conv is not None:
-		async with conv.lock:
-			live = registry.live_blocking_pending(record.conversation_id, sid)
-			if live is not None:
-				composed = payload
-				notices = [*record.notices, *live.notices]
-				if notices:
-					composed = "\n\n".join([*notices, payload])
-				popped = await terminate_pending(
-					registry, None, logger, live,
-					resolve_text=composed, mark_cancelled=False, remember_resolved=True,
-				)
-				if popped:
-					rung = "resolved_ask"
-					cancel_request_id = live.request_id
-			if rung != "resolved_ask":
-				for entry in list(conv.wait_queue):
-					if entry["member"].cli_session_id == sid and not entry["future"].done():
-						conv.wait_queue.remove(entry)
-						entry["future"].set_result(payload)
-						rung = "woke_wait"
-						break
-	if rung == "resolved_ask" and cancel_request_id is not None:
-		try:
-			await backend.mark_question_cancelled(record.conversation_id, cancel_request_id)
-		except Exception as exc:
-			await logger.surface_error(f"inbound_mark_cancelled_failed: conv={record.conversation_id} req={cancel_request_id} {exc}")
-	if rung == "queued_notice" and session_registry is not None:
-		for notice in record.notices:
-			session_registry.queue_notice(sid, notice)
-		session_registry.queue_notice(sid, payload)
+	rung = await deliver_to_session(
+		registry, backend, session_registry, logger, record.conversation_id, record.cli_session_id,
+		f"John answered your earlier question '{question}': {answer_text}", notices=record.notices,
+	)
 	await logger.info(
 		f"background_answer_delivered: conversation_id={record.conversation_id} "
 		f"request_id={record.request_id} rung={rung}"

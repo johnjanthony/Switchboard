@@ -41,6 +41,12 @@ async def handle_session_end(
 	"""
 	if session_registry is not None:
 		session_registry.record_session_end(session_id, reason=reason, ended_at=now())
+	if reason == "clear" and session_id in registry.handoffs:
+		# Its fresh session takes the member over within a second or so.
+		from server.gateway.bg_tasks import _spawn_bg
+		from server.handoff import expect_successor
+		_spawn_bg(expect_successor(registry, backend, logger, session_id), label=f"handoff_expect:{session_id}")
+		return
 	conversation_id = registry.session_to_conversation_id.get(session_id)
 	status, _conv, _member = await make_member_dormant(
 		registry, session_id, reason=reason,

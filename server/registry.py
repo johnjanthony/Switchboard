@@ -126,6 +126,8 @@ class Registry:
 		self._pending_mirror = None
 		self._session_to_conversation_id: dict[str, str] = {}
 		self._session_home_conversation_id: dict[str, str] = {}
+		# Handoffs waiting for their fresh session (server/handoff.py): the next step, by the old session's id.
+		self.handoffs: dict[str, str] = {}
 		self.lost_dormant: set[str] = set()
 		self.conversations: dict[str, "Conversation"] = {}
 		self._session_create_locks: dict[str, asyncio.Lock] = {}
@@ -379,6 +381,17 @@ class Registry:
 		"""Snapshot of pending requests for a specific conversation."""
 		records = list(self._pending.values()) + list(self._background_pending.values())
 		return [p for p in records if p.conversation_id == conversation_id]
+
+	def rekey_pendings(self, conversation_id: str, old: str, new: str) -> list[str]:
+		"""Hand a session's open questions to the one that took it over; returns their request ids."""
+		moved = []
+		for pendings in (self._pending, self._background_pending):
+			record = pendings.pop((conversation_id, old), None)
+			if record is not None:
+				record.cli_session_id = new
+				pendings[(conversation_id, new)] = record
+				moved.append(record.request_id)
+		return moved
 
 	def add_background(
 		self,

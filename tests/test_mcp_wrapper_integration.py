@@ -62,6 +62,7 @@ async def test_mcp_tool_list_matches_current_surface(cfg):
 		"lookup_conversation_ids",
 		"leave_conversation",
 		"set_away_mode",
+		"hand_off",
 	}
 	assert tool_names == expected, (
 		f"Tool set mismatch.\nExpected: {sorted(expected)}\nGot: {sorted(tool_names)}"

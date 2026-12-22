@@ -193,6 +193,11 @@ class FirebaseBackend(
 			]
 		return await asyncio.to_thread(_walk)
 
+	async def set_pending_question_session(self, conversation_id: str, request_id: str, cli_session_id: str) -> None:
+		"""Hand an open question's record to the session that took its asker over."""
+		ref = db.reference(f"conversations/{conversation_id}/pending_questions/{request_id}")
+		await asyncio.to_thread(ref.update, {"cliSessionId": cli_session_id})
+
 	async def add_pending_question_record(
 		self,
 		conversation_id: str,
@@ -1172,6 +1177,11 @@ class FirebaseBackend(
 		"""Listen for entries under /stop_commands; dispatch handler(cmd_dict)
 		for each queued or new entry (initial snapshot included; TTL-gated)."""
 		self._start_command_listener("stop_commands", handler)
+
+	async def start_handoff_command_listener(self, handler) -> None:
+		"""Listen for entries under /handoff_commands; dispatch handler(cmd_dict)
+		for each queued or new entry (initial snapshot included; TTL-gated)."""
+		self._start_command_listener("handoff_commands", handler)
 
 	async def start_force_end_command_listener(self, handler) -> None:
 		"""Listen for entries under /force_end_commands; dispatch handler(cmd_dict)
