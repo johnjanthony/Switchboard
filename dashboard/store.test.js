@@ -4,7 +4,7 @@ import { createStore } from './store.js';
 import * as paths from './schema.js';
 import { pendingCountFor } from './derive.js';
 import {
-	answerCmd, resumeCmd, combineCmd, forceEndCmd, conveneCmd, ackSessionCmd,
+	answerCmd, resumeCmd, combineCmd, forceEndCmd, conveneCmd, ackSessionCmd, stopCmd,
 	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd, messageCmd,
 } from './commands.js';
 
@@ -485,6 +485,12 @@ test('ackSession writes ackSessionCmd via fb.setValue', () => {
 	store.ackSession('sess-a');
 	const expected = ackSessionCmd('sess-a', fb.nowIso);
 	assert.deepEqual(fb.calls.set, [expected]);
+});
+
+test('stopSession pushes stopCmd', async () => {
+	const { store, fb } = makeStore();
+	assert.equal(await store.stopSession('sess-a'), true);
+	assert.deepEqual(fb.calls.pushed, [stopCmd('sess-a', fb.nowIso)]);
 });
 
 test('conveneSelected pushes conveneCmd and clears selection on success', async () => {

@@ -230,6 +230,15 @@ export function sessionModelChip(record) {
 	};
 }
 
+// The phone's SessionStopPolicy.canStop is the same rule: a live session that is
+// working, or whose subagents are; a mod that never reported them cannot be stopped.
+export function canStop(record) {
+	if (!record || record.background_agents == null || record.state === 'ended' || record.state === 'lost') {
+		return false;
+	}
+	return record.state === 'active' || record.state === 'awaiting_agent' || record.background_agents > 0;
+}
+
 export function sessionModChip(record) {
 	if (!record || record.mod_stale !== true) {
 		return null;

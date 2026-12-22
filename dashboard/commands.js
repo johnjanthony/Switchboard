@@ -82,6 +82,10 @@ export function ackSessionCmd(sessionId, nowIsoFn) {
 	return { path: `session_acks/${sessionId}`, value: nowIsoFn() };
 }
 
+export function stopCmd(sessionId, nowIsoFn) {
+	return { path: 'stop_commands', value: { session_id: sessionId, issued_at: nowIsoFn() } };
+}
+
 export function messageCmd(convId, text, nowIsoFn) {
 	return {
 		path: 'message_commands',

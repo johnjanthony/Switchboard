@@ -536,6 +536,24 @@ test('serverOffline is true when presence is absent or older than 120 s', () => 
 	assert.equal(derive.serverOffline('2026-07-06T12:07:59Z', nowMs), true);
 });
 
+test('canStop is true only while a live session runs something', () => {
+	const rec = (state, agents) => ({ state, background_agents: agents });
+	assert.equal(derive.canStop(rec('active', 0)), true);
+	assert.equal(derive.canStop(rec('awaiting_agent', 0)), true);
+	assert.equal(derive.canStop(rec('idle', 1)), true);
+	assert.equal(derive.canStop(rec('awaiting_human', 1)), true);
+	assert.equal(derive.canStop(rec('idle', 0)), false);
+	assert.equal(derive.canStop(rec('awaiting_human', 0)), false);
+});
+
+test('canStop is false for a gone session and for an older mod, which reports no agents', () => {
+	assert.equal(derive.canStop({ state: 'active' }), false);
+	assert.equal(derive.canStop({ state: 'active', background_agents: null }), false);
+	assert.equal(derive.canStop({ state: 'ended', background_agents: 2 }), false);
+	assert.equal(derive.canStop({ state: 'lost', background_agents: 2 }), false);
+	assert.equal(derive.canStop(null), false);
+});
+
 test('sessionModChip flags a session running an older mod', () => {
 	assert.deepEqual(derive.sessionModChip({ mod_stale: true }), {
 		text: 'old mod',

@@ -759,6 +759,9 @@ body.resizing-col { cursor: col-resize; user-select: none; }
 .session-model { white-space: nowrap; }
 .session-model.spawn { font-style: italic; opacity: 0.6; }
 .session-old-mod { font-size: 0.7em; padding: 1px 6px; border-radius: 8px; white-space: nowrap; background: #7a3a1e; }
+.session-stop { font-size: 0.85em; padding: 0 6px; border: 1px solid #6a2525; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; white-space: nowrap; }
+.session-stop.asked { background: #6a2525; }
+.session-stopping { font-style: italic; white-space: nowrap; }
 .session-chip { font-size: 0.7em; padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
 .chip-active { background: #2d5a2d; }
 .chip-idle { background: #444; }

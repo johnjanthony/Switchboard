@@ -12,7 +12,11 @@ import {
 	wakePathHint,
 	isConvenable,
 	isActive,
+	canStop,
 } from "../derive.js";
+
+// How long "Really stop?" stands before the button is a plain Stop again.
+const STOP_CONFIRM_MS = 4000;
 
 // Sessions roster: every Claude Code session the hub knows about, conversation
 // or not. Lives in the left rail above the conversation list; independently
@@ -29,10 +33,23 @@ export function SessionsRail({ store, collapsed }) {
 	const selectedIds = state.ui.selectedSessionIds;
 	const [conveneTarget, setConveneTarget] = useState("new");
 	const [conveneTitle, setConveneTitle] = useState("");
+	// The session whose Stop was clicked once and waits for the confirming click.
+	const [stopAsked, setStopAsked] = useState(null);
 
 	const activeConversations = Object.entries(state.conversations)
 		.filter(([, c]) => isActive(c && c.meta))
 		.map(([id, c]) => ({ id, title: (c.meta && c.meta.title) || id }));
+
+	const onStop = (e, id) => {
+		e.stopPropagation();
+		if (stopAsked === id) {
+			setStopAsked(null);
+			store.stopSession(id);
+			return;
+		}
+		setStopAsked(id);
+		setTimeout(() => setStopAsked((asked) => (asked === id ? null : asked)), STOP_CONFIRM_MS);
+	};
 
 	const onConvene = () => {
 		const title = conveneTarget === "new" ? (conveneTitle || null) : null;
@@ -97,6 +114,12 @@ export function SessionsRail({ store, collapsed }) {
 					${modelChip ? html`<span class=${modelChip.cls} ...${modelChip.title ? { title: modelChip.title } : {}}>${modelChip.text}</span>` : null}
 					${modChip ? html`<span class=${modChip.cls} title=${modChip.title}>${modChip.text}</span>` : null}
 					${ring ? html`<span class="session-ring">${ring}</span>` : null}
+					${record.stop_pending ? html`<span class="session-stopping">Stopping...</span>`
+						: canStop(record) ? html`
+							<button class=${"session-stop" + (stopAsked === id ? " asked" : "")}
+								title="End its turn, the command it is running and its background agents"
+								onClick=${(e) => onStop(e, id)}>${stopAsked === id ? "Really stop?" : "Stop"}</button>
+						` : null}
 					<span class="session-age">${age}</span>
 					${record.conversation_id ? html`<span class="session-linked">⇢</span>` : null}
 				</span>

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
 	answerCmd, awayOnCmd, awayOffCmd, spawnFreshCmd, resumeCmd, combineCmd, forceEndCmd, setHiddenCmd,
-	conveneCmd, ackSessionCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
+	conveneCmd, ackSessionCmd, stopCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
 } from './commands.js';
 
 const FIXED_ISO = '2026-06-15T12:00:00.000Z';
@@ -140,6 +140,13 @@ test('conveneCmd omits title from value when absent', () => {
 test('ackSessionCmd builds the ack write at session_acks/<sessionId>', () => {
 	const cmd = ackSessionCmd('s1', () => 'T');
 	assert.deepEqual(cmd, { path: 'session_acks/s1', value: 'T' });
+});
+
+test('stopCmd builds the stop push into stop_commands', () => {
+	assert.deepEqual(stopCmd('s1', () => 'T'), {
+		path: 'stop_commands',
+		value: { session_id: 's1', issued_at: 'T' },
+	});
 });
 
 test('messageCmd builds the free-form message push into message_commands', () => {
