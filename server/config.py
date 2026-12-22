@@ -83,6 +83,9 @@ class Config:
 	# 168 (7 days). Separate from conversation retention on purpose - admin
 	# notices are low-volume system breadcrumbs, tuned independently.
 	admin_notification_retention_hours: int = 168
+	# Days a rotated NSSM console log survives before the sweep deletes it; 0 disables.
+	# Env: SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS, default 30.
+	console_log_retention_days: int = 30
 
 
 def load_config(dotenv_path: str | Path | None = None) -> Config:
@@ -121,6 +124,7 @@ def load_config(dotenv_path: str | Path | None = None) -> Config:
 		conversation_retention_hours=int(os.environ.get("SWITCHBOARD_CONVERSATION_RETENTION_HOURS", "72")),
 		conversation_idle_end_days=int(os.environ.get("SWITCHBOARD_CONVERSATION_IDLE_END_DAYS", "14")),
 		admin_notification_retention_hours=int(os.environ.get("SWITCHBOARD_ADMIN_NOTIFICATION_RETENTION_HOURS", "168")),
+		console_log_retention_days=int(os.environ.get("SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS", "30")),
 	)
 	require_token_for_nonloopback(cfg.host, cfg.auth_token)
 	return cfg

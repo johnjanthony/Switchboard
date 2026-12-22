@@ -41,6 +41,7 @@ server/
   rate_limiter.py      Per-conversation token-bucket rate limiter consumed by ask_human, notify_human, send_document_human, and message_and_await_agent / post_agent_message (which degrade to FCM suppression instead of rejecting)
   canonicalization.py  Canonical-cwd normalization (display-only; cwd is a display tag)
   logging_jsonl.py     JSONL audit log
+  console_logs.py      NSSM console logs: DropPolledAccessLines (successful inbox, /stats and /widget-status polls stay out of the access log) and prune_rotated_logs, run by the hourly conversation sweep
   inbound.py           Shared inbound human-to-agent delivery ladder (deliver_human_message for free-form phone messages, deliver_background_answer for background-ask answers); per member: resolve a live blocking ask -> wake a wait -> queue a session notice
   hydration.py         Rebuilds Registry state from Firebase on startup (conversations survive restart)
   rules_audit.py       Startup audit of the deployed RTDB rules (placeholder/test-mode detection; loud, non-fatal)
@@ -281,7 +282,7 @@ nssm status switchboard
 
 **Agents rebuilding or restarting the service MUST use `-SkipTests`.** The pytest gate takes ~15 seconds, which consumes the auto-reconnect window (31 seconds) and causes the MCP connection to drop permanently. With `-SkipTests`, the service restarts in ~3 seconds and agents auto-reconnect within the window.
 
-Logs: `logs\switchboard.jsonl` (JSONL audit), `logs\nssm-stdout.log` / `nssm-stderr.log` (uvicorn console). NSSM sets `AppDirectory` to the repo root so `config.py`'s `.env` fallback resolves correctly.
+Logs: `logs\switchboard.jsonl` (JSONL audit), `logs\nssm-stdout.log` / `nssm-stderr.log` (uvicorn console). NSSM rotates the console logs at 5 MB and on every start; the hourly sweep, which also runs at service start, deletes rotated ones older than `SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS` (default 30, 0 disables). NSSM sets `AppDirectory` to the repo root so `config.py`'s `.env` fallback resolves correctly.
 
 **Diagnostic:** `curl -s http://localhost:9876/healthz | python -m json.tool` reports listener supervision state, dispatch-loop crash counts, pending-question state, what the process is running (`service`: start time, source fingerprint, git HEAD), and which live sessions run an older mod than the repo (`mod`: `repo_fingerprint`, `stale_sessions`). `smoke.py --preflight-only` is the read-only way to ask "is the deployed service current?".
 

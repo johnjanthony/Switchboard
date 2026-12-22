@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import time
+from server.console_logs import prune_rotated_logs
 from server.registry import Registry
 from server.logging_jsonl import JsonlLogger
 from server.messenger import (
@@ -903,11 +905,12 @@ async def _prune_admin_notifications_once(backend, logger, *, retention_hours, n
 async def dispatch_conversation_sweep(
 	registry, backend, logger, supervisor, *,
 	retention_hours, admin_retention_hours, interval: float = 3600.0, idle_end_days: int = 0,
+	console_log_dir=None, console_log_days: int = 0,
 ):
 	"""Hourly retention judge: delete ended conversations past their horizon
 	(and their Storage blobs), end Active conversations nobody has been in for
-	idle_end_days (0 disables), then prune admin_notifications past their own
-	window. Runs a pass immediately at startup, then hourly. Each pass is
+	idle_end_days (0 disables), then prune admin_notifications and
+	NSSM's rotated console logs past their own windows. Runs a pass immediately at startup, then hourly. Each pass is
 	isolated - a failure in one records a crash but does not skip the others.
 	The idle pass runs after the deletion pass so one tick never ends and
 	deletes the same conversation."""
@@ -939,6 +942,16 @@ async def dispatch_conversation_sweep(
 			)
 			if pruned:
 				await logger.info(f"admin_notifications_pruned: {len(pruned)}")
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			ok = False
+			await supervisor.record_crash(exc)
+		try:
+			if console_log_dir is not None:
+				logs = await asyncio.to_thread(prune_rotated_logs, console_log_dir, days=console_log_days, now_ts=time.time())
+				if logs.files or logs.in_use:
+					await logger.info(f"console_logs_pruned: files={logs.files} mb={logs.size / 1048576:.0f} in_use={logs.in_use}")
 		except asyncio.CancelledError:
 			raise
 		except Exception as exc:

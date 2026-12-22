@@ -47,6 +47,7 @@ from server.gateway.dispatch import (
 )
 from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_failure_hook
 from server.http_auth import TokenAuthMiddleware
+from server.console_logs import DropPolledAccessLines
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
 from server.registry import Registry
@@ -315,14 +316,6 @@ def _build_telemetry_route(session_registry, quota_store, backend, logger, regis
 				await logger.surface_error(f"session_title_sync_error: {exc}")
 		return JSONResponse({}, status_code=200)
 	return telemetry
-
-
-class _DropInboxAccessLines(logging.Filter):
-	"""Every open session polls its inbox every 2 s; those lines would drown
-	logs/nssm-stdout.log, so uvicorn's access logger drops them."""
-
-	def filter(self, record: logging.LogRecord) -> bool:
-		return "/inbox" not in record.getMessage()
 
 
 def _build_session_start_route(session_registry: SessionRegistry, logger, registry=None, backend=None):
@@ -1330,7 +1323,7 @@ async def _run(config: Config) -> None:
 		port=config.port,
 		log_level="info",
 	)
-	logging.getLogger("uvicorn.access").addFilter(_DropInboxAccessLines())
+	logging.getLogger("uvicorn.access").addFilter(DropPolledAccessLines())
 	server = SwitchboardServer(uv_config, stop)
 
 	dispatch_task = asyncio.create_task(
@@ -1400,6 +1393,8 @@ async def _run(config: Config) -> None:
 			retention_hours=config.conversation_retention_hours,
 			admin_retention_hours=config.admin_notification_retention_hours,
 			idle_end_days=config.conversation_idle_end_days,
+			console_log_dir=_Path(config.log_path).parent,
+			console_log_days=config.console_log_retention_days,
 		)
 	)
 	presence_task = asyncio.create_task(dispatch_presence(backend, loop_sups["dispatch_presence"]))

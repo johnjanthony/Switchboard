@@ -849,7 +849,7 @@ NSSM wraps the Python server; the service runs as **LocalSystem** by default. Sc
 
 - `logs/switchboard.jsonl` — structured JSONL audit log. Every tool call, resolution, spawn, and surface-error event records here with `(conversation_id, sender, request_id?)` correlation.
 - `logs/sessions/<conversation_id>_<YYYYMMDD_HHMMSS>.log` — per-conversation human-readable transcript. The timestamp suffix is the server-process start time captured once at startup, so each server restart begins a fresh transcript file per conversation.
-- `logs/nssm-stdout.log` / `logs/nssm-stderr.log` — current process stdout/stderr. NSSM rotates these to timestamped filenames when a log reaches ~5 MB (AppRotateBytes 5242880, AppRotateOnline 1), online while the service runs.
+- `logs/nssm-stdout.log` / `logs/nssm-stderr.log` — current process stdout/stderr. NSSM rotates these to timestamped filenames when a log reaches ~5 MB (AppRotateBytes 5242880, AppRotateOnline 1), online while the service runs. The hourly conversation sweep deletes rotated files older than `SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS`, and `server/console_logs.py` keeps the successful inbox, `/stats` and `/widget-status` polls out of the access log.
 - `logs/spawn-launcher.log` — the launcher's own log.
 
 ### 13.3 Plugin install
@@ -898,6 +898,7 @@ Every variable below is read by `server/config.py` unless noted otherwise.
 | `SWITCHBOARD_CONVERSATION_RETENTION_HOURS` | No | `72` | How long an Ended conversation (index card, messages, answers, Storage blobs) survives, counted from `meta.ended_at`, before the conversation sweep deletes it. |
 | `SWITCHBOARD_CONVERSATION_IDLE_END_DAYS` | No | `14` | Days an Active conversation with no alive member, bound session, pending question or live waiter may sit idle before the conversation sweep ends it. `0` disables. |
 | `SWITCHBOARD_ADMIN_NOTIFICATION_RETENTION_HOURS` | No | `168` | How long an `admin_notifications` entry survives the hourly sweep. |
+| `SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS` | No | `30` | Days a rotated NSSM console log survives before the hourly sweep deletes it. `0` disables. |
 
 **Not a `config.py` field, but named here for completeness:** `SWITCHBOARD_WSL_HOME` (read directly by `server/main.py`'s `resolve_wsl_home`, not by `Config`) short-circuits the WSL-home probe — first-priority source, used when the NSSM service runs in Session 0 where the `wsl.exe` probe fails (§9.2). One more is client-side only, read by the mod rather than the server: `SWITCHBOARD_BASE_URL` (§13.3).
 

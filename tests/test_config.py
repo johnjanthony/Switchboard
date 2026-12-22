@@ -192,6 +192,19 @@ def test_admin_notification_retention_hours_configurable_via_env(monkeypatch, tm
 	assert cfg.admin_notification_retention_hours == 48
 
 
+def test_console_log_retention_days_defaults_to_30(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	cfg = load_config(dotenv_path=tmp_path / "no.env")
+	assert cfg.console_log_retention_days == 30
+
+
+def test_console_log_retention_days_configurable_via_env(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	monkeypatch.setenv("SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS", "7")
+	cfg = load_config(dotenv_path=tmp_path / "no.env")
+	assert cfg.console_log_retention_days == 7
+
+
 def test_auth_token_default_none(monkeypatch, tmp_path):
 	_clear_env(monkeypatch)
 	cfg = load_config(dotenv_path=tmp_path / "does-not-exist.env")

@@ -130,6 +130,30 @@ async def test_dispatch_loop_runs_conversation_and_admin_passes_and_can_be_cance
 
 
 @pytest.mark.asyncio
+async def test_the_hourly_pass_prunes_rotated_console_logs(tmp_path):
+	import os
+	old = tmp_path / "nssm-stdout-20260422T175212.519.log"
+	old.write_bytes(b"x" * 10)
+	os.utime(old, (time.time() - 31 * 86400,) * 2)
+	logger = make_logger()
+	supervisor = _make_loop_supervisor(None, logger, "dispatch_conversation_sweep")
+	task = asyncio.create_task(dispatch_conversation_sweep(
+		Registry(), _SweepBackend({}), logger, supervisor,
+		retention_hours=72, admin_retention_hours=168, interval=10.0,
+		console_log_dir=tmp_path, console_log_days=30,
+	))
+	for _ in range(200):
+		await asyncio.sleep(0.01)
+		if not old.exists():
+			break
+	assert not old.exists()
+	assert supervisor._crash_count == 0
+	task.cancel()
+	with pytest.raises(asyncio.CancelledError):
+		await task
+
+
+@pytest.mark.asyncio
 async def test_admin_prune_deletes_only_stale_entries():
 	now = 1_000_000.0
 	backend = _SweepBackend({}, admin={

@@ -2,7 +2,6 @@
 mod's single read route, and the stop it carries."""
 
 import json
-import logging
 
 import pytest
 from starlette.applications import Starlette
@@ -124,17 +123,3 @@ def test_the_inbox_is_behind_the_bearer_gate_for_a_non_loopback_peer():
 	with TestClient(app) as client:
 		assert client.get("/sessions/s1/inbox").status_code == 401
 		assert client.get("/sessions/s1/inbox", headers={"Authorization": "Bearer tok"}).status_code == 200
-
-
-def _access_record(path: str) -> logging.LogRecord:
-	return logging.LogRecord(
-		"uvicorn.access", logging.INFO, __file__, 1, '%s - "%s %s HTTP/%s" %d',
-		("127.0.0.1:50000", "GET", path, "1.1", 200), None,
-	)
-
-
-def test_the_access_log_filter_drops_inbox_lines_only():
-	from server.main import _DropInboxAccessLines
-	drop = _DropInboxAccessLines()
-	assert drop.filter(_access_record("/sessions/s1/inbox")) is False
-	assert drop.filter(_access_record("/agent_status")) is True
