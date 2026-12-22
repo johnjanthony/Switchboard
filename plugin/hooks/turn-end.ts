@@ -33,11 +33,21 @@ export function isOwnSubmit(origin: { kind: string; name?: string } | undefined)
 	return origin !== undefined && origin.kind === 'plugin' && origin.name === 'switchboard'
 }
 
+// The answer to a question John's own message overtook (server/gateway/handlers.py words it the same).
+export function overtakenText(messages: readonly string[]): string {
+	return ['[Your question was not sent: John wrote first. Act on this, then ask again if you still need to]', ...messages].join('\n\n')
+}
+
+// A blocking question, which holds the turn until John replies.
+export function isBlockingAsk(tool: string, input: Readonly<Record<string, unknown>>): boolean {
+	return tool === 'mcp__switchboard__ask_human' && input.background !== true
+}
+
 // A question that reached John and ran: a blocking ask_human, or AskUserQuestion
 // (from the phone or the terminal). A rejected dialog comes back as isError, not
 // deny. A background ask does not count: it does not end an away-mode turn either.
 export function askedJohn(tool: string, input: Readonly<Record<string, unknown>>, ran: { deny?: string; isError?: boolean }): boolean {
 	if (ran.deny !== undefined || ran.isError === true) return false
 	if (tool === 'AskUserQuestion') return true
-	return tool === 'mcp__switchboard__ask_human' && input.background !== true
+	return isBlockingAsk(tool, input)
 }

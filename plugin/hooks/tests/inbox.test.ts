@@ -183,3 +183,34 @@ test('a second start or an attach adds no second timer', async ($, on) => {
 	await w.clock.advance(2000)
 	expect(inboxPolls(w)).toHaveLength(1)
 })
+
+const ASK = { tool: 'mcp__switchboard__ask_human', question: 'Which one?', sender: 'Claude' }
+
+test('a message already waiting answers a question instead of waiting behind it', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: '', turnId: 'T1' })
+	w.inbox.push({ notices: [HI], away: true })
+	await w.clock.advance(2000)
+	const ran = await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
+	expect(w.toolInputs).toEqual([])
+	expect(String(ran.result)).toContain(HI)
+	expect(String(ran.result)).toContain('was not sent')
+	await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
+	expect(w.toolInputs).toHaveLength(1)
+})
+
+test('a background question, a subagent\'s and one at the desk go out as before', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: '', turnId: 'T1' })
+	w.inbox.push({ notices: [HI], away: true })
+	await w.clock.advance(2000)
+	await $.tool.call({ ...ASK, agentId: 'A1' } as Parameters<typeof $.tool.call>[0])
+	await $.tool.call({ ...ASK, background: true } as Parameters<typeof $.tool.call>[0])
+	expect(w.toolInputs).toHaveLength(2)
+	w.inbox.push({ notices: [HI], away: false })
+	await w.clock.advance(2000)
+	await $.tool.call(ASK as Parameters<typeof $.tool.call>[0])
+	expect(w.toolInputs).toHaveLength(3)
+})

@@ -20,7 +20,7 @@ import { isOwnCall, preToolState } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
 import { claudeConfigRoots, effortLevel, latestTitle, measureReport } from './telemetry'
-import { askedJohn, isOwnSubmit, REDIRECT_CAP_NOTICE, redirectPlan } from './turn-end'
+import { askedJohn, isBlockingAsk, isOwnSubmit, overtakenText, REDIRECT_CAP_NOTICE, redirectPlan } from './turn-end'
 
 const SWITCHBOARD_TOOL = /^mcp__switchboard__/
 
@@ -865,6 +865,11 @@ export const register: Register = on => {
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', ...preToolState(tool, input as Record<string, unknown>) })
 		let call = SWITCHBOARD_TOOL.test(tool) ? ({ ...e, cli_session_id: sessionId, cwd } as typeof e) : e
 		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, next.signal) : undefined
+		if (agentId === undefined && !own && lastAway && isBlockingAsk(tool, input as Record<string, unknown>)) {
+			// Held messages ride a tool result, and this one comes only when John replies.
+			const waiting = await takeHeld($)
+			if (waiting.length > 0) answered = { result: overtakenText(waiting) }
+		}
 		const docPath = (input as Record<string, unknown>).path
 		if (tool === SEND_DOCUMENT_TOOL && typeof docPath === 'string' && readsInSession(await $.env.get('WSL_DISTRO_NAME'), cwd)) {
 			// A hook that throws is skipped whole, and the call would go out without its session id.

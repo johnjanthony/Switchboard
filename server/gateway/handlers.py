@@ -310,6 +310,13 @@ def build_tool_handlers(
 			await logger.rate_limited(conversation_id, "ask_human")
 			return _rate_limit_error()
 
+		if not background and registry.global_away_mode and session_registry is not None:
+			# What John wrote just before would otherwise wait for the reply to this
+			# question. The session's mod does the same for what it already took.
+			waiting = session_registry.pop_notices(cli_session_id)
+			if waiting:
+				return "\n\n".join(["[Your question was not sent: John wrote first. Act on this, then ask again if you still need to]", *waiting])
+
 		if background:
 			if not registry.global_away_mode:
 				# At-desk: a background asker must not fall back to blocking -
