@@ -14,6 +14,7 @@ from server.gateway.bg_tasks import _spawn_bg
 from server.gateway.parked import finish_parked_resolve
 from server.gateway.pending_lifecycle import park_pending, terminate_pending
 from server.firebase_supervisor import LoopSupervisor
+from server.session_registry import STOP_FRESH_SECONDS
 from server.command_freshness import COMMAND_TTL_SECONDS, command_age_seconds
 
 class _DispatchResponsesBackend(ResponsePoller, MessageWriter, ConversationStore):
@@ -378,6 +379,42 @@ async def dispatch_session_control_commands(session_registry, catalog, backend, 
 	await backend.start_session_control_command_listener(_handle)
 
 
+async def dispatch_session_stop_commands(session_registry, backend, logger, supervisor):
+	"""Watch /stop_commands for a Stop pressed on the phone or Operator.
+
+	command shape: {"session_id", "issued_at"}. An accepted stop waits in memory
+	for the session's next inbox poll; a refused one is told to the phone."""
+	from server.session_control import stop_refusal
+
+	async def _handle(cmd: dict):
+		try:
+			sid = cmd.get("session_id")
+			if not isinstance(sid, str) or not sid:
+				await logger.surface_error(f"session_stop_command_invalid: {cmd}")
+				supervisor.record_success()
+				return
+			reason = stop_refusal(session_registry, sid, command_age_seconds(cmd.get("issued_at")))
+			if reason is not None:
+				await logger.info(f"session_stop_refused: session={sid} reason={reason}")
+				await backend.send_text(reason)
+			else:
+				session_registry.request_stop(sid)
+				await logger.info(f"session_stop_requested: session={sid}")
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			await _report_command_failure(
+				backend, logger, supervisor, exc,
+				kind="session_stop",
+				notice=f"Stop failed: {exc}. Press Stop again; check logs.",
+			)
+			raise
+		else:
+			supervisor.record_success()
+
+	await backend.start_session_stop_command_listener(_handle)
+
+
 async def dispatch_convene_commands(registry, session_registry, backend, logger, supervisor, spawn_handler=None):
 	"""Watch /convene_commands for phone/Operator convene requests.
 
@@ -740,6 +777,15 @@ async def _session_sweep_once(
 			except Exception as exc:
 				if logger is not None:
 					await logger.surface_error(f"session_control_notice_error: {exc}")
+	for rec in session_registry.expire_stops():
+		if logger is not None:
+			await logger.info(f"session_stop_expired: session={rec.cli_session_id}")
+		if backend is not None:
+			try:
+				await backend.send_text(f"Not stopped: {rec.name or rec.sender or 'the session'} did not pick up the stop within {STOP_FRESH_SECONDS:.0f} seconds.")
+			except Exception as exc:
+				if logger is not None:
+					await logger.surface_error(f"session_stop_notice_error: {exc}")
 	if registry is not None:
 		await _park_lost_sessions_asks(registry, session_registry, logger)
 		if not in_grace:

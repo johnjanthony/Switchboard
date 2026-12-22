@@ -36,6 +36,7 @@ from server.gateway.dispatch import (
 	dispatch_combine_commands,
 	dispatch_message_commands,
 	dispatch_session_control_commands,
+	dispatch_session_stop_commands,
 	dispatch_convene_commands,
 	dispatch_force_end_commands,
 	dispatch_spawn_commands,
@@ -1186,6 +1187,7 @@ async def _run(config: Config) -> None:
 		"dispatch_combine_commands": LoopSupervisor("dispatch_combine_commands", backend, logger.surface_error),
 		"dispatch_message_commands": LoopSupervisor("dispatch_message_commands", backend, logger.surface_error),
 		"dispatch_session_control_commands": LoopSupervisor("dispatch_session_control_commands", backend, logger.surface_error),
+		"dispatch_session_stop_commands": LoopSupervisor("dispatch_session_stop_commands", backend, logger.surface_error),
 		"dispatch_convene_commands": LoopSupervisor("dispatch_convene_commands", backend, logger.surface_error),
 		"dispatch_force_end_commands": LoopSupervisor("dispatch_force_end_commands", backend, logger.surface_error),
 		"dispatch_spawn_commands": LoopSupervisor("dispatch_spawn_commands", backend, logger.surface_error),
@@ -1351,6 +1353,10 @@ async def _run(config: Config) -> None:
 		)
 	)
 
+	session_stop_task = asyncio.create_task(
+		dispatch_session_stop_commands(session_registry, backend, logger, loop_sups["dispatch_session_stop_commands"])
+	)
+
 	convene_task = asyncio.create_task(
 		dispatch_convene_commands(
 			registry, session_registry, backend, logger, loop_sups["dispatch_convene_commands"], spawn_handler,
@@ -1420,6 +1426,7 @@ async def _run(config: Config) -> None:
 		combine_task.cancel()
 		message_task.cancel()
 		session_control_task.cancel()
+		session_stop_task.cancel()
 		convene_task.cancel()
 		force_end_task.cancel()
 		spawn_task.cancel()
@@ -1436,6 +1443,8 @@ async def _run(config: Config) -> None:
 			await message_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await session_control_task
+		with contextlib.suppress(asyncio.CancelledError):
+			await session_stop_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await convene_task
 		with contextlib.suppress(asyncio.CancelledError):

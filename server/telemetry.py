@@ -97,6 +97,9 @@ def parse_telemetry(body) -> dict:
 	control = _control(body.get("control"))
 	if control is not None:
 		report["control"] = control
+	agents = body.get("background_agents")
+	if _is_int(agents) and agents >= 0:
+		report["background_agents"] = agents
 	fingerprint = body.get("mod_fingerprint")
 	if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint):
 		report["mod_fingerprint"] = fingerprint

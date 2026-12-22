@@ -111,10 +111,10 @@ def test_a_stop_inside_the_window_is_taken():
 	assert sessions.take_stop("s1") is True
 
 
-def test_a_stop_is_never_part_of_the_persisted_record():
+def test_only_the_pending_flag_of_a_stop_is_persisted():
 	sessions = _sessions("s1")
 	sessions.request_stop("s1")
-	assert not any("stop" in key for key in sessions.get("s1").to_payload())
+	assert [key for key in sessions.get("s1").to_payload() if "stop" in key] == ["stop_pending"]
 
 
 def test_the_inbox_is_behind_the_bearer_gate_for_a_non_loopback_peer():

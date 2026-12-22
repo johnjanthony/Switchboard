@@ -122,6 +122,12 @@ class SessionRecord:
 	control_model: str | None = None
 	control_effort: str | None = None
 	control_request: dict | None = None
+	# Subagents running now, as the session's mod reports them; None = a mod that
+	# never has, which cannot stop them either. A stop John pressed that the
+	# session has not taken yet: the stop itself lives in memory, so the flag is
+	# never hydrated.
+	background_agents: int | None = None
+	stop_pending: bool = False
 
 	def to_payload(self) -> dict:
 		payload = asdict(self)
@@ -141,7 +147,8 @@ class SessionRegistry:
 		self._mirror_canon: dict[str, str] = {}
 		self._recent_resumes: list = []
 		# Stop requests by session, stamped with the monotonic clock. Kept apart
-		# from SessionRecord so a stop is never mirrored to Firebase or hydrated.
+		# from SessionRecord so a stop never outlives this process; only the
+		# record's stop_pending is mirrored, for the phone's "Stopping...".
 		self._stops: dict[str, float] = {}
 		# Last inbox poll by session, on the monotonic clock: the liveness
 		# heartbeat. Kept apart from SessionRecord, like stops, so a poll every
@@ -234,8 +241,11 @@ class SessionRegistry:
 		rec.control_supported = False
 		rec.control_model = None
 		rec.control_effort = None
+		# Reported again at the first poll, after a reload too.
+		rec.background_agents = None
 		if not reload:
 			rec.control_request = None
+			self._drop_stop(rec)
 		self._fire_mirror(rec)
 		return rec
 
@@ -296,6 +306,7 @@ class SessionRegistry:
 		rec.last_event_at = ended_at or self._now()
 		rec.last_transition_source = "session_end"
 		rec.in_tool = False
+		self._drop_stop(rec)
 		self._fire_mirror(rec)
 		return rec
 
@@ -357,6 +368,8 @@ class SessionRegistry:
 			rec.control_effort = control["effort"]
 			if rec.control_request is not None and rec.control_request["id"] == control["id"]:
 				rec.control_request = None
+		if "background_agents" in report:
+			rec.background_agents = report["background_agents"]
 		changed = before is None or rec.to_payload() != before
 		rec.last_event_at = self._now()
 		if changed:
@@ -450,16 +463,43 @@ class SessionRegistry:
 		return notices
 
 	def request_stop(self, cli_session_id: str) -> bool:
-		"""Queue a stop for the session's running turn; False for an unknown session."""
-		if cli_session_id not in self._records:
+		"""Queue a stop for what the session is running; False for an unknown session."""
+		rec = self._records.get(cli_session_id)
+		if rec is None:
 			return False
 		self._stops[cli_session_id] = self._mono()
+		rec.stop_pending = True
+		self._fire_mirror(rec)
 		return True
 
 	def take_stop(self, cli_session_id: str) -> bool:
-		"""Pop the session's stop: True only when one was queued within STOP_FRESH_SECONDS."""
-		requested_at = self._stops.pop(cli_session_id, None)
-		return requested_at is not None and self._mono() - requested_at <= STOP_FRESH_SECONDS
+		"""Pop the session's stop: True only when one was queued within
+		STOP_FRESH_SECONDS. An older one is left for expire_stops, which tells John."""
+		requested_at = self._stops.get(cli_session_id)
+		if requested_at is None or self._mono() - requested_at > STOP_FRESH_SECONDS:
+			return False
+		rec = self._records[cli_session_id]
+		self._drop_stop(rec)
+		self._fire_mirror(rec)
+		return True
+
+	def expire_stops(self) -> list[SessionRecord]:
+		"""Drop the stops no poll took in time, returning their sessions."""
+		now = self._mono()
+		dropped = []
+		for sid in [sid for sid, at in self._stops.items() if now - at > STOP_FRESH_SECONDS]:
+			rec = self._records.get(sid)
+			if rec is None:
+				del self._stops[sid]
+				continue
+			self._drop_stop(rec)
+			self._fire_mirror(rec)
+			dropped.append(rec)
+		return dropped
+
+	def _drop_stop(self, rec: SessionRecord) -> None:
+		self._stops.pop(rec.cli_session_id, None)
+		rec.stop_pending = False
 
 	def request_control(self, cli_session_id: str, model: str | None, effort: str | None) -> str:
 		"""Hold an accepted model and effort pick for the session, replacing one it
@@ -595,6 +635,7 @@ class SessionRegistry:
 			control_model=data.get("control_model"),
 			control_effort=data.get("control_effort"),
 			control_request=_control_request(data.get("control_request")),
+			background_agents=data.get("background_agents") if isinstance(data.get("background_agents"), int) else None,
 		)
 		self._judge_mod(rec)
 		self._records[sid] = rec
@@ -602,9 +643,9 @@ class SessionRegistry:
 		# an identical payload.
 		payload = rec.to_payload()
 		self._mirror_canon[sid] = json.dumps(payload, sort_keys=True, separators=(",", ":"), default=str)
-		# A stored open dialog is stale after a restart (approvals live in
-		# memory): write the cleared record back now, not at its next change.
-		if data.get("awaiting_approval"):
+		# A stored open dialog or untaken stop is stale after a restart (both live
+		# in memory): write the cleared record back now, not at its next change.
+		if data.get("awaiting_approval") or data.get("stop_pending"):
 			self._mirror_canon.pop(sid, None)
 			self._fire_mirror(rec)
 
