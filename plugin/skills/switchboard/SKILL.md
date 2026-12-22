@@ -38,7 +38,7 @@ Spawned sessions auto-enter away mode on spawn (the phone auto-enables it) — d
 
 **At-desk `ask_human` redirect.** If `ask_human` returns the literal string `"ERROR: John is at his desk. Ask this question via the terminal."`, the human is at their desk, and your question has already been delivered to their phone as a passive notification (chat history + Updates channel, no reply UI). Your next action is to **produce the question content verbatim in the terminal** — the human will respond via terminal input. Do NOT retry `ask_human`, do NOT call `set_away_mode(false)` (the flag is already off), and do NOT treat this as an error worth surfacing beyond asking the question. This redirect only applies to `ask_human`; `notify_human` and `send_document_human` always deliver normally regardless of away-mode state. A background ask (`ask_human(..., background=true)`) gets a DIFFERENT at-desk sentinel, `"ERROR: John is at his desk. State your question in the terminal and continue working."` — the two literals are not interchangeable: the blocking sentinel above means ask via the terminal and wait there for the reply, while this one means state the question in the terminal and keep working, do NOT convert a background at-desk return into a blocking terminal ask.
 
-**John can message you unprompted.** John can inject free-form messages into your conversation at any time - not just as a reply to a pending `ask_human`. They arrive one of three ways: (a) as the resolution of a blocked `ask_human`, reading like `[John interjected - not a direct answer to your question] <John's text>` - treat this as a fresh instruction, not an answer, and re-ask your original question afterward if it still needs one; (b) as a `message_and_await_agent` wake whose log contains a line like `John: <John's text>`; or (c) as an injected context note reading like `John (from phone): <John's text>`, delivered mid-turn or at a turn boundary, or, when your session is idle, as a new prompt the switchboard plugin submits. Act on the content directly - do not treat an interjection as an answer to the question you asked.
+**John can message you unprompted.** John can inject free-form messages into your conversation at any time - not just as a reply to a pending `ask_human`. They arrive one of three ways: (a) as the resolution of an `ask_human`, reading like `[John interjected - not a direct answer to your question] <John's text>`, or like `[Your question was not sent: John wrote first. ...] <John's text>` when his message came before your question - treat this as a fresh instruction, not an answer, and re-ask your original question afterward if it still needs one; (b) as a `message_and_await_agent` wake whose log contains a line like `John: <John's text>`; or (c) as an injected context note reading like `John (from phone): <John's text>`, delivered mid-turn or at a turn boundary, or, when your session is idle, as a new prompt the switchboard plugin submits. Act on the content directly - do not treat an interjection as an answer to the question you asked.
 
 ---
 
@@ -57,6 +57,7 @@ Switchboard is a local MCP gateway that lets you reach John on his phone while h
 - **`combine_conversations(source_id, target_id)`** — move all members of `source_id` into `target_id`; source ends. Non-blocking. Returns one-line JSON: `{"status":"ok","source":...,"target":...,"detail":...}`; ERROR strings unchanged.
 - **`lookup_conversation_ids(cwd_filter?, sender_contains?, title_contains?)`** — find conversations matching filters. At least one filter required. Returns one-line JSON: `{"status":"ok","conversations":[{conversation_id, title, last_activity_at, created_at, origin, members:[{sender, state}]}]}`, sorted by `last_activity_at` descending, Active-only; ERROR strings unchanged.
 - **`leave_conversation(sender, parting_message)`** — leave your current conversation. `parting_message` is required. Session falls back to home conversation (away on) or unbound terminal output (away off). Returns one-line JSON: `{"status":"ok","conversation_id":...}`; ERROR strings unchanged.
+- **`hand_off(sender, summary, next_prompt, approved)`** - hand this session to a fresh one in the same terminal and the same conversation. The last call of a handoff; see Handing off below. Returns one-line JSON `{"status":"ok","conversation_id":...,"next":...}`, or `"ERROR: ..."` when this session cannot be cleared (not in a terminal, or an older mod): then give John the summary and the next-session prompt yourself.
 - **`set_away_mode(value)`** — flip the away-mode flag to `true` or `false`. Persisted to Firebase. Flipping to `false` bulk-resolves any pending `ask_human` questions with the at-desk notice (their askers re-ask in their terminals) and reports the count in the return string.
 
 **Retired tools (do not call):**
@@ -164,6 +165,18 @@ instead of ending your turn. This keeps the session alive so John can queue addi
 Treat `{"status":"timeout"}` as permission to end the session gracefully.
 
 The "discrete task John handed to you" phrasing is load-bearing — do not ping between internal subtasks.
+
+## Handing off
+
+John hands a session off when he wants a fresh one to carry on: with the Hand off button (you get a message asking for it), by replying `/handoff`, or in words.
+
+1. Finish the step you are on. Wait for your background agents or stop them: they outlive the switch, and their results would reach a session that does not know them.
+2. Run your handoff routine (`/handoff`, if you have it). If it offers to start the successor itself, such as cerebro's `start_successor`, decline.
+3. Call `hand_off` last. `summary` is the routine's summary, any command left running included. `next_prompt` is what the fresh session should read and do first; for a ticket, the take line. Together they are all it will know.
+4. `approved` is true only if John has already approved that next step. When in doubt pass false: the fresh session then asks him before it changes anything.
+5. End your turn and say nothing more. The session is cleared, and the fresh one takes over your name and this conversation.
+
+Call `hand_off` only when John asked for the handoff from his phone, or asked you to start the successor here. A `/handoff` he types at his desk ends with the printed summary, as before.
 
 ## Sending files with `send_document_human`
 
