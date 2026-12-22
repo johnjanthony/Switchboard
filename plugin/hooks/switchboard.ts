@@ -903,8 +903,9 @@ export const register: Register = on => {
 		if (askedJohn(tool, input as Record<string, unknown>, ran)) await update($, redirects, () => 0)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PostToolUse', state: 'thinking' })
 		// Main loop only: a subagent must never receive John's message. Nor an aborted
-		// turn, whose results no model reads: it waits for the next prompt.
-		return agentId === undefined && !own && !stopping && !next.signal.aborted ? withHeldContext($, ran) : ran
+		// turn, whose results no model reads, nor one about to be cleared: it waits for
+		// the next prompt.
+		return agentId === undefined && !own && !stopping && !next.signal.aborted && handoff === null ? withHeldContext($, ran) : ran
 	})
 
 	// It fires for a subagent's run too, which is not the turn the session is

@@ -102,6 +102,18 @@ test('a message waiting before the switch is in the first prompt, and one during
 	expect(w.prompts.map(p => p.text).slice(1)).toEqual(['John (from phone): two'])
 })
 
+test('a message that comes with the hand_off call itself goes to the fresh session, not the old one', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: '', turnId: 'T1' })
+	await poll(w, { notices: [HI], away: true })
+	w.toolResult = OK
+	const ran = await $.tool.call({ tool: HAND_OFF_TOOL, ...INPUT } as Parameters<typeof $.tool.call>[0])
+	expect(ran.context).toBeUndefined()
+	await end($, w)
+	expect(w.prompts[0]?.text).toContain(HI)
+})
+
 test('a session that was not cleared stays as it was, and John gets the prompt', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
