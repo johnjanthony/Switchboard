@@ -69,9 +69,10 @@ These values live in `$.state`, so they survive a plugin reload, and they end at
 - **The engine's list, not the mod's.** Running subagents come from `$.agent.list()`, so the count holds across a reload and a `/clear`. A workflow's agents are not on that list, so Stop neither counts nor ends them.
 - **A stop at the edge of a turn.** The turn-end check reads the inbox too and can take the stop: it then ends the agents and starts no away-mode redirect. A stop between a submitted prompt and its turn aborts that turn as it starts.
 - **An agent that cannot be stopped** stays counted, keeps its own report, and is told to John.
+- **A stopped question left the session "active".** The server marks a session active when its question is cancelled, and that came after the turn's own end; it now does so only while the session still waits. The same happened on Esc during a question.
 - **A phone message waiting when Stop is pressed** starts the next turn, after the note, instead of being lost in the aborted turn's results.
 - A stop no poll took is told to John by the session sweep, which runs every 60 s.
-- **Live, 2026-12-22:** a shell command, two subagents, an open permission dialog and an open MCP call in a Windows terminal, a shell command in WSL and in the desktop app, the phone app on the emulator and Operator in Chrome. Each session was idle within 2.5 s and did not wake; one with a phone message waiting acted on the message. Not checked: the card of an open `ask_human`, and a command a subagent itself left in the background.
+- **Live, 2026-12-22:** a shell command, two subagents, an open permission dialog and an open MCP call in a Windows terminal, a shell command in WSL and in the desktop app, the phone app on the emulator and Operator in Chrome. Each session was idle within 2.5 s and did not wake; one with a phone message waiting acted on the message. In away mode, a stop with a question open beside a working subagent ended the subagent and withdrew the question. Not checked: a command a subagent itself left in the background.
 
 ## Approaches considered
 
