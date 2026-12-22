@@ -254,7 +254,7 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 | `/session_end` | POST | The mod's `session.end`: `{session_id, reason}`; runs `handle_session_end`, which marks the member dormant (§2.2); the route then closes the session's approvals (§6.1). Always 200. | Gated; rate-limited |
 | `/sessions` | GET | The session roster as JSON, with `cli_session_id` redacted to an 8-char prefix. | Gated |
 | `/sessions/{sid}/inbox` | GET | The mod's 2 s poll and the session's liveness heartbeat (§6, §10.6): `{notices, stop, away, pending_ask, control}`, popping the queued notices and a stop under 30 s old, with `away` and `pending_ask` read fresh; `control` is an unconfirmed model or effort pick, repeated until confirmed (§10.8). An unknown session's poll creates its record (source `poll`), with no notices and no stop. Its access-log lines are filtered out. | Gated |
-| `/sessions/{sid}/stop` | POST | Queues a stop for the session's running turn, delivered by its next inbox poll. No phone or Operator button calls it yet. | Gated; rate-limited |
+| `/sessions/{sid}/stop` | POST | Queues a stop for what the session is running, delivered by its next inbox poll. The phone and Operator write `stop_commands/` instead (§10.8). | Gated; rate-limited |
 | `/sessions/{sid}/telemetry` | POST | The mod's telemetry report (§10.5): context, rate limits, model, effort, title and the phone pick in force, validated field by field. Always 200. | Gated; rate-limited |
 | `/sessions/{sid}/commands` | POST | The slash commands the session's agent can run (§10.7), written to `session_commands/<sid>`. 404 for a session with no live record, 400 malformed, 503 when the write fails; the mod retries after the next turn. | Gated; rate-limited |
 | `/approvals` | POST | The `PermissionRequest` hook's long-poll (§6.1): the hook input as its body; held until decided (200 with the hook's decision JSON) or released (204); 503 while the service stops. At the desk a subagent's request, or a non-interactive session's, gets 204 at once. | Gated; rate-limited |
@@ -288,7 +288,7 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 | `tool.run` (every tool but the switchboard's own, AskUserQuestion and ExitPlanMode) | Fires only once a call is allowed: a recorded call whose dialog was predicted is reported allowed (`source` `tool_run`) to `/sessions/{sid}/approvals/settled` (§6.1). Both reports are posted from a `$.clock.after(0)` timer, since a No at a dialog interrupts the turn and aborts the `$` calls the `tool.call` hook makes after it. This replaced a `telemetry.log` hook on `tool_decision` records, which the org's security plugin skips from Claude Code 2.1.328. |
 | `command.run` (`rename`) | Re-reads the transcript once `/rename` has run and posts the new title (§10.3). |
 
-**Inbox poll.** Every interactive session, and every desktop-app session once the app attaches as a surface, polls `GET /sessions/{sid}/inbox` every 2 s, backing off to 30 s while the server fails. It is the only route that pops a Claude Code session's notices (§5). Each answer carries the session's queued notices, a pending stop, the global away flag and whether the session holds a live blocking ask. Idle, held notices are submitted as the session's next prompt, which starts a turn with nobody at the terminal; busy, they ride the next main-loop tool result, a typed prompt or the turn-end prompt; at the desk a draft in the prompt box defers delivery. A stop (`POST /sessions/{sid}/stop`) cancels the running turn; one that finds the session idle is dropped. Each poll is also the session's liveness heartbeat (§10.6). Headless `claude -p` runs do not poll.
+**Inbox poll.** Every interactive session, and every desktop-app session once the app attaches as a surface, polls `GET /sessions/{sid}/inbox` every 2 s, backing off to 30 s while the server fails. It is the only route that pops a Claude Code session's notices (§5). Each answer carries the session's queued notices, a pending stop, the global away flag and whether the session holds a live blocking ask. Idle, held notices are submitted as the session's next prompt, which starts a turn with nobody at the terminal; busy, they ride the next main-loop tool result, a typed prompt or the turn-end prompt; at the desk a draft in the prompt box defers delivery. A stop ends what the session is running (§10.8); one that finds nothing running is dropped. Each poll is also the session's liveness heartbeat (§10.6). Headless `claude -p` runs do not poll.
 
 **Bounded and fail-open.** `$.http.fetch` has no timeout, so every server call races a 1.5 s timer (`FETCH_TIMEOUT_MS`). Status and telemetry posts are fire-and-forget, and a down server never breaks a session. A 401 (a WSL session with a missing or wrong `SWITCHBOARD_TOKEN`) is written to the transcript once per session. A mod that fails to load shows as every switchboard tool call failing with `cli_session_id required` (§3).
 
@@ -546,6 +546,7 @@ combine_commands/<push_id>/     # phone → server, or server-internal
   issued_at
 
 session_control_commands/<push_id>/  # phone → server (model and effort pick, §10.8)
+stop_commands/<push_id>/       # phone, Operator → server ({session_id, issued_at}, §10.8)
   session_id
   model                         (catalog id; absent = the session's own)
   effort                        (tier; absent = the session's own)
@@ -648,6 +649,8 @@ sessions/<cli_session_id>/      # the SessionRegistry roster; source for Android
   control_model                (str | null) # the pick in force, as the mod reports it
   control_effort               (str | null)
   control_request              {id, model, effort, requested_at} | null  # accepted, not confirmed yet; hydrated
+  background_agents            int | null   # subagents running now, as the mod reports them; null = a mod that cannot stop them
+  stop_pending                 bool         # a stop the session has not taken yet; never hydrated
 
 session_commands/<cli_session_id>/   # server → phone (§10.7); deleted alongside the session record on prune
   commands[]                    [{name, description, argument_hint?}]
@@ -728,9 +731,11 @@ A desktop-app session polls like a terminal one once the app attaches as a surfa
 
 The mod reports the commands a session's agent can run (`$.command.list()` joined with the skill listing the model is shown, minus `ship` and `steward`, each with its argument hint) at session start, after a main-loop turn that changed the list, and again a day after the last accepted report. A reply reaches the agent as text, so built-ins and `disable-model-invocation` skills are not offered. The phone listens to `session_commands/<sid>` for the open conversation only: the asking session's in the reply box, the only live member's in the message box. Matching is by substring of the name. Design and as-built: `docs/superpowers/specs/2026-12-21-phone-slash-command-autocomplete-design.md`.
 
-### 10.8 Model and effort of a running session
+### 10.8 Changing and stopping a running session
 
 A pick from the phone's session detail sheet or Page B info popover is checked by `server/session_control.py`, held on the record as `control_request`, and carried by each inbox poll until the mod's telemetry names its id; after 10 minutes it is dropped with a notice. The mod applies it to every main-loop request at `turn.step`, so nothing is saved and it takes effect mid-turn. It ends with the process, at `/clear`, when the desk runs `/model` or `/effort` or the session's own model changes, and when its first turn fails. Design and as-built: `docs/superpowers/specs/2026-12-22-session-model-effort-controls-design.md`.
+
+**Stop.** The same two places on the phone, and Operator's session row, offer Stop while the session is `active` or `awaiting_agent` or has background agents, with one confirming tap. The server refuses a stop for a session that is gone, one on a mod that never reported `background_agents`, and one pressed more than 60 s ago (the other commands stay good for 10 minutes; a late stop could end work John started since). An accepted stop waits in memory for the next inbox poll and is dropped with a notice after 30 s. The mod aborts the turn, ends the command it was running and the session's subagents with `TaskStop`, drops the subagents' wake-ups, and tells the agent with its next prompt. Commands the agent backgrounded itself continue.
 
 ## 11. Hydration and restart-survival
 

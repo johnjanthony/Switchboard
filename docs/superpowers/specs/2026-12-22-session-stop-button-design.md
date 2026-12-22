@@ -61,6 +61,18 @@ These values live in `$.state`, so they survive a plugin reload, and they end at
 
 **Away mode.** A stopped turn gets no away-mode redirect, as today, so the session stays quiet until John sends it a message.
 
+## As built
+
+- **The note's wording changed after the live check.** The first text led agents to say the stopped command was still running, because the command's own result says it moved to the background. The text above is the final one.
+- **`turn.start` also fires for subagents.** The mod had taken a subagent's turn for the session's own, so a stop after a subagent launched aborted the wrong id, and a subagent starting while the session was idle held back phone messages. Both now ignore subagents.
+- A stopped subagent's last tool post marks the session active and no turn follows to clear it, so the mod posts the clear when it drops the wake-up.
+- **The engine's list, not the mod's.** Running subagents come from `$.agent.list()`, so the count holds across a reload and a `/clear`. A workflow's agents are not on that list, so Stop neither counts nor ends them.
+- **A stop at the edge of a turn.** The turn-end check reads the inbox too and can take the stop: it then ends the agents and starts no away-mode redirect. A stop between a submitted prompt and its turn aborts that turn as it starts.
+- **An agent that cannot be stopped** stays counted, keeps its own report, and is told to John.
+- **A phone message waiting when Stop is pressed** starts the next turn, after the note, instead of being lost in the aborted turn's results.
+- A stop no poll took is told to John by the session sweep, which runs every 60 s.
+- **Live, 2026-12-22:** a shell command, two subagents, an open permission dialog and an open MCP call in a Windows terminal, a shell command in WSL and in the desktop app, the phone app on the emulator and Operator in Chrome. Each session was idle within 2.5 s and did not wake; one with a phone message waiting acted on the message. Not checked: the card of an open `ask_human`, and a command a subagent itself left in the background.
+
 ## Approaches considered
 
 - **Abort plus `TaskStop`, with the wake-ups dropped (picked).** Really stops the work and costs no model turn.
