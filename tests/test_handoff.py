@@ -175,6 +175,8 @@ async def test_the_fresh_session_takes_over_the_member():
 	sessions.get("old").name, sessions.get("old").name_source = "Fix the parser", "ai-title"
 	registry.handoffs["old"] = "next"
 	conv.messages.extend([{"seq": 0}, {"seq": 1}])
+	conv.members_active["old"].last_seen_seq = 1
+	sessions.get("old").spawn_model, sessions.get("old").spawn_effort = "opus", "high"
 	registry.add_background("conv-1", "old", "Claude Win", "req-bg", question="Which one?")
 	await _clear(registry, sessions, backend, logger)
 	assert conv.members_active["old"].alive is True
@@ -185,12 +187,13 @@ async def test_the_fresh_session_takes_over_the_member():
 	assert out == {"conversation_id": "conv-1", "sender": "Claude Win"}
 	assert set(conv.members_active) == {"new", "peer"}
 	member = conv.members_active["new"]
-	assert (member.sender, member.alive, member.last_seen_seq) == ("Claude Win", True, 3)
+	assert (member.sender, member.alive, member.last_seen_seq) == ("Claude Win", True, 1)
 	assert registry.session_to_conversation_id == {"new": "conv-1", "peer": "conv-1"}
 	assert registry.session_home_conversation_id["new"] == "conv-1"
 	assert conv.messages[-1]["text"] == "Claude Win handed off to a fresh session."
 	rec = sessions.get("new")
 	assert (rec.name, rec.sender, rec.cwd) == ("Fix the parser", "Claude Win", "C:/Work/X")
+	assert (rec.spawn_model, rec.spawn_effort) == ("opus", "high")
 	assert sessions.pop_notices("new") == ["John (from phone): one more thing"]
 	assert [p.cli_session_id for p in registry.pending_for_conversation("conv-1")] == ["new"]
 	backend.set_pending_question_session.assert_awaited_with("conv-1", "req-bg", "new")
@@ -236,6 +239,68 @@ async def test_a_successor_in_time_leaves_no_notice(monkeypatch):
 	await handoff.succeed(registry, sessions, backend, logger, old="old", new="new")
 	await asyncio.sleep(0.05)
 	assert [t for _, kind, t in _written(backend) if kind == "notify"] == []
+
+
+@pytest.mark.asyncio
+async def test_the_old_session_ends_even_if_its_own_end_was_lost():
+	registry, sessions, conv, backend, logger = _world()
+	await handoff.succeed(registry, sessions, backend, logger, old="old", new="new")
+	assert (sessions.get("old").state, sessions.get("old").end_reason) == ("ended", "clear")
+
+
+@pytest.mark.asyncio
+async def test_open_questions_end_with_a_session_nobody_took_over(monkeypatch):
+	monkeypatch.setattr(handoff, "SUCCESSOR_SECONDS", 0.01)
+	registry, sessions, conv, backend, logger = _world()
+	registry.handoffs["old"] = "next"
+	registry.add_background("conv-1", "old", "Claude Win", "req-bg", question="Which one?")
+	await _clear(registry, sessions, backend, logger)
+	await asyncio.sleep(0.05)
+	await _pump()
+	assert registry.pending_for_conversation("conv-1") == []
+	backend.mark_question_cancelled.assert_awaited_with("conv-1", "req-bg")
+
+
+def _telemetry_client(registry, sessions, backend, logger):
+	from starlette.applications import Starlette
+	from starlette.testclient import TestClient
+	from server.main import _build_telemetry_route
+	app = Starlette()
+	quota = MagicMock(apply=MagicMock(return_value=False), confirm=MagicMock(return_value=False))
+	app.add_route("/sessions/{sid}/telemetry", _build_telemetry_route(sessions, quota, backend, logger, registry=registry), methods=["POST"])
+	return TestClient(app)
+
+
+def test_a_cancelled_handoff_is_forgotten_and_can_be_asked_for_again():
+	registry, sessions, conv, backend, logger = _world()
+	sessions.request_handoff("old")
+	registry.handoffs["old"] = "next"
+	with _telemetry_client(registry, sessions, backend, logger) as client:
+		client.post("/sessions/old/telemetry", json={"handoff_cancelled": True})
+	assert (sessions.get("old").handoff_requested_at, registry.handoffs) == (None, {})
+
+
+@pytest.mark.asyncio
+async def test_an_old_handoff_never_changes_a_later_end(monkeypatch):
+	from server.gateway.dispatch import _session_sweep_once
+	registry, sessions, conv, backend, logger = _world()
+	sessions.request_handoff("old")
+	registry.handoffs["old"] = "next"
+	late = (datetime.now(timezone.utc) + timedelta(seconds=handoff.REQUEST_SECONDS + 1)).timestamp()
+	backend.write_quota = AsyncMock()
+	await _session_sweep_once(sessions, lost_after_seconds=9e9, poll_lost_after_seconds=9e9, retention_hours=72, now_ts=late, backend=backend, registry=registry, logger=logger)
+	assert registry.handoffs == {}
+	registry.handoffs["old"] = "next"
+	await handle_session_end(registry=registry, session_id="old", reason="logout", now=now_iso, backend=backend, logger=logger, session_registry=sessions)
+	assert registry.handoffs == {}
+
+
+@pytest.mark.asyncio
+async def test_a_second_press_says_it_is_under_way():
+	registry, sessions, conv, backend, logger = _world()
+	await _dispatch(registry, sessions, backend, logger, {"session_id": "old"}, {"session_id": "old"})
+	assert sessions.pop_notices("old") == [handoff.REQUEST_TEXT]
+	backend.send_text.assert_awaited_once_with("That session is already handing off.")
 
 
 def test_the_succeed_route():

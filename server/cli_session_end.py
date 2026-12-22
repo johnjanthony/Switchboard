@@ -47,6 +47,7 @@ async def handle_session_end(
 		from server.handoff import expect_successor
 		_spawn_bg(expect_successor(registry, backend, logger, session_id), label=f"handoff_expect:{session_id}")
 		return
+	registry.handoffs.pop(session_id, None)
 	conversation_id = registry.session_to_conversation_id.get(session_id)
 	status, _conv, _member = await make_member_dormant(
 		registry, session_id, reason=reason,
@@ -74,6 +75,10 @@ async def handle_session_end(
 					f"session_end_no_member: session {session_id} bound to {conversation_id} but no member matches (reason={reason}); dormancy skipped"
 				)
 		return
+	await end_pendings(registry, backend, logger, conversation_id, session_id, permanent=reason in PERMANENTLY_LOST_REASONS)
+
+
+async def end_pendings(registry, backend, logger, conversation_id: str, session_id: str, *, permanent: bool) -> None:
 	# Terminal handling for pendings owned by the departed session (REV-001).
 	# Live futures are cancelled - freeing the asker instead of a 24h wait -
 	# and the awaiting coroutine's CancelledError arm performs the Firebase
@@ -89,7 +94,7 @@ async def handle_session_end(
 		if pending.cli_session_id != session_id:
 			continue
 		parked = pending.future is None
-		if parked and reason not in PERMANENTLY_LOST_REASONS:
+		if parked and not permanent:
 			continue
 		await terminate_pending(
 			registry, backend, logger, pending,

@@ -74,10 +74,10 @@ async def succeed(registry, session_registry, backend, logger, *, old: str, new:
 		}
 		conv.messages.append(message)
 		conv.last_activity_at = time.time()
-		# The summary is in the fresh session's first prompt, so nothing here is unseen.
+		# What peers wrote while the old session was busy is unread for this one too.
 		member = ConversationMember(
 			cli_session_id=new, sender=before.sender, cwd=before.cwd, surface=before.surface,
-			joined_at=time.time(), last_seen_seq=len(conv.messages),
+			joined_at=time.time(), last_seen_seq=before.last_seen_seq,
 		)
 		conv.members_active[new] = member
 		registry.unbind_session(old)
@@ -101,6 +101,7 @@ async def succeed(registry, session_registry, backend, logger, *, old: str, new:
 
 async def expect_successor(registry, backend, logger, old: str) -> None:
 	"""After the old session's clear: tell John, with the prompt, if no fresh session took over in time."""
+	from server.cli_session_end import end_pendings
 	from server.member_lifecycle import make_member_dormant
 	await asyncio.sleep(SUCCESSOR_SECONDS)
 	next_prompt = registry.handoffs.pop(old, None)
@@ -112,6 +113,7 @@ async def expect_successor(registry, backend, logger, old: str) -> None:
 	)
 	await logger.surface_error(f"handoff_no_successor: old={old} member={status}")
 	if conv is not None:
+		await end_pendings(registry, backend, logger, conv.id, old, permanent=True)
 		await backend.write_conversation_message(
 			conv.id, "Switchboard", "notify",
 			f"The fresh session did not take over from {member.sender}. The summary is above. Start a session and give it this:\n\n{next_prompt}",

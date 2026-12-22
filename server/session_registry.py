@@ -517,6 +517,12 @@ class SessionRegistry:
 			rec.handoff_requested_at = self._now()
 			self._fire_mirror(rec)
 
+	def cancel_handoff(self, cli_session_id: str) -> None:
+		rec = self._records.get(cli_session_id)
+		if rec is not None and rec.handoff_requested_at is not None:
+			rec.handoff_requested_at = None
+			self._fire_mirror(rec)
+
 	def expire_handoffs(self, now_ts: float) -> list[SessionRecord]:
 		"""Drop the handoffs that did not finish in time, returning their sessions."""
 		from server.handoff import REQUEST_SECONDS
@@ -540,12 +546,12 @@ class SessionRegistry:
 		if before is None:
 			return
 		rec.cwd, rec.surface, rec.cli, rec.interactive = before.cwd, before.surface, before.cli, before.interactive
+		rec.spawn_model, rec.spawn_effort = before.spawn_model, before.spawn_effort
 		if not rec.name:
 			rec.name, rec.name_source = before.name, before.name_source
 		rec.pending_notices = [*before.pending_notices, *rec.pending_notices]
 		before.pending_notices = []
-		before.handoff_requested_at = None
-		self._fire_mirror(before)
+		self.record_session_end(old, reason="clear", ended_at="")
 		self._fire_mirror(rec)
 
 	def request_control(self, cli_session_id: str, model: str | None, effort: str | None) -> str:

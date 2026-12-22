@@ -434,7 +434,9 @@ async def dispatch_handoff_commands(registry, session_registry, backend, logger,
 			if reason is not None:
 				await logger.info(f"handoff_refused: session={sid} reason={reason}")
 				await backend.send_text(reason)
-			elif session_registry.get(sid).handoff_requested_at is None:
+			elif session_registry.get(sid).handoff_requested_at is not None:
+				await backend.send_text("That session is already handing off.")
+			else:
 				conversation_id = registry.session_to_conversation_id.get(sid)
 				conv = registry.conversations.get(conversation_id)
 				member = conv.members_active.get(sid) if conv is not None else None
@@ -823,6 +825,8 @@ async def _session_sweep_once(
 				if logger is not None:
 					await logger.surface_error(f"session_control_notice_error: {exc}")
 	for rec in session_registry.expire_handoffs(now):
+		if registry is not None:
+			registry.handoffs.pop(rec.cli_session_id, None)
 		if logger is not None:
 			await logger.info(f"handoff_expired: session={rec.cli_session_id}")
 		if backend is not None:

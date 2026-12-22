@@ -102,6 +102,8 @@ def parse_telemetry(body) -> dict:
 		report["background_agents"] = agents
 	if isinstance(body.get("can_hand_off"), bool):
 		report["can_hand_off"] = body["can_hand_off"]
+	if body.get("handoff_cancelled") is True:
+		report["handoff_cancelled"] = True
 	fingerprint = body.get("mod_fingerprint")
 	if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint):
 		report["mod_fingerprint"] = fingerprint

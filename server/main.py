@@ -315,6 +315,10 @@ def _build_telemetry_route(session_registry, quota_store, backend, logger, regis
 		if not report:
 			return JSONResponse({}, status_code=200)
 		rec = session_registry.apply_telemetry(session_id, report)
+		if "handoff_cancelled" in report:
+			session_registry.cancel_handoff(session_id)
+			if registry is not None:
+				registry.handoffs.pop(session_id, None)
 		if registry is not None:
 			await revive_member(registry, session_registry, backend, logger, session_id, trigger="telemetry")
 		rate_limits = report.get("rate_limits")
@@ -369,6 +373,7 @@ def _build_session_start_route(session_registry: SessionRegistry, logger, regist
 				await revive_member(registry, session_registry, backend, logger, session_id, trigger="reload")
 			else:
 				await close_revive_window(registry, backend, logger, session_id)
+				registry.handoffs.pop(session_id, None)
 		return JSONResponse({}, status_code=200)
 	return session_start
 
