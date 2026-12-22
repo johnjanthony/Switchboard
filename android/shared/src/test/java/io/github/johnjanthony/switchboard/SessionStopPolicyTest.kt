@@ -35,5 +35,10 @@ class SessionStopPolicyTest {
 			SessionStopPolicy.consequence(rec("active", 2)),
 		)
 		assertEquals("Ends 1 background agent. Its unfinished work is lost.", SessionStopPolicy.consequence(rec("idle", 1)))
+		// Its question to John is cancelled only while the turn that asked it still runs.
+		assertEquals(
+			"Ends 2 background agents and may cancel its question to you. Their unfinished work is lost.",
+			SessionStopPolicy.consequence(rec("awaiting_human", 2)),
+		)
 	}
 }

@@ -21,6 +21,7 @@ object SessionStopPolicy {
 		return when {
 			agents == null -> "Ends its turn and the command it is running. Unfinished work is lost."
 			hasTurn(rec) -> "Ends its turn, the command it is running and $agents. Their unfinished work is lost."
+			rec.state == "awaiting_human" -> "Ends $agents and may cancel its question to you. $lost"
 			else -> "Ends $agents. $lost"
 		}
 	}
