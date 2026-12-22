@@ -1,6 +1,5 @@
 package io.github.johnjanthony.switchboard.ui
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -50,31 +49,35 @@ fun TabInfoPopover(
 					}
 				} else {
 					members.forEach { member ->
-						Row(
-							modifier = Modifier.fillMaxWidth(),
-							verticalAlignment = Alignment.CenterVertically,
-							horizontalArrangement = Arrangement.SpaceBetween,
-						) {
-							Text(
-								member.sender,
-								style = MaterialTheme.typography.bodyMedium,
-								maxLines = 1,
-								overflow = TextOverflow.Ellipsis,
-								modifier = Modifier.weight(1f),
-							)
-							val session = sessions[member.cliSessionId]
-							ModelChip(session, modifier = Modifier.padding(horizontal = 8.dp))
-							if (session != null && canChangeModel(session)) {
-								TextButton(onClick = { onChangeModel(session) }) { Text("Change") }
+						val session = sessions[member.cliSessionId]
+						val ring = ringForMember(member, rings)
+						// The name gets a line of its own: beside the chip and two buttons it has no room.
+						Column(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp)) {
+							Row(verticalAlignment = Alignment.CenterVertically) {
+								Text(
+									member.sender,
+									style = MaterialTheme.typography.bodyMedium,
+									maxLines = 1,
+									overflow = TextOverflow.Ellipsis,
+									modifier = Modifier.weight(1f),
+								)
+								if (ring != null) {
+									ContextBadge(pct = ring.pct)
+								}
 							}
-							if (session?.stopPending == true) {
-								Text("Stopping...", style = MaterialTheme.typography.bodySmall)
-							} else if (session != null && SessionStopPolicy.canStop(session)) {
-								TextButton(onClick = { onStop(session) }) { Text("Stop") }
-							}
-							val ring = ringForMember(member, rings)
-							if (ring != null) {
-								ContextBadge(pct = ring.pct)
+							if (session != null) {
+								Row(verticalAlignment = Alignment.CenterVertically) {
+									ModelChip(session)
+									Spacer(Modifier.weight(1f))
+									if (canChangeModel(session)) {
+										TextButton(onClick = { onChangeModel(session) }) { Text("Change") }
+									}
+									if (session.stopPending) {
+										Text("Stopping...", style = MaterialTheme.typography.bodySmall)
+									} else if (SessionStopPolicy.canStop(session)) {
+										TextButton(onClick = { onStop(session) }) { Text("Stop") }
+									}
+								}
 							}
 						}
 					}

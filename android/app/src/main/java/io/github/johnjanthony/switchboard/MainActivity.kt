@@ -441,7 +441,9 @@ private fun SwitchboardNavHost(
 		}
 	}
 
-	detailSession?.let { rec ->
+	detailSession?.let { opened ->
+		// The live record, so the sheet shows a stop or a model change taking effect.
+		val rec = registrySessions[opened.cliSessionId] ?: opened
 		SessionDetailSheet(
 			rec = rec,
 			conversationTitle = activeConversations.firstOrNull { it.id == rec.conversationId }?.title,
@@ -454,10 +456,12 @@ private fun SwitchboardNavHost(
 				{ resumeSheetSession = rec; detailSession = null }
 			} else null,
 			onChangeModel = if (SessionControlPolicy.canChange(registrySessions[rec.cliSessionId], spawnOptions)) {
-				{ controlSheetSession = registrySessions[rec.cliSessionId] ?: rec; detailSession = null }
+				{ controlSheetSession = rec; detailSession = null }
 			} else null,
-			stopping = registrySessions[rec.cliSessionId]?.stopPending == true,
-			onStop = registrySessions[rec.cliSessionId]?.takeIf { SessionStopPolicy.canStop(it) }?.let { live -> { stopDialogSession = live } },
+			stopping = rec.stopPending,
+			onStop = if (SessionStopPolicy.canStop(rec)) {
+				{ stopDialogSession = rec }
+			} else null,
 		)
 	}
 
