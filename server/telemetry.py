@@ -62,6 +62,19 @@ def _title(raw):
 	return {"name": name.strip(), "source": raw["source"]}
 
 
+def _control(raw):
+	"""The mod's report of the phone pick it applies (server/session_control.py):
+	id names the request it answers, null for a report of its own."""
+	if not isinstance(raw, dict):
+		return None
+	request_id, model, effort = raw.get("id"), raw.get("model"), raw.get("effort")
+	if any(value is not None and not isinstance(value, str) for value in (request_id, model)):
+		return None
+	if effort is not None and effort not in EFFORT_LEVELS:
+		return None
+	return {"id": request_id, "model": model, "effort": effort}
+
+
 def parse_telemetry(body) -> dict:
 	"""The valid part of a telemetry body, normalized; {} for a non-object."""
 	if not isinstance(body, dict):
@@ -81,6 +94,9 @@ def parse_telemetry(body) -> dict:
 	title = _title(body.get("title"))
 	if title is not None:
 		report["title"] = title
+	control = _control(body.get("control"))
+	if control is not None:
+		report["control"] = control
 	fingerprint = body.get("mod_fingerprint")
 	if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint):
 		report["mod_fingerprint"] = fingerprint

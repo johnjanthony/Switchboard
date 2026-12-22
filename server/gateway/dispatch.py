@@ -339,6 +339,43 @@ async def dispatch_message_commands(registry, backend, logger, supervisor, sessi
 		await logger.info("message_command_listener not wired (backend missing method)")
 
 
+async def dispatch_session_control_commands(session_registry, catalog, backend, logger, supervisor):
+	"""Watch /session_control_commands for the phone's model and effort picks.
+
+	command shape: {"session_id", "model"?, "effort"?, "issued_at"}; an absent
+	model or effort means the session's own. A refused pick is told to the phone.
+	An accepted one waits on the session record for its next inbox poll."""
+	from server.session_control import refusal
+
+	async def _handle(cmd: dict):
+		try:
+			sid, model, effort = cmd.get("session_id"), cmd.get("model") or None, cmd.get("effort") or None
+			if not isinstance(sid, str) or not sid:
+				await logger.surface_error(f"session_control_command_invalid: {cmd}")
+				supervisor.record_success()
+				return
+			reason = refusal(session_registry, catalog, sid, model, effort)
+			if reason is not None:
+				await logger.info(f"session_control_refused: session={sid} model={model} effort={effort} reason={reason}")
+				await backend.send_text(reason)
+			else:
+				request_id = session_registry.request_control(sid, model, effort)
+				await logger.info(f"session_control_requested: session={sid} id={request_id} model={model} effort={effort}")
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			await _report_command_failure(
+				backend, logger, supervisor, exc,
+				kind="session_control",
+				notice=f"Model or effort change failed: {exc}. The command stays queued and replays on the next service restart; check logs.",
+			)
+			raise
+		else:
+			supervisor.record_success()
+
+	await backend.start_session_control_command_listener(_handle)
+
+
 async def dispatch_convene_commands(registry, session_registry, backend, logger, supervisor, spawn_handler=None):
 	"""Watch /convene_commands for phone/Operator convene requests.
 
@@ -692,6 +729,15 @@ async def _session_sweep_once(
 		live_ask_ids=live_ask_ids,
 		live_wait_ids=live_wait_ids,
 	)
+	for rec in session_registry.expire_controls(now):
+		if logger is not None:
+			await logger.info(f"session_control_expired: session={rec.cli_session_id}")
+		if backend is not None and rec.state != "ended":
+			try:
+				await backend.send_text(f"Model or effort not changed: {rec.name or rec.sender or 'the session'} did not pick it up within 10 minutes.")
+			except Exception as exc:
+				if logger is not None:
+					await logger.surface_error(f"session_control_notice_error: {exc}")
 	if registry is not None:
 		await _park_lost_sessions_asks(registry, session_registry, logger)
 		if not in_grace:

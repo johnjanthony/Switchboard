@@ -43,8 +43,16 @@ def test_inbox_pops_notices_once():
 	with TestClient(_app(Registry(), sessions)) as client:
 		first = client.get("/sessions/s1/inbox").json()
 		second = client.get("/sessions/s1/inbox").json()
-	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False}
+	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False, "control": None}
 	assert second["notices"] == []
+
+
+def test_inbox_repeats_an_unconfirmed_model_pick():
+	sessions = _sessions("s1")
+	request_id = sessions.request_control("s1", "sonnet", "low")
+	with TestClient(_app(Registry(), sessions)) as client:
+		for _ in range(2):
+			assert client.get("/sessions/s1/inbox").json()["control"] == {"id": request_id, "model": "sonnet", "effort": "low"}
 
 
 def test_inbox_reports_global_away_mode():
@@ -59,7 +67,7 @@ def test_inbox_for_an_unknown_session_has_nothing_but_still_reads_away():
 	registry.global_away_mode = True
 	with TestClient(_app(registry, _sessions())) as client:
 		body = client.get("/sessions/nope/inbox").json()
-	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False}
+	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False, "control": None}
 
 
 @pytest.mark.asyncio

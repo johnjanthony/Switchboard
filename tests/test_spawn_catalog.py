@@ -18,7 +18,7 @@ def test_build_catalog_shapes():
 	claude_ids = [m["id"] for m in cat["claude"]["models"]]
 	assert claude_ids == ["fable", "opus", "sonnet", "haiku"]
 	haiku = next(m for m in cat["claude"]["models"] if m["id"] == "haiku")
-	assert haiku["efforts"] == []
+	assert haiku["efforts"] == ["low", "medium", "high", "xhigh", "max"]
 	fable = next(m for m in cat["claude"]["models"] if m["id"] == "fable")
 	assert fable["efforts"] == CLAUDE_EFFORTS
 
@@ -27,6 +27,7 @@ def test_build_catalog_shapes():
 	("claude", None, None),
 	("claude", "haiku", None),
 	("claude", "sonnet", "low"),
+	("claude", "haiku", "low"),
 	("claude", "fable", "max"),
 	("claude", None, "xhigh"),
 ])
@@ -36,7 +37,6 @@ def test_validate_accepts(agent, model, effort):
 
 @pytest.mark.parametrize("agent,model,effort,frag", [
 	("claude", "bogus", None, "unknown model"),
-	("claude", "haiku", "low", "does not take effort"),
 	("claude", "sonnet", "turbo", "does not take effort"),
 	("claude", None, "turbo", "unknown effort"),
 	("retired-cli", None, None, "Claude Code only"),

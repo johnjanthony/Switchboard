@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import time
+import uuid
 from dataclasses import dataclass, asdict, field
 from datetime import datetime, timezone
 from typing import Callable
@@ -38,6 +39,9 @@ SWEEP_EXEMPT_STATES = ("awaiting_human", "awaiting_agent")
 # never cancel a turn that started after John pressed it.
 STOP_FRESH_SECONDS = 30.0
 
+# A model or effort pick the session has not confirmed after this long is dropped.
+CONTROL_REQUEST_SECONDS = 600
+
 
 def map_hook_event_to_state(event: str, state: str) -> str | None:
 	"""Translate an agent-status hook (event, display-state) pair into a registry
@@ -57,6 +61,13 @@ def map_hook_event_to_state(event: str, state: str) -> str | None:
 			return "awaiting_agent"
 		return "active"
 	return None
+
+
+def _control_request(raw) -> dict | None:
+	"""A stored control_request. RTDB drops null fields, so they are put back."""
+	if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+		return None
+	return {key: raw.get(key) for key in ("id", "model", "effort", "requested_at")}
 
 
 @dataclass
@@ -102,6 +113,15 @@ class SessionRecord:
 	approval_since: str | None = None
 	# Whether the session is a terminal REPL, as its mod reports at session start; None = unknown.
 	interactive: bool | None = None
+	# The phone's model and effort pick for this running session
+	# (server/session_control.py). control_supported: its mod can apply one.
+	# control_model / control_effort: the pick in force, as the mod reports it.
+	# control_request: an accepted pick the mod has not confirmed yet,
+	# {id, model, effort, requested_at}; hydrated, so a restart does not lose it.
+	control_supported: bool = False
+	control_model: str | None = None
+	control_effort: str | None = None
+	control_request: dict | None = None
 
 	def to_payload(self) -> dict:
 		payload = asdict(self)
@@ -209,6 +229,11 @@ class SessionRegistry:
 		rec.last_transition_source = "session_start"
 		if interactive is not None:
 			rec.interactive = interactive
+		# A new process starts on the session's own model. A reload that still
+		# holds a pick reports it again at its first poll.
+		rec.control_supported = False
+		rec.control_model = None
+		rec.control_effort = None
 		self._fire_mirror(rec)
 		return rec
 
@@ -323,6 +348,13 @@ class SessionRegistry:
 		if "mod_fingerprint" in report:
 			rec.mod_fingerprint = report["mod_fingerprint"]
 			self._judge_mod(rec)
+		control = report.get("control")
+		if control is not None:
+			rec.control_supported = True
+			rec.control_model = control["model"]
+			rec.control_effort = control["effort"]
+			if rec.control_request is not None and rec.control_request["id"] == control["id"]:
+				rec.control_request = None
 		changed = before is None or rec.to_payload() != before
 		rec.last_event_at = self._now()
 		if changed:
@@ -427,6 +459,36 @@ class SessionRegistry:
 		requested_at = self._stops.pop(cli_session_id, None)
 		return requested_at is not None and self._mono() - requested_at <= STOP_FRESH_SECONDS
 
+	def request_control(self, cli_session_id: str, model: str | None, effort: str | None) -> str:
+		"""Hold an accepted model and effort pick for the session, replacing one it
+		has not confirmed; returns the request's id."""
+		rec = self._records[cli_session_id]
+		request_id = f"ctl-{uuid.uuid4().hex[:12]}"
+		rec.control_request = {"id": request_id, "model": model, "effort": effort, "requested_at": self._now()}
+		self._fire_mirror(rec)
+		return request_id
+
+	def pending_control(self, cli_session_id: str) -> dict | None:
+		"""The pick to hand the session at this poll. It repeats until the mod
+		confirms its id, so a lost response costs one poll."""
+		rec = self._records.get(cli_session_id)
+		if rec is None or rec.control_request is None:
+			return None
+		return {key: rec.control_request.get(key) for key in ("id", "model", "effort")}
+
+	def expire_controls(self, now_ts: float) -> list[SessionRecord]:
+		"""Drop the picks no session confirmed in time, and those of ended ones."""
+		dropped = []
+		for rec in self._records.values():
+			if rec.control_request is None:
+				continue
+			age = _age_seconds(rec.control_request.get("requested_at"), now_ts)
+			if rec.state == "ended" or age is None or age > CONTROL_REQUEST_SECONDS:
+				rec.control_request = None
+				self._fire_mirror(rec)
+				dropped.append(rec)
+		return dropped
+
 	def mono(self) -> float:
 		"""The registry's monotonic clock, for callers comparing against its stamps."""
 		return self._mono()
@@ -527,6 +589,10 @@ class SessionRegistry:
 			pending_notices=list(data.get("pending_notices") or []),
 			mod_fingerprint=data.get("mod_fingerprint"),
 			interactive=data.get("interactive") if isinstance(data.get("interactive"), bool) else None,
+			control_supported=data.get("control_supported") is True,
+			control_model=data.get("control_model"),
+			control_effort=data.get("control_effort"),
+			control_request=_control_request(data.get("control_request")),
 		)
 		self._judge_mod(rec)
 		self._records[sid] = rec

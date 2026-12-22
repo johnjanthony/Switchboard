@@ -57,6 +57,10 @@ export type World = {
 	// The status the server answers a commands post with.
 	commandsStatus: number
 	invalidated: string[]
+	// What $.session.model() answers: the session's own model.
+	model: string
+	// The model and effort of each request that reached the engine.
+	requests: Array<{ model: string; effort: string | number | undefined; agentId?: string }>
 }
 
 // A session's usage whose breakdown lists these skills, the rest left empty.
@@ -114,6 +118,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		skills: null,
 		commandsStatus: 200,
 		invalidated: [],
+		model: 'claude-opus-5-6',
+		requests: [],
 	}
 	mock.env(on, env)
 	on('session.id', () => {
@@ -131,6 +137,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.invalidated.push(e.event)
 		return { value: undefined }
 	})
+	on('session.model', () => ({ value: w.model }))
 	on('session.usage', () => ({ value: usage(w.skills) }))
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))
@@ -186,6 +193,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.measure', (_$, e) => ({ changed: e.changed }))
 	on('command.run', (_$, e) => ({ text: `ran ${e.command}` }))
 	on('turn.step', async function* (_$, e) {
+		w.requests.push({ model: e.model, effort: e.effort, ...(e.agentId === undefined ? {} : { agentId: e.agentId }) })
 		return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: null }
 	})
 	// The engine hands fs handlers native paths (backslashes on Windows); the

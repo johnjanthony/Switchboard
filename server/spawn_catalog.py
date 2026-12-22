@@ -6,7 +6,7 @@ curated. Published to RTDB spawn_options/ so phone and Operator render the same
 lists the server validates against.
 
 The tier lists and flag semantics below were verified by live probing of the
-CLI (2026-07); do not edit them without re-probing.
+CLI (2026-07; haiku 2026-12-22 on 2.1.355); do not edit them without re-probing.
 """
 
 from __future__ import annotations
@@ -14,12 +14,12 @@ from __future__ import annotations
 CLAUDE_EFFORTS = ["low", "medium", "high", "xhigh", "max"]
 
 # Aliases, not full model names: the CLI resolves each to the latest of its
-# line. haiku has no effort concept (the CLI silently ignores --effort for it).
+# line.
 CLAUDE_MODELS: list[dict] = [
 	{"id": "fable", "efforts": list(CLAUDE_EFFORTS)},
 	{"id": "opus", "efforts": list(CLAUDE_EFFORTS)},
 	{"id": "sonnet", "efforts": list(CLAUDE_EFFORTS)},
-	{"id": "haiku", "efforts": []},
+	{"id": "haiku", "efforts": list(CLAUDE_EFFORTS)},
 ]
 
 

@@ -35,6 +35,7 @@ from server.gateway import (
 from server.gateway.dispatch import (
 	dispatch_combine_commands,
 	dispatch_message_commands,
+	dispatch_session_control_commands,
 	dispatch_convene_commands,
 	dispatch_force_end_commands,
 	dispatch_spawn_commands,
@@ -97,9 +98,9 @@ def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None):
 	"""GET /sessions/{sid}/inbox - the Claude Code mod's single read route,
 	polled every 2 s, and so the session's liveness heartbeat (note_poll). Pops
-	the session's queued notices and its stop, and reads away mode and the
-	session's live blocking ask fresh. An unknown session gets no notices and
-	no stop, with away still read."""
+	the session's queued notices and its stop, and reads away mode, the
+	session's live blocking ask and its unconfirmed model or effort pick fresh.
+	An unknown session gets no notices, stop or pick, with away still read."""
 	async def inbox(request: Request):
 		session_id = request.path_params["sid"]
 		session_registry.note_poll(session_id)
@@ -113,6 +114,7 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 		return JSONResponse({
 			"notices": notices,
 			"stop": stop,
+			"control": session_registry.pending_control(session_id),
 			"away": bool(registry.global_away_mode),
 			"pending_ask": pending_ask,
 		})
@@ -1189,6 +1191,7 @@ async def _run(config: Config) -> None:
 		"dispatch_responses": LoopSupervisor("dispatch_responses", backend, logger.surface_error),
 		"dispatch_combine_commands": LoopSupervisor("dispatch_combine_commands", backend, logger.surface_error),
 		"dispatch_message_commands": LoopSupervisor("dispatch_message_commands", backend, logger.surface_error),
+		"dispatch_session_control_commands": LoopSupervisor("dispatch_session_control_commands", backend, logger.surface_error),
 		"dispatch_convene_commands": LoopSupervisor("dispatch_convene_commands", backend, logger.surface_error),
 		"dispatch_force_end_commands": LoopSupervisor("dispatch_force_end_commands", backend, logger.surface_error),
 		"dispatch_spawn_commands": LoopSupervisor("dispatch_spawn_commands", backend, logger.surface_error),
@@ -1348,6 +1351,12 @@ async def _run(config: Config) -> None:
 		)
 	)
 
+	session_control_task = asyncio.create_task(
+		dispatch_session_control_commands(
+			session_registry, registry.spawn_catalog, backend, logger, loop_sups["dispatch_session_control_commands"],
+		)
+	)
+
 	convene_task = asyncio.create_task(
 		dispatch_convene_commands(
 			registry, session_registry, backend, logger, loop_sups["dispatch_convene_commands"], spawn_handler,
@@ -1414,6 +1423,7 @@ async def _run(config: Config) -> None:
 		dispatch_task.cancel()
 		combine_task.cancel()
 		message_task.cancel()
+		session_control_task.cancel()
 		convene_task.cancel()
 		force_end_task.cancel()
 		spawn_task.cancel()
@@ -1428,6 +1438,8 @@ async def _run(config: Config) -> None:
 			await combine_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await message_task
+		with contextlib.suppress(asyncio.CancelledError):
+			await session_control_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await convene_task
 		with contextlib.suppress(asyncio.CancelledError):

@@ -208,7 +208,7 @@ test('a failed cap notice is only logged, and the session still goes idle', asyn
 	w.mcpError = 'switchboard is not connected'
 	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
 	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not tell John the away-mode reminder stopped'))).toBe(true)
+	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not notify John'))).toBe(true)
 	await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'next'])
 })

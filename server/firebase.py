@@ -1163,6 +1163,11 @@ class FirebaseBackend(
 		for each queued or new entry (initial snapshot included; TTL-gated)."""
 		self._start_command_listener("message_commands", handler, pass_command_id=True)
 
+	async def start_session_control_command_listener(self, handler) -> None:
+		"""Listen for entries under /session_control_commands; dispatch handler(cmd_dict)
+		for each queued or new entry (initial snapshot included; TTL-gated)."""
+		self._start_command_listener("session_control_commands", handler)
+
 	async def start_force_end_command_listener(self, handler) -> None:
 		"""Listen for entries under /force_end_commands; dispatch handler(cmd_dict)
 		for each queued or new entry (initial snapshot included; TTL-gated)."""

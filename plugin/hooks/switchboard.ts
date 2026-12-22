@@ -8,6 +8,8 @@ import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './appr
 import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, parseInboxBody, requestHeaders } from './client'
+import type { ControlRequest, Pick } from './control'
+import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, escapesText, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, readRanges, readsInSession, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
 import type { ModFile } from './fingerprint'
 import { fromBase64, modFingerprint } from './fingerprint'
@@ -40,6 +42,8 @@ const redirects = atom({ plugin: 'switchboard', key: 'redirects' } as const, 0)
 // The session id this process last saw a session.start for: a later start of the
 // same id is a hot reload of the mod, not a new process.
 const startedId = atom({ plugin: 'switchboard', key: 'startedId' } as const, null as string | null)
+// The model and effort picked on the phone for this session (control.ts).
+const pick = atom({ plugin: 'switchboard', key: 'pick' } as const, null as Pick | null)
 
 // -- server client -----------------------------------------------------------
 
@@ -119,6 +123,10 @@ type Telemetry = {
 	transcript?: string
 	// The command list the server last accepted, as sent, and when.
 	commands?: { key: string; at: number }
+	// The effort the session itself asked for on its last main-loop request.
+	ownEffort?: string | null
+	// The server knows this session can take a phone pick, and which it is on.
+	controlReported?: boolean
 }
 
 let telemetry: Telemetry | undefined
@@ -254,8 +262,81 @@ async function reportCommands($: EngineInterface): Promise<void> {
 		const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/commands`, body)
 		if (!res.ok) throw new Error(`answered ${res.status}`)
 		t.commands = { key, at: now }
+		// The server may have started the record afresh; tell it about the pick again too.
+		t.controlReported = false
 	} catch (error) {
 		$.ui.log(`switchboard: could not report the slash commands: ${String(error)}`, { to: 'debug' })
+	}
+}
+
+// -- the phone's model and effort pick ------------------------------------------
+// Applied to each main-loop request at turn.step. The server repeats a request
+// at every poll until a report names its id.
+
+function controlReport(id: string | null, p: Pick | null): Record<string, unknown> {
+	return { control: { id, model: p?.model ?? null, effort: p?.effort ?? null } }
+}
+
+async function pickFor($: EngineInterface, sessionId: string): Promise<Pick | null> {
+	const p = await read($, pick)
+	return p?.sessionId === sessionId ? p : null
+}
+
+// The pick to put on this session's requests. A model switched at the desk since
+// it was made, by command or by picker, wins and clears it.
+async function activePick($: EngineInterface, sessionId: string): Promise<Pick | null> {
+	const p = await pickFor($, sessionId)
+	if (!isActive(p)) return null
+	if ((await $.session.model()) === p.base) return p
+	await dropPick($, p)
+	return null
+}
+
+async function dropPick($: EngineInterface, p: Pick): Promise<void> {
+	await update($, pick, () => cleared(p))
+	postTelemetry($, p.sessionId, controlReport(null, null))
+	await showModel($, null)
+}
+
+// Reports what the next request will run on, so the phone's chip follows a pick
+// at once. With the session's own effort not seen yet, the next request tells.
+async function showModel($: EngineInterface, p: Pick | null): Promise<void> {
+	const t = await telemetryFor($)
+	const effort = p?.effort ?? t.ownEffort
+	if (effort !== undefined) noteModel($, t, p?.fullModel ?? p?.model ?? (await $.session.model()), effort)
+}
+
+async function takeControl($: EngineInterface, request: ControlRequest): Promise<void> {
+	const sessionId = await $.session.id()
+	const current = await pickFor($, sessionId)
+	if (current?.lastId === request.id) {
+		postTelemetry($, sessionId, controlReport(request.id, current))
+		return
+	}
+	const p = newPick(sessionId, request, await $.session.model())
+	await update($, pick, () => p)
+	postTelemetry($, sessionId, controlReport(request.id, p))
+	await showModel($, p)
+}
+
+// From the poller, since only a polling session can receive a pick.
+async function reportControl($: EngineInterface): Promise<void> {
+	const t = await telemetryFor($)
+	if (t.controlReported) return
+	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, controlReport(null, await pickFor($, t.sessionId)))
+	t.controlReported = res.ok
+}
+
+async function judgePick($: EngineInterface, reason: string, answeredBy: string | undefined): Promise<void> {
+	const p = await pickFor($, await $.session.id())
+	if (!isActive(p)) return
+	const after = afterTurn(p, reason, answeredBy)
+	if (after === 'failed') {
+		await dropPick($, p)
+		void tellJohn($, failedText(p))
+	} else if (after !== p) {
+		await update($, pick, () => after)
+		await showModel($, after)
 	}
 }
 
@@ -295,6 +376,7 @@ async function tick($: EngineInterface): Promise<void> {
 		failures = 0
 		resumeAt = 0
 		await absorb($, answer)
+		await reportControl($)
 		await deliverIfIdle($)
 	} catch (error) {
 		failures += 1
@@ -313,6 +395,7 @@ async function absorb($: EngineInterface, answer: InboxAnswer): Promise<void> {
 	lastAway = answer.away
 	await holdNotices($, answer.notices)
 	if (answer.stop) await stopRunningTurn($)
+	if (answer.control !== null) await takeControl($, answer.control)
 }
 
 // A stop applies only to a turn running now; one that finds the session idle
@@ -524,16 +607,20 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 // Past the cap the session goes idle, and John is told once, in the session's own
 // conversation, so his reply there starts its next turn.
 async function notifyRedirectCap($: EngineInterface): Promise<void> {
+	await tellJohn($, REDIRECT_CAP_NOTICE)
+}
+
+async function tellJohn($: EngineInterface, message: string): Promise<void> {
 	try {
 		const result = await $.mcp.call('switchboard', 'notify_human', {
-			message: REDIRECT_CAP_NOTICE,
+			message,
 			sender: 'Claude',
 			cli_session_id: await $.session.id(),
 			cwd: await $.session.cwd(),
 		})
-		if (result.isError) $.ui.log(`switchboard: could not tell John the away-mode reminder stopped: ${replyText(result)}`, { to: 'debug' })
+		if (result.isError) $.ui.log(`switchboard: could not notify John: ${replyText(result)}`, { to: 'debug' })
 	} catch (error) {
-		$.ui.log(`switchboard: could not tell John the away-mode reminder stopped: ${String(error)}`, { to: 'debug' })
+		$.ui.log(`switchboard: could not notify John: ${String(error)}`, { to: 'debug' })
 	}
 }
 
@@ -644,6 +731,7 @@ export const register: Register = on => {
 	on('turn.complete', async ($, e, next) => {
 		if (e.agentId !== undefined) return next(e)
 		await update($, turnId, () => null)
+		await judgePick($, e.reason, e.usage?.model)
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
 		// Claude Code writes the AI title after the first turn; read until found.
 		if (!(await telemetryFor($)).titleDone) void refreshTitle($)
@@ -677,15 +765,21 @@ export const register: Register = on => {
 		return next(e)
 	})
 
-	// Observe only: every chunk streams through untouched. Any step, a
+	// Every chunk streams through untouched; only a phone pick changes the request
+	// going down, and never a subagent's. Any step, a
 	// subagent's included, means a fresh API response is coming, so the next
 	// measurement's rate limits are current. Only the main thread's model and
 	// effort are reported, since a subagent may run on another model.
 	on('turn.step', async function* ($, e, next) {
 		const t = await telemetryFor($)
 		t.freshLimits = true
-		if (e.agentId === undefined) noteModel($, t, e.model, effortLevel(e.effort))
-		return yield* next(e)
+		if (e.agentId !== undefined) return yield* next(e)
+		t.ownEffort = effortLevel(e.effort)
+		const p = await activePick($, t.sessionId)
+		noteModel($, t, p?.fullModel ?? p?.model ?? e.model, p?.effort ?? t.ownEffort)
+		if (p === null) return yield* next(e)
+		if (!p.used) await update($, pick, () => ({ ...p, used: true }))
+		return yield* next({ ...e, model: p.model ?? e.model, effort: p.effort ?? e.effort })
 	})
 
 	on('command.describe', async ($, e, next) => {
@@ -699,6 +793,23 @@ export const register: Register = on => {
 	on('command.run', { command: 'rename' }, async ($, e, next) => {
 		const ran = await next(e)
 		void refreshTitle($, e.args)
+		return ran
+	})
+
+	// A model or effort set at the desk wins over the phone's pick. Naming the
+	// session's own model changes nothing the engine can see, so it is read from the args.
+	on('command.run', { command: 'effort' }, async ($, e, next) => {
+		const ran = await next(e)
+		const p = await pickFor($, await $.session.id())
+		if (isActive(p)) await dropPick($, p)
+		return ran
+	})
+
+	on('command.run', { command: 'model' }, async ($, e, next) => {
+		const ran = await next(e)
+		const p = await activePick($, await $.session.id())
+		const named = e.args.trim().toLowerCase()
+		if (p !== null && named !== '' && p.base.includes(named)) await dropPick($, p)
 		return ran
 	})
 

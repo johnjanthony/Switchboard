@@ -2,13 +2,16 @@
 // the inbox answer's shape. The calls themselves live in switchboard.ts, because
 // the engine follows `$` only into functions declared in the hooks module.
 
+import type { ControlRequest } from './control'
+import { parseControl } from './control'
+
 export const DEFAULT_BASE_URL = 'http://127.0.0.1:9876'
 
 // A server that accepts the connection and never answers (or a WSL route that
 // drops packets) must not stall a turn end or freeze the poller.
 export const FETCH_TIMEOUT_MS = 1_500
 
-export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean }
+export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean; control: ControlRequest | null }
 
 export type StatusBody = { session_id: string; state: string; event: string; cwd?: string; detail?: string }
 
@@ -28,5 +31,5 @@ export function parseInboxBody(text: string): InboxAnswer {
 	if (typeof data !== 'object' || data === null) throw new Error('inbox answered a non-object')
 	const raw = data as Record<string, unknown>
 	const notices = Array.isArray(raw.notices) ? raw.notices.filter((n): n is string => typeof n === 'string') : []
-	return { notices, stop: raw.stop === true, away: raw.away === true, pending_ask: raw.pending_ask === true }
+	return { notices, stop: raw.stop === true, away: raw.away === true, pending_ask: raw.pending_ask === true, control: parseControl(raw.control) }
 }
