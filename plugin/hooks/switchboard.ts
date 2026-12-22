@@ -13,6 +13,8 @@ import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, escapesText, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, readRanges, readsInSession, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
 import type { ModFile } from './fingerprint'
 import { fromBase64, modFingerprint } from './fingerprint'
+import type { Handoff } from './handoff'
+import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, handoffFailedText, successorPrompt } from './handoff'
 import { backoffMs, POLL_MS } from './inbox'
 import { isOwnCall, preToolState } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
@@ -495,7 +497,8 @@ async function reportAgents($: EngineInterface): Promise<void> {
 	const t = await telemetryFor($)
 	const count = (await workingAgents($)).length
 	if (t.agentsReported === count) return
-	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count })
+	// What the phone may offer for this session: Stop, and Hand off.
+	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count, can_hand_off: canClear })
 	if (res.ok) t.agentsReported = count
 }
 
@@ -525,7 +528,7 @@ async function takeHeld($: EngineInterface): Promise<string[]> {
 }
 
 async function deliverIfIdle($: EngineInterface): Promise<void> {
-	if (await read($, busy)) return
+	if (isSwitching || (await read($, busy))) return
 	if ((await read($, held)).length === 0) return
 	// At the desk John's half-typed prompt wins; the items ride on it when sent.
 	if (!lastAway && (await $.prompt.read()).text.trim() !== '') return
@@ -536,8 +539,8 @@ async function deliverIfIdle($: EngineInterface): Promise<void> {
 
 // Starts the agent's next turn with `text`, which carries the held `items`. Busy
 // first, so the next tick cannot submit the same session twice; a refused
-// submit puts the items back for the next poll.
-async function submitPrompt($: EngineInterface, text: string, items: readonly string[]): Promise<void> {
+// submit puts the items back for the next poll. Says whether the prompt went in.
+async function submitPrompt($: EngineInterface, text: string, items: readonly string[]): Promise<boolean> {
 	await update($, busy, () => true)
 	// Phone messages are new input; a bare redirect is not. The reset lives here
 	// because the engine never shows this mod's own submits to its prompt.submit hook.
@@ -548,13 +551,66 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 		if ('drop' in submitted) {
 			await setIdle($)
 			$.ui.log('switchboard: a hook dropped the phone-message prompt', { to: 'debug' })
+			return false
 		}
+		return true
 	} catch (error) {
 		await update($, held, list => [...items, ...list])
 		if (note.length > 0) await leaveStopNote($)
 		await setIdle($)
 		$.ui.log(`switchboard: could not submit a phone message: ${String(error)}`, { to: 'debug' })
+		return false
 	}
+}
+
+// -- handoff -------------------------------------------------------------------
+// John hands a session off from his phone: the agent ends with the hand_off tool,
+// and once its turn is over the mod clears the session, which goes on under a new
+// id, links that id to the same conversation, and submits the fresh session's
+// first prompt. Module variables on purpose: a clear resets every $.state value.
+
+// Whether this process is a terminal, the one place a clear was verified.
+let canClear = false
+// An accepted hand_off whose turn has not ended yet.
+let handoff: Handoff | null = null
+// From the clear to the first prompt: a phone message must not start a turn ahead of it.
+let isSwitching = false
+
+const REPORT_ATTEMPTS = 8
+
+async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
+	const from = await $.session.id()
+	const messages = await takeHeld($)
+	isSwitching = true
+	try {
+		await $.command.run({ command: 'clear' })
+		const to = await $.session.id()
+		if (to === from) throw new Error('the session was not cleared')
+		const isLinked = await reportSuccessor($, from, to)
+		if (!(await submitPrompt($, successorPrompt(h, { isAway: lastAway, isLinked, messages }), []))) throw new Error('its first prompt was refused')
+	} catch (error) {
+		await update($, held, list => [...messages, ...list])
+		await setIdle($)
+		await tellJohn($, handoffFailedText(h, error instanceof Error ? error.message : String(error)))
+	} finally {
+		isSwitching = false
+	}
+}
+
+// Retried, since a service restart takes some seconds. False when the server has
+// no conversation for the old session, or never answered.
+async function reportSuccessor($: EngineInterface, from: string, to: string): Promise<boolean> {
+	for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt += 1) {
+		try {
+			const res = await postJson($, `/sessions/${encodeURIComponent(to)}/succeed`, { from })
+			if (res.ok) return true
+			if (res.status === 404) return false
+		} catch (error) {
+			$.ui.log(`switchboard: could not report the handoff: ${String(error)}`, { to: 'debug' })
+		}
+		if (attempt < REPORT_ATTEMPTS) await $.clock.sleep(2000)
+	}
+	return false
 }
 
 async function withHeldContext($: EngineInterface, ran: ToolCallResult): Promise<ToolCallResult> {
@@ -757,6 +813,7 @@ export const register: Register = on => {
 			// permission dialog was verified to draw at once and race the PermissionRequest
 			// hook; a -p or SDK run, a desktop or VS Code session reports false.
 			const interactive = e.isInteractive && e.surface === 'terminal'
+			canClear = interactive
 			// The event cannot tell a reload from a new process; $.state can, since it
 			// survives a reload and a new process starts without it. The server keeps
 			// a reloaded session's revive window open.
@@ -837,6 +894,7 @@ export const register: Register = on => {
 		// From a timer: an aborted turn aborts every `$` call this hook makes after it.
 		const aborted = stopping && agentId === undefined ? abortedTaskId(ran) : null
 		if (aborted !== null) $.clock.after(0, () => void endTask($, aborted))
+		if (tool === HAND_OFF_TOOL && agentId === undefined && !own) handoff = acceptedHandoff(input as Record<string, unknown>, ran)
 		if (askedJohn(tool, input as Record<string, unknown>, ran)) await update($, redirects, () => 0)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PostToolUse', state: 'thinking' })
 		// Main loop only: a subagent must never receive John's message. Nor an aborted
@@ -870,6 +928,15 @@ export const register: Register = on => {
 		// Claude Code writes the AI title after the first turn; read until found.
 		if (!(await telemetryFor($)).titleDone) void refreshTitle($)
 		void reportCommands($)
+		const due = handoff
+		handoff = null
+		if (due !== null && e.reason === 'answer') {
+			// Still busy, so nothing is delivered to the session about to be cleared. From
+			// a timer: the engine refuses a command run inside a hook the turn waits on.
+			$.clock.after(0, () => void switchOver($, due))
+			return next(e)
+		}
+		if (due !== null) void tellJohn($, HANDOFF_CANCELLED)
 		if (e.reason === 'answer') await checkTurnEnd($)
 		else await setIdle($)
 		return next(e)

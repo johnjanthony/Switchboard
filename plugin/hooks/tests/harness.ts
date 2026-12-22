@@ -33,6 +33,11 @@ export type World = {
 	// The subagents $.agent.list() names. A subagent's turn.start and turn.complete, and
 	// a TaskStop that works, keep it as the engine does.
 	agents: Array<{ id: string; status: 'running' | 'idle' | 'completed' | 'killed' }>
+	// Commands the mod ran itself; a clear goes on under the next session id unless refused.
+	commandsRun: string[]
+	clearRefused: boolean
+	// The status the server answers a successor's report with.
+	succeedStatus: number
 	// Set to make $.turn.abort reject.
 	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
@@ -112,6 +117,9 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		stoppedTasks: [],
 		taskStopErrors: [],
 		agents: [],
+		commandsRun: [],
+		clearRefused: false,
+		succeedStatus: 200,
 		abortError: null,
 		mcpError: null,
 		mcpReplies: [],
@@ -233,6 +241,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		// A server that accepts the connection and never answers.
 		if (w.hangFetch) return new Promise<never>(() => {})
 		if (e.url.endsWith('/telemetry')) return { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
+		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
 		const answer = { notices: [], stop: false, away: false, pending_ask: false, ...(w.inbox.shift() ?? {}) }
@@ -240,7 +249,11 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		return { value: { status: w.inboxStatus, ok, headers: {}, text: w.inboxRaw ?? JSON.stringify(answer) } }
 	})
 	on('session.measure', (_$, e) => ({ changed: e.changed }))
-	on('command.run', (_$, e) => ({ text: `ran ${e.command}` }))
+	on('command.run', (_$, e) => {
+		w.commandsRun.push(e.command)
+		if (e.command === 'clear' && !w.clearRefused) w.sessionId = `S${Number(w.sessionId.slice(1)) + 1}`
+		return { text: `ran ${e.command}` }
+	})
 	on('turn.step', async function* (_$, e) {
 		w.requests.push({ model: e.model, effort: e.effort, ...(e.agentId === undefined ? {} : { agentId: e.agentId }) })
 		return { turnId: e.turnId, index: e.index, answer: '', toolUses: [], stopReason: 'end_turn' as const, usage: null }

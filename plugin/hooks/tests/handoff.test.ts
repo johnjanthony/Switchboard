@@ -1,0 +1,156 @@
+import { describe, expect, test } from 'claude-code/testing'
+
+import type { Handoff } from '../handoff'
+import { acceptedHandoff, HAND_OFF_TOOL, successorPrompt } from '../handoff'
+import type { World } from './harness'
+import { postsTo, startSession, world } from './harness'
+
+type $ = Parameters<typeof startSession>[0]
+const HI = 'John (from phone): hi'
+const INPUT = { sender: 'Claude Win', summary: 'Done: the "parser".\nLeft: tests.', next_prompt: '/cerebro:handoff-ticket take DM-1 tok', approved: true }
+const OK = JSON.stringify({ result: JSON.stringify({ status: 'ok', conversation_id: 'conv-1', next: 'End your turn now.' }) })
+const H: Handoff = { sender: 'Claude Win', summary: INPUT.summary, nextPrompt: INPUT.next_prompt, approved: true, conversationId: 'conv-1' }
+
+async function handOff($: $, w: World, input: Record<string, unknown> = INPUT, answer: unknown = OK): Promise<void> {
+	await $.turn.start({ text: '', turnId: 'T1' })
+	w.toolResult = answer
+	await $.tool.call({ tool: HAND_OFF_TOOL, ...input } as Parameters<typeof $.tool.call>[0])
+}
+
+async function end($: $, w: World, reason: 'answer' | 'aborted' = 'answer'): Promise<void> {
+	await $.turn.complete({ answer: '', durationMs: 1, isAborted: reason === 'aborted', turnId: 'T1', reason })
+	await w.clock.advance(1)
+	await w.clock.settle()
+}
+
+async function poll(w: World, answer: Record<string, unknown> = {}): Promise<void> {
+	w.inbox.push(answer)
+	await w.clock.advance(2000)
+	await w.clock.settle()
+}
+
+const reports = (w: World) => postsTo(w, '/succeed').map(s => [s.url.split('/sessions/')[1], s.body])
+
+describe('the pure parts', () => {
+	test('only an accepted call is a handoff', () => {
+		expect(acceptedHandoff(INPUT, { result: OK })).toEqual(H)
+		expect(acceptedHandoff(INPUT, { result: 'x', text: OK } as never)).toEqual(H)
+		expect(acceptedHandoff(INPUT, { result: JSON.stringify({ result: 'ERROR: no' }) })).toBeNull()
+		expect(acceptedHandoff(INPUT, { result: OK, isError: true })).toBeNull()
+		expect(acceptedHandoff(INPUT, { deny: 'no' })).toBeNull()
+	})
+
+	test('the first prompt never starts with a slash, and says whether to go ahead', () => {
+		const away = successorPrompt(H, { isAway: true, isLinked: true, messages: [] })
+		expect(away.startsWith('/')).toBe(false)
+		for (const part of [H.summary, H.nextPrompt, 'sender "Claude Win"', 'already approved', 'notify_human']) expect(away).toContain(part)
+		const ask = successorPrompt({ ...H, approved: false }, { isAway: true, isLinked: true, messages: [HI] })
+		for (const part of ['has not approved', 'ask_human', 'change nothing', HI]) expect(ask).toContain(part)
+		const desk = successorPrompt({ ...H, approved: false }, { isAway: false, isLinked: false, messages: [] })
+		expect(desk).not.toContain('ask_human')
+		expect(desk).toContain('join_conversation with ref "conv-1"')
+		expect(away).not.toContain('join_conversation')
+	})
+})
+
+test('a handed-off session clears itself after its turn and starts the fresh one, with no redirect', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w, { away: true })
+	await handOff($, w)
+	expect(w.commandsRun).toEqual([])
+	await end($, w)
+	expect(w.commandsRun).toEqual(['clear'])
+	expect(reports(w)).toEqual([['S2/succeed', { from: 'S1' }]])
+	expect(w.prompts.map(p => p.text)).toEqual([successorPrompt(H, { isAway: true, isLinked: true, messages: [] })])
+})
+
+test('a refused hand_off, and an ordinary turn, clear nothing', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w, INPUT, JSON.stringify({ result: 'ERROR: hand_off needs both' }))
+	await end($, w)
+	expect(w.commandsRun).toEqual([])
+	expect(w.prompts).toEqual([])
+})
+
+test('a turn John stopped after hand_off is not handed off, now or later', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	await end($, w, 'aborted')
+	expect(w.commandsRun).toEqual([])
+	expect(w.mcpCalls.map(c => c.args.message)).toEqual(['The handoff was cancelled when the turn was stopped. This is still the same session.'])
+	await $.turn.start({ text: '', turnId: 'T1' })
+	await end($, w)
+	expect(w.commandsRun).toEqual([])
+})
+
+test('a message waiting before the switch is in the first prompt, and one during it waits', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	await poll(w, { notices: [HI] })
+	await end($, w)
+	expect(w.prompts).toHaveLength(1)
+	expect(w.prompts[0]?.text).toContain(HI)
+	await poll(w, { notices: ['John (from phone): two'] })
+	expect(w.prompts).toHaveLength(1)
+	await $.turn.start({ text: '', turnId: 'T2' })
+	await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'T2', reason: 'answer' })
+	await poll(w)
+	expect(w.prompts.map(p => p.text).slice(1)).toEqual(['John (from phone): two'])
+})
+
+test('a session that was not cleared stays as it was, and John gets the prompt', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.clearRefused = true
+	await handOff($, w)
+	await poll(w, { notices: [HI] })
+	await end($, w)
+	expect(reports(w)).toEqual([])
+	expect(String(w.mcpCalls[0]?.args.message)).toContain(H.nextPrompt)
+	await poll(w)
+	expect(w.prompts.map(p => p.text)).toEqual([HI])
+})
+
+test('the report is retried while the server restarts', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	w.succeedStatus = 503
+	await end($, w)
+	expect(w.prompts).toEqual([])
+	w.succeedStatus = 200
+	await w.clock.advance(2000)
+	await w.clock.settle()
+	expect(reports(w)).toHaveLength(2)
+	expect(w.prompts).toHaveLength(1)
+	expect(w.prompts[0]?.text).not.toContain('join_conversation')
+})
+
+test('a server that knows no such conversation does not hold the switch up', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.succeedStatus = 404
+	await handOff($, w)
+	await end($, w)
+	expect(reports(w)).toHaveLength(1)
+	expect(w.prompts[0]?.text).toContain('join_conversation with ref "conv-1"')
+})
+
+test('only a terminal session says it can hand off', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w)
+	expect(postsTo(w, '/sessions/S1/telemetry').flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))).toEqual([true])
+})
+
+test('a desktop session does not', async ($, on) => {
+	const w = world(on)
+	await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
+	await $.session.attach({ clientId: 'c1' } as Parameters<typeof $.session.attach>[0])
+	await poll(w)
+	expect(postsTo(w, '/sessions/S1/telemetry').flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))).toEqual([false])
+})
