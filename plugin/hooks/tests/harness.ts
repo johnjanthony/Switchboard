@@ -56,6 +56,7 @@ export type World = {
 	skills: string[] | null
 	// The status the server answers a commands post with.
 	commandsStatus: number
+	invalidated: string[]
 }
 
 // A session's usage whose breakdown lists these skills, the rest left empty.
@@ -112,6 +113,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		commands: [],
 		skills: null,
 		commandsStatus: 200,
+		invalidated: [],
 	}
 	mock.env(on, env)
 	on('session.id', () => {
@@ -124,6 +126,11 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.start', (_$, e) => ({ cwd: e.cwd }))
 	on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
 	on('command.list', () => ({ value: w.commands.map(c => ({ ...c, source: 'plugin' as const })) }))
+	on('command.describe', (_$, e) => ({ description: e.description, argumentHint: e.argumentHint, isHidden: e.isHidden }))
+	on('ui.invalidate', (_$, e) => {
+		w.invalidated.push(e.event)
+		return { value: undefined }
+	})
 	on('session.usage', () => ({ value: usage(w.skills) }))
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))

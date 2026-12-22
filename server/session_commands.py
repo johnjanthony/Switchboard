@@ -8,7 +8,12 @@ import re
 
 MAX_COMMANDS = 500
 MAX_DESCRIPTION = 120
+MAX_HINT = 200
 _NAME = re.compile(r"\S{1,128}")
+
+
+def _line(value, limit: int) -> str:
+	return " ".join(value.split())[:limit] if isinstance(value, str) else ""
 
 
 def parse_commands(body) -> list[dict] | None:
@@ -23,7 +28,8 @@ def parse_commands(body) -> list[dict] | None:
 		name = item.get("name") if isinstance(item, dict) else None
 		if not isinstance(name, str) or not _NAME.fullmatch(name) or name in out:
 			continue
-		description = item.get("description")
-		text = " ".join(description.split()) if isinstance(description, str) else ""
-		out[name] = {"name": name, "description": text[:MAX_DESCRIPTION]}
+		out[name] = {"name": name, "description": _line(item.get("description"), MAX_DESCRIPTION)}
+		hint = _line(item.get("argument_hint"), MAX_HINT)
+		if hint:
+			out[name]["argument_hint"] = hint
 	return list(out.values())

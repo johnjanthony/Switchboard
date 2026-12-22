@@ -51,6 +51,14 @@ def test_parse_keeps_valid_entries_and_drops_the_rest():
 	assert len(parsed) == 3
 
 
+def test_parse_keeps_an_argument_hint_and_omits_a_blank_or_bad_one():
+	hinted = {**JIRA, "argument_hint": "<issue-key> | search <jql>"}
+	assert parse_commands({"commands": [hinted]}) == [hinted]
+	assert parse_commands({"commands": [{**JIRA, "argument_hint": " "}]}) == [JIRA]
+	assert parse_commands({"commands": [{**JIRA, "argument_hint": 5}]}) == [JIRA]
+	assert len(parse_commands({"commands": [{**JIRA, "argument_hint": "x" * 300}]})[0]["argument_hint"]) == 200
+
+
 def test_parse_caps_the_list():
 	assert len(parse_commands({"commands": [{"name": f"c{i}"} for i in range(MAX_COMMANDS + 5)]})) == MAX_COMMANDS
 

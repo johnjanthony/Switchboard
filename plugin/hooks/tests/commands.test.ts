@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { MAX_DESCRIPTION, offeredCommands } from '../commands'
+import { MAX_DESCRIPTION, MAX_HINT, offeredCommands } from '../commands'
 import type { World } from './harness'
 import { postsTo, startSession, world } from './harness'
 
@@ -32,6 +32,19 @@ describe('offeredCommands', () => {
 		expect(long.startsWith('a b ccc')).toBe(true)
 		expect(long.endsWith('...')).toBe(true)
 		expect(long.length).toBe(MAX_DESCRIPTION)
+	})
+})
+
+describe('argument hints', () => {
+	test('a hint rides with its command, and a command without one carries none', () => {
+		expect(offeredCommands(LISTED, ['simplify', 'cerebro:jira'], new Map([['cerebro:jira', '<issue-key> | search <jql>'], ['simplify', ' ']]))).toEqual([
+			{ name: 'cerebro:jira', description: 'Read Jira', argument_hint: '<issue-key> | search <jql>' },
+			{ name: 'simplify', description: 'Tidy the code' },
+		])
+	})
+
+	test('a hint is at most 200 characters', () => {
+		expect(offeredCommands(LISTED, ['simplify'], new Map([['simplify', 'x'.repeat(300)]]))[0]?.argument_hint).toHaveLength(MAX_HINT)
 	})
 })
 
@@ -85,6 +98,25 @@ test('without a skill listing nothing is posted', async ($, on) => {
 	w.skills = null
 	await startSession($, w)
 	expect(posted(w)).toEqual([])
+})
+
+test('the hint the engine describes a command with is posted, and one it drops goes', async ($, on) => {
+	const w = world(on)
+	withCommands(w)
+	const described = { command: 'simplify', description: 'Tidy the code', isHidden: false, immediate: false, provider: { plugin: 'engine', tier: 'core' } } as const
+	await $.command.describe({ ...described, argumentHint: '[<target>]' })
+	await startSession($, w)
+	expect(posted(w)).toEqual([{ commands: [{ ...SIMPLIFY.commands[0], argument_hint: '[<target>]' }] }])
+	await $.command.describe(described)
+	await turn($, w)
+	expect(posted(w)[1]).toEqual(SIMPLIFY)
+})
+
+test('a freshly loaded module asks for the descriptions again before it reports', async ($, on) => {
+	const w = world(on)
+	withCommands(w)
+	await startSession($, w)
+	expect(w.invalidated).toEqual(['command.describe'])
 })
 
 test('a new session id reports afresh', async ($, on) => {

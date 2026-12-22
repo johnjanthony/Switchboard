@@ -227,6 +227,11 @@ async function refreshTitle($: EngineInterface, renamedTo = ''): Promise<void> {
 	postTelemetry($, t.sessionId, { title })
 }
 
+// Argument hints by command, as the engine last described each one. The command
+// list carries none.
+const hints = new Map<string, string>()
+let hintsAsked = false
+
 // The commands the phone offers in its reply box, sent when the list differs
 // from the one the server last accepted; a refused or failed post is retried
 // after the next turn. With no skill listing there is nothing to say, and an
@@ -237,7 +242,12 @@ async function reportCommands($: EngineInterface): Promise<void> {
 		const { context } = await $.session.usage({ breakdown: 'summary' })
 		const skills = context.breakdown?.skills
 		if (skills === undefined) return
-		const body = { commands: offeredCommands(await $.command.list(), skills.skillFrontmatter.map(s => s.name)) }
+		// The engine describes each command once and caches it, and may have done so
+		// before this module loaded (a reload); listing after this describes them again.
+		if (!hintsAsked) $.ui.invalidate('command.describe')
+		hintsAsked = true
+		const listed = await $.command.list()
+		const body = { commands: offeredCommands(listed, skills.skillFrontmatter.map(s => s.name), hints) }
 		const key = JSON.stringify(body)
 		if (t.commands === key) return
 		const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/commands`, body)
@@ -675,6 +685,13 @@ export const register: Register = on => {
 		t.freshLimits = true
 		if (e.agentId === undefined) noteModel($, t, e.model, effortLevel(e.effort))
 		return yield* next(e)
+	})
+
+	on('command.describe', async ($, e, next) => {
+		const described = await next(e)
+		if (described.argumentHint) hints.set(e.command, described.argumentHint)
+		else hints.delete(e.command)
+		return described
 	})
 
 	// A /rename has written its custom-title row by the time its command returns.
