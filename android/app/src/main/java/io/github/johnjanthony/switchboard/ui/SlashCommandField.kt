@@ -15,6 +15,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -50,10 +51,13 @@ fun SlashCommandField(
 	val hint = SlashCommandPolicy.chosen(text, commands)?.argumentHint
 	Column(modifier = Modifier.fillMaxWidth()) {
 		if (matches.isNotEmpty()) {
-			LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(bottom = 8.dp)) {
-				items(matches, key = { it.name }) { command ->
-					CommandRow(command) { onTextChange(SlashCommandPolicy.fill(command)) }
-					HorizontalDivider()
+			// A new list per text, so each keystroke shows the best matches from the top.
+			key(text) {
+				LazyColumn(modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp).padding(bottom = 8.dp)) {
+					items(matches) { command ->
+						CommandRow(command) { onTextChange(SlashCommandPolicy.fill(command)) }
+						HorizontalDivider()
+					}
 				}
 			}
 		} else if (hint != null) {
@@ -68,8 +72,10 @@ fun SlashCommandField(
 			OutlinedTextField(
 				value = field,
 				onValueChange = {
+					// Against the field, not `text`: two edits can land before `text` catches up.
+					val edited = it.text != field.text
 					field = it
-					if (it.text != text) onTextChange(it.text)
+					if (edited) onTextChange(it.text)
 				},
 				modifier = Modifier.weight(1f),
 				placeholder = { Text(placeholder) },

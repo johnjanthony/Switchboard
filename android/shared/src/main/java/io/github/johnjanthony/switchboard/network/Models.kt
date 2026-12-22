@@ -71,6 +71,7 @@ data class PendingExitToggle(
 data class ConversationMember(
 	val cliSessionId: String = "",
 	val sender: String = "",
+	val alive: Boolean = true,
 )
 
 data class ConversationSummary(

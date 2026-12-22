@@ -1,7 +1,7 @@
 # Slash-command autocomplete on the phone (design)
 
 **Date:** 2026-12-21
-**Status:** awaiting John's approval.
+**Status:** approved by John 2026-12-21 and implemented the same day; the As built section records what was added.
 **Backlog:** T-305. Split out of it: T-306 (Model and Effort controls for a running session), T-307 (really running a built-in from the phone).
 **Evidence:** probe mod, driver and logs in `C:\Work\Claude-Scratch\T-305-command-probe\` (Claude Code 2.1.354, Windows terminal, plus one `-p` run).
 
@@ -49,7 +49,17 @@ Typing `/` at the start of the phone's reply box offers the asking session's ski
 
 ## Not in scope
 
-Operator (it can read the same node later), argument hints (the list does not carry them), T-306 and T-307.
+Operator (it can read the same node later), T-306 and T-307.
+
+## As built
+
+- **Argument hints were added** at John's request during the build. `$.command.list()` carries none, but the engine raises `command.describe` for each command with its `argumentHint`; the mod keeps those and sends `argument_hint` (at most 200 characters). The phone shows the hint beside the name in the list, and above the box from the moment a command is picked until it is sent.
+- The engine caches those descriptions, and they arrive before `session.start`, so a mod reloaded mid-session would miss them. The mod calls `$.ui.invalidate('command.describe')` once before its first listing, which makes the next listing describe every command again.
+- The route answers 404 for a session with no live record, 400 for a malformed body and 503 for a failed write; the mod retries after the next turn in each case.
+- An accepted list is posted again after the first turn a day later. The server deletes the node when it prunes a session silent for days, and such a session can come back.
+- A session reloaded mid-run (`--plugin-dir` copy, module edited) reported the same 16 hints again.
+- An approval card offers nothing, because free text there denies the call.
+- **Live, 2026-12-21:** a Windows terminal session reported 98 commands (17 KB, 16 with hints) and a WSL session 99. On the emulator, `/ticket` listed the five `...-ticket` commands; picking one filled it in, showed its hint, and left the cursor at the end, also when the pick was made with the cursor mid-word; the message box did the same. A desktop-app session has not been checked.
 
 ## Checks
 

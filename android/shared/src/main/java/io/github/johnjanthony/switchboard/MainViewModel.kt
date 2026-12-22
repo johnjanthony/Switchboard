@@ -108,6 +108,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	// The commands offered in the open conversation's reply box, and the session they belong to.
 	private val _sessionCommands = MutableStateFlow<List<SlashCommand>>(emptyList())
 	val sessionCommands: StateFlow<List<SlashCommand>> = _sessionCommands.asStateFlow()
+	private var commandOwner: Any? = null
 	private var commandSession: String? = null
 	private var commandListener: ValueEventListener? = null
 
@@ -202,7 +203,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	override fun onCleared() {
 		super.onCleared()
 		subscriptions.dispose()
-		watchSessionCommands(null)
+		commandOwner?.let { releaseSessionCommands(it) }
 		// Detach the dynamic per-conversation message listeners.
 		for ((convId, listener) in conversationMessageListeners) {
 			database.getReference("messages/$convId").removeEventListener(listener)
@@ -389,10 +390,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	}
 
 	/**
-	 * Listen to session_commands/<sessionId>, one session at a time: the lists are too
-	 * large to load for every session. Null stops listening.
+	 * Listen to session_commands/<sessionId> for the open conversation screen [owner], one
+	 * session at a time: the lists are too large to load for every session. A null
+	 * session offers nothing.
 	 */
-	fun watchSessionCommands(sessionId: String?) {
+	fun watchSessionCommands(owner: Any, sessionId: String?) {
+		commandOwner = owner
 		if (sessionId == commandSession) return
 		commandListener?.let { database.getReference("session_commands/$commandSession").removeEventListener(it) }
 		commandListener = null
@@ -413,6 +416,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		}
 		commandListener = listener
 		database.getReference("session_commands/$sessionId").addValueEventListener(listener)
+	}
+
+	/**
+	 * Stop listening when the screen [owner] goes away. Going from one
+	 * conversation to another, the old screen can leave after the new one has
+	 * started, so a release by anyone but the current owner does nothing.
+	 */
+	fun releaseSessionCommands(owner: Any) {
+		if (owner === commandOwner) watchSessionCommands(owner, null)
 	}
 
 	private fun startMessageCommandListeners() {
@@ -580,6 +592,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 								ConversationMember(
 									cliSessionId = memberNode.child("cli_session_id").getValue(String::class.java) ?: return@mapNotNull null,
 									sender = memberNode.child("sender").getValue(String::class.java) ?: return@mapNotNull null,
+									alive = memberNode.child("alive").getValue(Boolean::class.java) ?: true,
 								)
 							} catch (e: Exception) {
 								android.util.Log.w("MainViewModel", "member parse failed in ${convNode.key}: ${memberNode.key}", e)

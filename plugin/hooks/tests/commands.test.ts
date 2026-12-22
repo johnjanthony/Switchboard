@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { MAX_DESCRIPTION, MAX_HINT, offeredCommands } from '../commands'
+import { MAX_DESCRIPTION, MAX_HINT, RESEND_MS, offeredCommands } from '../commands'
 import type { World } from './harness'
 import { postsTo, startSession, world } from './harness'
 
@@ -33,6 +33,11 @@ describe('offeredCommands', () => {
 		expect(long.endsWith('...')).toBe(true)
 		expect(long.length).toBe(MAX_DESCRIPTION)
 	})
+})
+
+test('a cut never splits an emoji', () => {
+	const text = offeredCommands([{ name: 'x', description: '\u{1F600}'.repeat(200) }], ['x'])[0]?.description
+	expect(text).toBe(`${'\u{1F600}'.repeat(MAX_DESCRIPTION - 3)}...`)
 })
 
 describe('argument hints', () => {
@@ -90,6 +95,17 @@ test('a refused post is retried after the next turn', async ($, on) => {
 	await turn($, w)
 	await turn($, w)
 	expect(posted(w)).toHaveLength(2)
+})
+
+test('an accepted list is posted again a day later', async ($, on) => {
+	const w = world(on)
+	withCommands(w)
+	// Not interactive, so no inbox poller: a day of 2 s polls would time the test out.
+	await $.session.start({ cwd: 'C:/Work/X', surface: 'terminal', isInteractive: false })
+	await w.clock.settle()
+	await w.clock.advance(RESEND_MS)
+	await turn($, w)
+	expect(posted(w)).toEqual([SIMPLIFY, SIMPLIFY])
 })
 
 test('without a skill listing nothing is posted', async ($, on) => {

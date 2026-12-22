@@ -43,11 +43,11 @@ object SlashCommandPolicy {
 
 	/**
 	 * Whose commands to offer: the session that asked [pending], or with no question
-	 * selected the conversation's only member. A message to several members has no one
+	 * selected the conversation's only live member. A message to several members has no one
 	 * list, and an approval card takes no command.
 	 */
 	fun sessionFor(pending: Pending?, members: List<ConversationMember>): String? = when {
-		pending == null -> members.singleOrNull()?.cliSessionId?.ifBlank { null }
+		pending == null -> members.singleOrNull { it.alive }?.cliSessionId?.ifBlank { null }
 		pending.requestId.startsWith(APPROVAL_PREFIX) -> null
 		else -> pending.cliSessionId
 	}

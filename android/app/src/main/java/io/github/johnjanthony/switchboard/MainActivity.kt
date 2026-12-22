@@ -330,7 +330,8 @@ private fun SwitchboardNavHost(
 				onRetryPendingSend = { key, text -> viewModel.retryMessage(convId, key, text) },
 				onDismissPendingSend = { key -> viewModel.dismissUndelivered(key) },
 				commands = sessionCommands,
-				onCommandSession = { viewModel.watchSessionCommands(it) },
+				onCommandSession = { owner, sessionId -> viewModel.watchSessionCommands(owner, sessionId) },
+				onReleaseCommands = { viewModel.releaseSessionCommands(it) },
 			)
 			if (infoOpen) {
 				TabInfoPopover(

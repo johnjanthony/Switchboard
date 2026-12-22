@@ -83,7 +83,8 @@ fun ConversationViewScreen(
 	onRetryPendingSend: (key: String, text: String) -> Unit = { _, _ -> },
 	onDismissPendingSend: (key: String) -> Unit = {},
 	commands: List<SlashCommand> = emptyList(),
-	onCommandSession: (sessionId: String?) -> Unit = {},
+	onCommandSession: (owner: Any, sessionId: String?) -> Unit = { _, _ -> },
+	onReleaseCommands: (owner: Any) -> Unit = {},
 ) {
 	val messages = row.messages
 	val currentPending = row.pendingQuestions
@@ -124,8 +125,10 @@ fun ConversationViewScreen(
 	}
 
 	val commandSession = SlashCommandPolicy.sessionFor(activePending[selectedRequestId], row.members)
-	LaunchedEffect(commandSession) { onCommandSession(commandSession) }
-	DisposableEffect(Unit) { onDispose { onCommandSession(null) } }
+	// This screen instance, so one that leaves late cannot stop its successor's listener.
+	val commandOwner = remember { Any() }
+	LaunchedEffect(commandSession) { onCommandSession(commandOwner, commandSession) }
+	DisposableEffect(Unit) { onDispose { onReleaseCommands(commandOwner) } }
 
 	androidx.compose.runtime.LaunchedEffect(scrollToMessageId, messages.size, pendingSends.size) {
 		val targetId = scrollToMessageId

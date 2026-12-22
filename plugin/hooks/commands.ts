@@ -6,6 +6,10 @@ export type OfferedCommand = { name: string; description: string; argument_hint?
 export const MAX_DESCRIPTION = 120
 export const MAX_HINT = 200
 
+// A list the server accepted is sent again after this long: it deletes the list
+// with the record of a session that stays silent for days and then comes back.
+export const RESEND_MS = 24 * 60 * 60 * 1000
+
 // Skills the agent is shown but told never to start unless the user typed the line.
 const TYPED_ONLY = ['ship', 'steward']
 
@@ -28,6 +32,7 @@ export function offeredCommands(
 }
 
 function shortened(text: string, max: number): string {
-	const line = text.replace(/\s+/g, ' ').trim()
-	return line.length <= max ? line : `${line.slice(0, max - 3).trimEnd()}...`
+	// By code point: half of an emoji is not text the server can store.
+	const line = Array.from(text.replace(/\s+/g, ' ').trim())
+	return line.length <= max ? line.join('') : `${line.slice(0, max - 3).join('').trimEnd()}...`
 }

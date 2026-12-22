@@ -5,7 +5,7 @@ import type { AskQuestion } from './ask'
 import { backgroundedDeny, backgroundedTaskId, isTerminal, phoneQuestion, raceAbort, replyText } from './ask'
 import type { InFlight, SettledBody } from './approval'
 import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './approval'
-import { offeredCommands } from './commands'
+import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, parseInboxBody, requestHeaders } from './client'
 import { absolutePosix, escapesText, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, readRanges, readsInSession, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -117,8 +117,8 @@ type Telemetry = {
 	// measurement's rate limits come from a fresh API response.
 	freshLimits: boolean
 	transcript?: string
-	// The command list the server last accepted, as sent.
-	commands?: string
+	// The command list the server last accepted, as sent, and when.
+	commands?: { key: string; at: number }
 }
 
 let telemetry: Telemetry | undefined
@@ -249,10 +249,11 @@ async function reportCommands($: EngineInterface): Promise<void> {
 		const listed = await $.command.list()
 		const body = { commands: offeredCommands(listed, skills.skillFrontmatter.map(s => s.name), hints) }
 		const key = JSON.stringify(body)
-		if (t.commands === key) return
+		const now = await $.clock.now()
+		if (t.commands?.key === key && now - t.commands.at < RESEND_MS) return
 		const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/commands`, body)
 		if (!res.ok) throw new Error(`answered ${res.status}`)
-		t.commands = key
+		t.commands = { key, at: now }
 	} catch (error) {
 		$.ui.log(`switchboard: could not report the slash commands: ${String(error)}`, { to: 'debug' })
 	}

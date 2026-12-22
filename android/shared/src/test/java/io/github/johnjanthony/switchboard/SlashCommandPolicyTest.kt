@@ -60,5 +60,8 @@ class SlashCommandPolicyTest {
 		assertEquals("S1", SlashCommandPolicy.sessionFor(null, listOf(ConversationMember("S1", "A"))))
 		assertNull(SlashCommandPolicy.sessionFor(null, listOf(ConversationMember("S1", "A"), ConversationMember("S2", "B"))))
 		assertNull(SlashCommandPolicy.sessionFor(null, emptyList()))
+		val dormant = ConversationMember("S2", "B", alive = false)
+		assertEquals("S1", SlashCommandPolicy.sessionFor(null, listOf(ConversationMember("S1", "A"), dormant)))
+		assertNull(SlashCommandPolicy.sessionFor(null, listOf(dormant)))
 	}
 }
