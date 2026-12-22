@@ -253,9 +253,10 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 | `/session_start` | POST | The mod's `session.start`: `{session_id, cwd, interactive?, reload?}`; records the session's birth. `reload: true` marks a plugin reload in the same process, which keeps a lost-dormant member's revive window open. Always 200 (hook contract). | Gated; rate-limited |
 | `/session_end` | POST | The mod's `session.end`: `{session_id, reason}`; runs `handle_session_end`, which marks the member dormant (§2.2); the route then closes the session's approvals (§6.1). Always 200. | Gated; rate-limited |
 | `/sessions` | GET | The session roster as JSON, with `cli_session_id` redacted to an 8-char prefix. | Gated |
-| `/sessions/{sid}/inbox` | GET | The mod's 2 s poll and the session's liveness heartbeat (§6, §10.6): `{notices, stop, away, pending_ask}`, popping the queued notices and a stop under 30 s old, with `away` and `pending_ask` read fresh. An unknown session's poll creates its record (source `poll`), with no notices and no stop. Its access-log lines are filtered out. | Gated |
+| `/sessions/{sid}/inbox` | GET | The mod's 2 s poll and the session's liveness heartbeat (§6, §10.6): `{notices, stop, away, pending_ask, control}`, popping the queued notices and a stop under 30 s old, with `away` and `pending_ask` read fresh; `control` is an unconfirmed model or effort pick, repeated until confirmed (§10.8). An unknown session's poll creates its record (source `poll`), with no notices and no stop. Its access-log lines are filtered out. | Gated |
 | `/sessions/{sid}/stop` | POST | Queues a stop for the session's running turn, delivered by its next inbox poll. No phone or Operator button calls it yet. | Gated; rate-limited |
-| `/sessions/{sid}/telemetry` | POST | The mod's telemetry report (§10.5): context, rate limits, model, effort and title, validated field by field. Always 200. | Gated; rate-limited |
+| `/sessions/{sid}/telemetry` | POST | The mod's telemetry report (§10.5): context, rate limits, model, effort, title and the phone pick in force, validated field by field. Always 200. | Gated; rate-limited |
+| `/sessions/{sid}/commands` | POST | The slash commands the session's agent can run (§10.7), written to `session_commands/<sid>`. 404 for a session with no live record, 400 malformed, 503 when the write fails; the mod retries after the next turn. | Gated; rate-limited |
 | `/approvals` | POST | The `PermissionRequest` hook's long-poll (§6.1): the hook input as its body; held until decided (200 with the hook's decision JSON) or released (204); 503 while the service stops. At the desk a subagent's request, or a non-interactive session's, gets 204 at once. | Gated; rate-limited |
 | `/sessions/{sid}/approvals/settled` | POST | The mod's report that a call with a predicted dialog was decided (`source` `tool_run`, allowed, or `tool_refused`): `{tool_use_id, tool, agent_id, input, decision, source}`; releases the matching approval. Always 200. | Gated; rate-limited |
 | `/agent_status` | POST | Status ingest from the mod: `{session_id, state, event, cwd?, detail?}`. Upserts the SessionRegistry **before** the away-mode gate (so the roster updates at the desk too), then writes or deletes `conversations/<id>/agent_status/<sender>`, gated on away mode except that `state == "clear"` always deletes. Returns `{"notices": []}` and pops nothing: Claude Code sessions take their notices from the inbox (§6). A `Stop` event closes the session's main-loop approvals (§6.1) before the status write. | Gated; rate-limited |
@@ -263,7 +264,7 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 
 **Auth model.** `/healthz` is the only path exemption; loopback peers (`127.0.0.1`, `::1`) are exempt on every path regardless of bind; a `401 {"error": "unauthorized"}` covers everything else. A non-loopback bind without `SWITCHBOARD_TOKEN` is a hard startup failure (`ConfigError`, fail-closed), so the ungated configuration cannot reach uvicorn.
 
-**Rate limiting.** `/session_start`, `/session_end`, `/sessions/{sid}/stop`, `/sessions/{sid}/telemetry`, `/approvals`, `/sessions/{sid}/approvals/settled` and `/agent_status` each get a coarse per-route token bucket (`SWITCHBOARD_ROUTE_RATE_LIMIT`, default 600/min per route) returning `429` when exceeded — separate from the per-conversation tool limiter in §4/§15.3.
+**Rate limiting.** `/session_start`, `/session_end`, `/sessions/{sid}/stop`, `/sessions/{sid}/telemetry`, `/sessions/{sid}/commands`, `/approvals`, `/sessions/{sid}/approvals/settled` and `/agent_status` each get a coarse per-route token bucket (`SWITCHBOARD_ROUTE_RATE_LIMIT`, default 600/min per route) returning `429` when exceeded — separate from the per-conversation tool limiter in §4/§15.3.
 
 ---
 
@@ -281,7 +282,9 @@ Fourteen added routes, plus the `/mcp` transport and a static mount, all wrapped
 | `session.attach` | Starts the inbox poller when a surface attaches (the desktop app's session, which starts non-interactive with no surface). The poller starts at most once per module load. |
 | `session.end` | POSTs `/session_end` (`session_id`, `reason`) inside Claude Code's 1.5 s exit bound, so the member goes dormant (§2.2). |
 | `session.measure` | Posts the context (`tokens`, `window`) when it moved, and the rate limits when a model request has run since they last went, to `/sessions/{sid}/telemetry` (§10.5). |
-| `turn.step` | Marks the rate limits fresh for the next measurement; on the main thread, posts `model` and `effort` when they change (§10.4). |
+| `turn.step` | Marks the rate limits fresh for the next measurement; on the main thread, puts the phone's model and effort pick on the request (§10.8) and posts `model` and `effort` when they change (§10.4). |
+| `command.describe` | Records each command's argument hint for the slash-command report (§10.7). |
+| `command.run` (`model`, `effort`) | Clears the phone's pick: the desk wins (§10.8). |
 | `tool.run` (every tool but the switchboard's own, AskUserQuestion and ExitPlanMode) | Fires only once a call is allowed: a recorded call whose dialog was predicted is reported allowed (`source` `tool_run`) to `/sessions/{sid}/approvals/settled` (§6.1). Both reports are posted from a `$.clock.after(0)` timer, since a No at a dialog interrupts the turn and aborts the `$` calls the `tool.call` hook makes after it. This replaced a `telemetry.log` hook on `tool_decision` records, which the org's security plugin skips from Claude Code 2.1.328. |
 | `command.run` (`rename`) | Re-reads the transcript once `/rename` has run and posts the new title (§10.3). |
 
@@ -440,7 +443,7 @@ Claude Code prunes its own session transcript files — `~/.claude/projects/<dir
 
 `server/spawn_catalog.py` is the single source of truth for both the pick lists the dialogs render and the allowlist the server validates against, so display and validation cannot drift apart.
 
-- **Catalog construction.** Claude Code's list is a curated constant (`fable`, `opus`, `sonnet`, `haiku` in display order; the first three carry the effort tiers `low, medium, high, xhigh, max`, `haiku` carries none because the flag is inapplicable to it), built at startup without a probe. The result is published to `spawn_options/` (§10) and kept on `Registry.spawn_catalog`.
+- **Catalog construction.** Claude Code's list is a curated constant (`fable`, `opus`, `sonnet`, `haiku` in display order; each carries the effort tiers `low, medium, high, xhigh, max`; `haiku` gained them 2026-12-22, once haiku 5.5 was seen to honor `--effort`), built at startup without a probe. The result is published to `spawn_options/` (§10) and kept on `Registry.spawn_catalog`.
 - **Dispatch validation.** `handle_fresh` validates the pair before **any** side effect — before the `quser` gate, the away-mode flip, the conversation mint, and the pending-file write. Rejection is a `send_text` to the phone naming the bad value and the valid options, plus an audit entry, and no tab opens. This is mandatory rather than defensive: Claude Code silently warn-ignores an invalid `--effort` and runs at its default, and its invalid-model errors die inside the spawned `wt` tab where the phone never sees them. A fresh spawn whose `agent` is not `"claude"`, and a resume, combine-resume or convene-resume of a record whose `cli` names another CLI, are rejected the same way, before away mode is touched (convene lists it as skipped).
 - **Recording and resume re-pass.** A pick is recorded via `SessionRegistry.record_spawn_choice` onto `SessionRecord.spawn_model` / `spawn_effort` (§10) only when at least one of the two was chosen; a default-everything spawn records nothing and resumes exactly as before. All three resume builders re-pass the recorded pair: `handle_resume` per member, `launch_resume_agent` (which `handle_resume_session` delegates to, so the board-resume path is covered by the same code), and `_spawn_pending_for_combine_resume` in `server/conversation_ops.py`. Re-passing is required because `claude --resume` preserves the model but resets effort to the settings default. Re-validation at resume is **fail-soft**: a recorded value that no longer validates is dropped, a notice is logged and sent to the phone, and the launch proceeds with CLI defaults, because a retired model must never make a session unresumable. Those phone notices are themselves wrapped so a failing `send_text` cannot defeat the fail-soft guarantee it exists to report.
 - **Launcher threading.** Pending-file agent entries carry optional `model` / `effort` (absent when unset). The Windows branch appends `--model '<m>'` / `--effort '<e>'` to the command string; the WSL branch passes them as positional args 5 and 6 using the literal sentinel `-` for unset, never an empty string, because empty tokens do not survive `wt`'s tokenization. Mixed versions degrade both ways: an old pending file yields the sentinel and no flags, and a new pending file hit by an old launcher has its extra fields ignored.
@@ -542,6 +545,12 @@ combine_commands/<push_id>/     # phone → server, or server-internal
   target_conversation_id
   issued_at
 
+session_control_commands/<push_id>/  # phone → server (model and effort pick, §10.8)
+  session_id
+  model                         (catalog id; absent = the session's own)
+  effort                        (tier; absent = the session's own)
+  issued_at
+
 message_commands/<push_id>/     # phone/Operator → server (free-form human message, §2)
   conversation_id
   text
@@ -570,7 +579,7 @@ spawn_options/                  # server → clients; full-node overwrite at eve
   published_at                  (iso-8601)
   claude/models[]               [{id, efforts[]}]          # curated, display order
   # NOTE: RTDB does not store empty arrays, so an effort-less model publishes with NO
-  # `efforts` key at all (claude's `haiku`). All three
+  # `efforts` key at all (none does today). All three
   # consumers coalesce a missing key to an empty list; the server never reads this node
   # back, validating against its in-memory catalog instead.
 
@@ -635,6 +644,13 @@ sessions/<cli_session_id>/      # the SessionRegistry roster; source for Android
   awaiting_approval            (bool) # a permission dialog is held on the server (§6.1); never hydrated
   approval_since               (iso-8601 str | null) # when the oldest open approval began; never hydrated
   interactive                  (bool | null) # set from the mod's session start (§6.1); null = unknown; hydrated
+  control_supported            (bool)       # the session's mod can apply a phone pick (§10.8)
+  control_model                (str | null) # the pick in force, as the mod reports it
+  control_effort               (str | null)
+  control_request              {id, model, effort, requested_at} | null  # accepted, not confirmed yet; hydrated
+
+session_commands/<cli_session_id>/   # server → phone (§10.7); deleted alongside the session record on prune
+  commands[]                    [{name, description, argument_hint?}]
 
 session_acks/<cli_session_id>   (iso-8601 — deleted alongside the session record on prune)
 ```
@@ -708,6 +724,14 @@ A desktop-app session polls like a terminal one once the app attaches as a surfa
 
 ---
 
+### 10.7 Slash commands on the phone
+
+The mod reports the commands a session's agent can run (`$.command.list()` joined with the skill listing the model is shown, minus `ship` and `steward`, each with its argument hint) at session start, after a main-loop turn that changed the list, and again a day after the last accepted report. A reply reaches the agent as text, so built-ins and `disable-model-invocation` skills are not offered. The phone listens to `session_commands/<sid>` for the open conversation only: the asking session's in the reply box, the only live member's in the message box. Matching is by substring of the name. Design and as-built: `docs/superpowers/specs/2026-12-21-phone-slash-command-autocomplete-design.md`.
+
+### 10.8 Model and effort of a running session
+
+A pick from the phone's session detail sheet or Page B info popover is checked by `server/session_control.py`, held on the record as `control_request`, and carried by each inbox poll until the mod's telemetry names its id; after 10 minutes it is dropped with a notice. The mod applies it to every main-loop request at `turn.step`, so nothing is saved and it takes effect mid-turn. It ends with the process, at `/clear`, when the desk runs `/model` or `/effort` or the session's own model changes, and when its first turn fails. Design and as-built: `docs/superpowers/specs/2026-12-22-session-model-effort-controls-design.md`.
+
 ## 11. Hydration and restart-survival
 
 On startup, `server/hydration.py:hydrate_from_firebase` rebuilds the in-memory registry from Firebase:
@@ -765,14 +789,14 @@ Title bar shows the conversation title followed by the comma-joined member sende
 
 Bubble feed renders messages chronologically, all left-aligned — identity is carried by byline color (brass for John, muted for agents), not alignment. Message subheaders (grouping dividers) are the closest thing to "system message" styling; there is no distinct system-message bubble type. Pending questions carry a coral left rail; rejected/withdrawn states render as tags. A trailing `AgentStatusRow` appends live agent-status while it's fresh. Markdown rendering when `format == "markdown"`, with a link-scheme allowlist and syntax highlighting. Suggestion chips render in the bottom reply bar, not under the question bubble. Message timestamps are shown permanently in the byline (the older horizontal-pull-to-reveal gesture is gone); pinch zooms text scale, persisted across sessions. FCM taps and in-app links deep-link to a specific message and scroll to it.
 
-The bottom bar is the reply input when a pending `ask_human` is selected; with more than one pending and none selected it reads "Select a question to reply..." above the free-form message composer (auto-select fires only when exactly one pending exists); otherwise an Active conversation shows just the composer, which pushes to `message_commands` (§2.6). The composer's draft is owned by the screen, not the bar, so it survives the bar swapping to the reply input when a question arrives mid-typing. Replies route via `answers/<conv_id>/<request_id>/`. Suggestion-chip taps short-circuit the typing path. A sent message shows at once as a muted pending row derived from the `message_commands` queue plus `.info/connected` (`PendingSendPolicy`; Operator's twin is `dashboard/derive.js`): `sending...`, then offline (no actions, because a write queued offline replays on reconnect and cannot be recalled), not picked up after 20s (amber, Cancel), expired after 10 min (Retry while Active, Discard), or not delivered once the command is gone with no row (Retry while Active, Dismiss). The server's row replaces it by `command_id`. Nothing in Send, Cancel or Retry waits for a server acknowledgement.
+Typing `/` in either box lists the session's slash commands (§10.7). The bottom bar is the reply input when a pending `ask_human` is selected; with more than one pending and none selected it reads "Select a question to reply..." above the free-form message composer (auto-select fires only when exactly one pending exists); otherwise an Active conversation shows just the composer, which pushes to `message_commands` (§2.6). The composer's draft is owned by the screen, not the bar, so it survives the bar swapping to the reply input when a question arrives mid-typing. Replies route via `answers/<conv_id>/<request_id>/`. Suggestion-chip taps short-circuit the typing path. A sent message shows at once as a muted pending row derived from the `message_commands` queue plus `.info/connected` (`PendingSendPolicy`; Operator's twin is `dashboard/derive.js`): `sending...`, then offline (no actions, because a write queued offline replays on reconnect and cannot be recalled), not picked up after 20s (amber, Cancel), expired after 10 min (Retry while Active, Discard), or not delivered once the command is gone with no row (Retry while Active, Dismiss). The server's row replaces it by `command_id`. Nothing in Send, Cancel or Retry waits for a server acknowledgement.
 
 ### 12.3 Spawn dialog
 
 - **Surface** radio: Windows / WSL (WSL disabled, dimmed, when `wsl_available == False`; no tooltip).
 - **Project** MRU dropdown with per-item delete.
 - **Model** dropdown, default `Default (CLI)` (= no flag). Options come from `spawn_options/` (§9.7).
-- **Effort** dropdown, default `Default (CLI)`. Disabled when the selected model has no tiers (`haiku`), and an effort already chosen is cleared if the newly picked model does not offer it.
+- **Effort** dropdown, default `Default (CLI)`. Disabled when the selected model has no tiers (none today), and an effort already chosen is cleared if the newly picked model does not offer it.
 - **Initial prompt** free-form text, optional.
 - **Conversation**: "Create new" (default) or "Add to existing" with a single-select picker of Active conversations (disabled when there are none).
 
@@ -867,7 +891,7 @@ Every variable below is read by `server/config.py` unless noted otherwise.
 | `SWITCHBOARD_WSL_SPAWN_ROOT_SEGMENT` | No | `work` | Segment appended to resolved WSL home for WSL project paths. |
 | `SWITCHBOARD_RATE_LIMIT` | No | `30` | Per-conversation rate limit for `ask_human` + `notify_human` + `send_document_human` + `message_and_await_agent` + `post_agent_message` (tokens/min; the last two degrade to FCM suppression instead of rejecting). |
 | `SWITCHBOARD_TOKEN` | For non-loopback | — | Shared-secret for the Bearer gate; required when `SWITCHBOARD_HOST` is non-loopback (server refuses to start without it). Loopback callers and `/healthz` are exempt. |
-| `SWITCHBOARD_ROUTE_RATE_LIMIT` | No | `600` | Coarse per-route rate limit for `/session_start`, `/session_end`, `/agent_status`, `/sessions/{sid}/stop`, `/sessions/{sid}/telemetry`, `/approvals` and `/sessions/{sid}/approvals/settled` (tokens/min per route; `0` disables). |
+| `SWITCHBOARD_ROUTE_RATE_LIMIT` | No | `600` | Coarse per-route rate limit for `/session_start`, `/session_end`, `/agent_status`, `/sessions/{sid}/stop`, `/sessions/{sid}/telemetry`, `/sessions/{sid}/commands`, `/approvals` and `/sessions/{sid}/approvals/settled` (tokens/min per route; `0` disables). |
 | `SWITCHBOARD_SESSION_LOST_AFTER_SECONDS` | No | `900` | Silence threshold for sessions that have never polled (`claude -p` runs, and records hydrated after a restart until they poll): after this long with no hook or MCP activity the sweep marks the session lost (§10.6). |
 | `SWITCHBOARD_SESSION_POLL_LOST_AFTER_SECONDS` | No | `90` | Poll threshold: a session that has polled its inbox since the server started is marked lost after this long without a poll (§10.6). Keep it above the mod's 30 s poll backoff cap. |
 | `SWITCHBOARD_SESSION_RETENTION_HOURS` | No | `72` | How long a terminal (ended/lost) session record, and a parked pending question (§7), survive before the sweeper prunes them. |
