@@ -554,6 +554,21 @@ test('canStop is false for a gone session and for an older mod, which reports no
 	assert.equal(derive.canStop(null), false);
 });
 
+test('canHandOff offers a live session that can, once', () => {
+	for (const state of ['idle', 'active', 'awaiting_human', 'awaiting_agent']) {
+		assert.equal(derive.canHandOff({ state, can_hand_off: true }), true);
+	}
+	assert.equal(derive.canHandOff({ state: 'idle' }), false);
+	assert.equal(derive.canHandOff({ state: 'ended', can_hand_off: true }), false);
+	assert.equal(derive.canHandOff({ state: 'lost', can_hand_off: true }), false);
+	assert.equal(derive.canHandOff(null), false);
+	const underWay = { state: 'active', can_hand_off: true, handoff_requested_at: 'T' };
+	assert.equal(derive.canHandOff(underWay), false);
+	assert.equal(derive.isHandingOff(underWay), true);
+	assert.equal(derive.isHandingOff({ ...underWay, state: 'ended' }), false);
+	assert.equal(derive.isHandingOff({ state: 'active' }), false);
+});
+
 test('sessionModChip flags a session running an older mod', () => {
 	assert.deepEqual(derive.sessionModChip({ mod_stale: true }), {
 		text: 'old mod',

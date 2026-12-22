@@ -13,10 +13,12 @@ import {
 	isConvenable,
 	isActive,
 	canStop,
+	canHandOff,
+	isHandingOff,
 } from "../derive.js";
 
-// How long "Really stop?" stands before the button is a plain Stop again.
-const STOP_CONFIRM_MS = 4000;
+// How long "Really stop?" or "Really hand off?" stands before the button is a plain one again.
+const CONFIRM_MS = 4000;
 
 // Sessions roster: every Claude Code session the hub knows about, conversation
 // or not. Lives in the left rail above the conversation list; independently
@@ -33,22 +35,22 @@ export function SessionsRail({ store, collapsed }) {
 	const selectedIds = state.ui.selectedSessionIds;
 	const [conveneTarget, setConveneTarget] = useState("new");
 	const [conveneTitle, setConveneTitle] = useState("");
-	// The session whose Stop was clicked once and waits for the confirming click.
-	const [stopAsked, setStopAsked] = useState(null);
+	// The button clicked once, as "stop <id>" or "handoff <id>", waiting for the confirming click.
+	const [asked, setAsked] = useState(null);
 
 	const activeConversations = Object.entries(state.conversations)
 		.filter(([, c]) => isActive(c && c.meta))
 		.map(([id, c]) => ({ id, title: (c.meta && c.meta.title) || id }));
 
-	const onStop = (e, id) => {
+	const askTwice = (e, key, act) => {
 		e.stopPropagation();
-		if (stopAsked === id) {
-			setStopAsked(null);
-			store.stopSession(id);
+		if (asked === key) {
+			setAsked(null);
+			act();
 			return;
 		}
-		setStopAsked(id);
-		setTimeout(() => setStopAsked((asked) => (asked === id ? null : asked)), STOP_CONFIRM_MS);
+		setAsked(key);
+		setTimeout(() => setAsked((now) => (now === key ? null : now)), CONFIRM_MS);
 	};
 
 	const onConvene = () => {
@@ -116,9 +118,15 @@ export function SessionsRail({ store, collapsed }) {
 					${ring ? html`<span class="session-ring">${ring}</span>` : null}
 					${record.stop_pending ? html`<span class="session-stopping">Stopping...</span>`
 						: canStop(record) ? html`
-							<button class=${"session-stop" + (stopAsked === id ? " asked" : "")}
+							<button class=${"session-stop" + (asked === `stop ${id}` ? " asked" : "")}
 								title="End its turn, the command it is running and its background agents"
-								onClick=${(e) => onStop(e, id)}>${stopAsked === id ? "Really stop?" : "Stop"}</button>
+								onClick=${(e) => askTwice(e, `stop ${id}`, () => store.stopSession(id))}>${asked === `stop ${id}` ? "Really stop?" : "Stop"}</button>
+						` : null}
+					${isHandingOff(record) ? html`<span class="session-stopping">Handing off...</span>`
+						: canHandOff(record) ? html`
+							<button class=${"session-handoff" + (asked === `handoff ${id}` ? " asked" : "")}
+								title="It saves its notes, then a fresh session takes over its terminal and conversation"
+								onClick=${(e) => askTwice(e, `handoff ${id}`, () => store.handOffSession(id))}>${asked === `handoff ${id}` ? "Really hand off?" : "Hand off"}</button>
 						` : null}
 					<span class="session-age">${age}</span>
 					${record.conversation_id ? html`<span class="session-linked">⇢</span>` : null}

@@ -86,6 +86,10 @@ export function stopCmd(sessionId, nowIsoFn) {
 	return { path: 'stop_commands', value: { session_id: sessionId, issued_at: nowIsoFn() } };
 }
 
+export function handOffCmd(sessionId, nowIsoFn) {
+	return { path: 'handoff_commands', value: { session_id: sessionId, issued_at: nowIsoFn() } };
+}
+
 export function messageCmd(convId, text, nowIsoFn) {
 	return {
 		path: 'message_commands',

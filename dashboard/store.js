@@ -11,7 +11,7 @@
 import {
 	answerCmd, resumeCmd, combineCmd, forceEndCmd,
 	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd,
-	conveneCmd, ackSessionCmd, stopCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
+	conveneCmd, ackSessionCmd, stopCmd, handOffCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
 } from './commands.js';
 import { updateSeenSends, pruneDeliveredSends, commandIdsIn, ringsFromSessions, quotaFromNode } from './derive.js';
 
@@ -234,6 +234,11 @@ export function createStore(deps) {
 
 	function stopSession(sessionId) {
 		const c = stopCmd(sessionId, fb.nowIso);
+		return guardedWrite('global', () => fb.pushValue(c.path, c.value));
+	}
+
+	function handOffSession(sessionId) {
+		const c = handOffCmd(sessionId, fb.nowIso);
 		return guardedWrite('global', () => fb.pushValue(c.path, c.value));
 	}
 
@@ -590,6 +595,7 @@ export function createStore(deps) {
 		clearSessionSelection,
 		ackSession,
 		stopSession,
+		handOffSession,
 		conveneSelected,
 		spawnFresh,
 		awayOn,

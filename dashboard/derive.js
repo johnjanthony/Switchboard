@@ -230,6 +230,19 @@ export function sessionModelChip(record) {
 	};
 }
 
+// The phone's SessionHandoffPolicy holds the same two rules.
+function isLive(record) {
+	return !!record && record.state !== 'ended' && record.state !== 'lost';
+}
+
+export function canHandOff(record) {
+	return isLive(record) && record.can_hand_off === true && record.handoff_requested_at == null;
+}
+
+export function isHandingOff(record) {
+	return isLive(record) && record.handoff_requested_at != null;
+}
+
 // The phone's SessionStopPolicy.canStop is the same rule: a live session that is
 // working, or whose subagents are; a mod that never reported them cannot be stopped.
 export function canStop(record) {
