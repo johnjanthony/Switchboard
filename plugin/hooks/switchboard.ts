@@ -5,6 +5,7 @@ import type { AskQuestion } from './ask'
 import { backgroundedDeny, backgroundedTaskId, isTerminal, phoneQuestion, raceAbort, replyText } from './ask'
 import type { InFlight, SettledBody } from './approval'
 import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './approval'
+import { offeredCommands } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, parseInboxBody, requestHeaders } from './client'
 import { absolutePosix, escapesText, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, readRanges, readsInSession, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -116,6 +117,8 @@ type Telemetry = {
 	// measurement's rate limits come from a fresh API response.
 	freshLimits: boolean
 	transcript?: string
+	// The command list the server last accepted, as sent.
+	commands?: string
 }
 
 let telemetry: Telemetry | undefined
@@ -222,6 +225,27 @@ async function refreshTitle($: EngineInterface, renamedTo = ''): Promise<void> {
 	if (t.title === key) return
 	t.title = key
 	postTelemetry($, t.sessionId, { title })
+}
+
+// The commands the phone offers in its reply box, sent when the list differs
+// from the one the server last accepted; a refused or failed post is retried
+// after the next turn. With no skill listing there is nothing to say, and an
+// empty list would wipe a good one.
+async function reportCommands($: EngineInterface): Promise<void> {
+	try {
+		const t = await telemetryFor($)
+		const { context } = await $.session.usage({ breakdown: 'summary' })
+		const skills = context.breakdown?.skills
+		if (skills === undefined) return
+		const body = { commands: offeredCommands(await $.command.list(), skills.skillFrontmatter.map(s => s.name)) }
+		const key = JSON.stringify(body)
+		if (t.commands === key) return
+		const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/commands`, body)
+		if (!res.ok) throw new Error(`answered ${res.status}`)
+		t.commands = key
+	} catch (error) {
+		$.ui.log(`switchboard: could not report the slash commands: ${String(error)}`, { to: 'debug' })
+	}
 }
 
 // -- inbox -------------------------------------------------------------------
@@ -531,6 +555,7 @@ export const register: Register = on => {
 		}
 		// A resumed session's transcript may already hold its title.
 		void refreshTitle($)
+		void reportCommands($)
 		if (e.isInteractive || (await $.session.surfaces()).length > 0) startPoller($)
 		return next(e)
 	})
@@ -611,6 +636,7 @@ export const register: Register = on => {
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
 		// Claude Code writes the AI title after the first turn; read until found.
 		if (!(await telemetryFor($)).titleDone) void refreshTitle($)
+		void reportCommands($)
 		if (e.reason === 'answer') await checkTurnEnd($)
 		else await update($, busy, () => false)
 		return next(e)

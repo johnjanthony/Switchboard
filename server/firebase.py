@@ -693,7 +693,15 @@ class FirebaseBackend(
 		def _delete():
 			db.reference(f"sessions/{cli_session_id}").delete()
 			db.reference(f"session_acks/{cli_session_id}").delete()
+			db.reference(f"session_commands/{cli_session_id}").delete()
 		await asyncio.to_thread(_delete)
+
+	async def write_session_commands(self, cli_session_id: str, commands: list[dict]) -> None:
+		"""Publish the slash commands a session's agent can run, for the phone's
+		reply box. Its own node, because the phone and Operator load all of
+		sessions/ and every status change rewrites a record there."""
+		ref = db.reference(f"session_commands/{cli_session_id}")
+		await asyncio.to_thread(lambda: ref.set({"commands": commands}))
 
 	async def set_session_home(self, session_id: str, conv_id: str | None) -> None:
 		"""Persist a cli session's home-conversation pointer.

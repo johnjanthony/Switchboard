@@ -56,6 +56,7 @@ from server.firebase import FirebaseBackend
 from server.firebase_supervisor import LoopSupervisor
 from server.rules_audit import audit_rtdb_rules
 from server.quota_store import QuotaStore
+from server.session_commands import parse_commands
 from server.telemetry import parse_telemetry
 from server.claude_status import ClaudeStatusService
 
@@ -240,6 +241,32 @@ def _build_approvals_settled_route(approvals):
 		)
 		return JSONResponse({}, status_code=200)
 	return approvals_settled
+
+
+def _build_session_commands_route(session_registry, backend, logger):
+	"""POST /sessions/{sid}/commands - the slash commands the session's agent can
+	run (server/session_commands.py), written straight to session_commands/<sid>.
+	Unlike the telemetry route it answers a refusal with an error status: the mod
+	sends the list again after the next turn until it gets a 200. A session with
+	no live record is refused, since the node is deleted with the record."""
+	async def commands(request: Request):
+		session_id = request.path_params["sid"]
+		rec = session_registry.get(session_id)
+		if rec is None or rec.state == "ended":
+			return JSONResponse({}, status_code=404)
+		try:
+			parsed = parse_commands(await request.json())
+		except ValueError:
+			parsed = None
+		if parsed is None:
+			return JSONResponse({}, status_code=400)
+		try:
+			await backend.write_session_commands(session_id, parsed)
+		except Exception as exc:
+			await logger.surface_error(f"session_commands_write_error: {session_id} {exc!r}")
+			return JSONResponse({}, status_code=503)
+		return JSONResponse({}, status_code=200)
+	return commands
 
 
 def _build_telemetry_route(session_registry, quota_store, backend, logger, registry=None, clock=None):
@@ -1257,6 +1284,14 @@ async def _run(config: Config) -> None:
 		_with_route_limit(
 			_build_telemetry_route(session_registry, quota_store, backend, logger, registry),
 			route_limiter, "/sessions/telemetry", logger,
+		),
+		methods=["POST"],
+	)
+	app.add_route(
+		"/sessions/{sid}/commands",
+		_with_route_limit(
+			_build_session_commands_route(session_registry, backend, logger),
+			route_limiter, "/sessions/commands", logger,
 		),
 		methods=["POST"],
 	)

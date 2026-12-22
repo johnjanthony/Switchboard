@@ -1,4 +1,4 @@
-import type { On } from 'claude-code'
+import type { On, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
@@ -50,6 +50,27 @@ export type World = {
 	toolGate: Promise<void> | null
 	// What the mod's $.tool.check queries asked.
 	checks: Array<{ tool: string; input: unknown }>
+	// What $.command.list() answers, and the skill names the model is shown
+	// (null: the session has no skill listing).
+	commands: Array<{ name: string; description: string }>
+	skills: string[] | null
+	// The status the server answers a commands post with.
+	commandsStatus: number
+}
+
+// A session's usage whose breakdown lists these skills, the rest left empty.
+function usage(skills: string[] | null): SessionUsage {
+	const breakdown = {
+		categories: [], totalTokens: 0, maxTokens: 1, rawMaxTokens: 1, autocompactSource: 'model-default' as const, percentage: 0,
+		gridRows: [], model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: false, apiUsage: null,
+	}
+	const listing = skills === null ? {} : {
+		skills: {
+			totalSkills: skills.length, includedSkills: skills.length, tokens: 0,
+			skillFrontmatter: skills.map(name => ({ name, source: 'plugin' as const, tokens: 1 })),
+		},
+	}
+	return { startedAt: 0, context: { window: 1, breakdown: { ...breakdown, ...listing } }, rateLimits: [] }
 }
 
 export function world(on: On, env: Record<string, string> = {}): World {
@@ -88,6 +109,9 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		readGate: null,
 		toolGate: null,
 		checks: [],
+		commands: [],
+		skills: null,
+		commandsStatus: 200,
 	}
 	mock.env(on, env)
 	on('session.id', () => {
@@ -99,6 +123,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.attach', (_$, e) => ({ clientId: e.clientId }))
 	on('session.start', (_$, e) => ({ cwd: e.cwd }))
 	on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+	on('command.list', () => ({ value: w.commands.map(c => ({ ...c, source: 'plugin' as const })) }))
+	on('session.usage', () => ({ value: usage(w.skills) }))
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))
 	on('turn.start', (_$, e) => ({ turnId: e.turnId }))
@@ -144,6 +170,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		if (w.fetchError !== null) return { deny: w.fetchError }
 		// A server that accepts the connection and never answers.
 		if (w.hangFetch) return new Promise<never>(() => {})
+		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
 		const answer = { notices: [], stop: false, away: false, pending_ask: false, ...(w.inbox.shift() ?? {}) }
 		const ok = w.inboxStatus >= 200 && w.inboxStatus < 300

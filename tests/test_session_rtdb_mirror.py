@@ -93,10 +93,10 @@ async def test_sweep_pruning_terminal_record_fires_delete():
 
 
 @pytest.mark.asyncio
-async def test_delete_session_record_deletes_both_session_and_ack_paths(monkeypatch):
+async def test_delete_session_record_deletes_the_session_ack_and_command_paths(monkeypatch):
 	"""FirebaseBackend.delete_session_record (the real implementation, not the
-	recording fake used above) must delete both sessions/<id> and
-	session_acks/<id>, so a pruned session never leaves an orphan ack entry.
+	recording fake used above) must delete sessions/<id>,
+	session_acks/<id> and session_commands/<id>, so a pruned session leaves no orphan.
 
 	Constructed via __new__ (skips __init__'s firebase_admin call), following
 	the pattern in tests/test_firebase_command_listeners.py's _make_backend."""
@@ -112,4 +112,5 @@ async def test_delete_session_record_deletes_both_session_and_ack_paths(monkeypa
 	referenced_paths = [c.args[0] for c in mock_db.reference.call_args_list]
 	assert "sessions/s-1" in referenced_paths
 	assert "session_acks/s-1" in referenced_paths
-	assert mock_db.reference.return_value.delete.call_count == 2
+	assert "session_commands/s-1" in referenced_paths
+	assert mock_db.reference.return_value.delete.call_count == 3
