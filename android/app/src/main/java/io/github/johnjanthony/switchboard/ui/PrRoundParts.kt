@@ -178,8 +178,8 @@ fun PrPrPart(round: PrRound, pr: PrRoundPr, ask: PrAsk) {
 		pr.title?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 		Small(listOfNotNull(prShortName(pr.pr), pr.target?.let { "into $it" }).joinToString(" "))
 		if (pr.stop != null) Small("Left out: ${pr.stop}", Amber)
-		for (commit in pr.ahead) Small("Also pushes: $commit")
-		if (pr.hold) {
+		if (round.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
+		if (pr.hold && round.beforeSent) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
 				Small(
 					if (pr.holdStruck) "Not held in draft" else "Held in draft until the replies post", modifier = Modifier.weight(1f),

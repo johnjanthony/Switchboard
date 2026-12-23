@@ -282,3 +282,18 @@ A Python script with no Claude session behind it, run on Windows, requested a tr
 - **What an open pane does with our requests** (read in the code, not watched): it says nothing about them, clears one whose round is over, and drops the round of a refused triage request. The bridge has to clear its own delivered ones.
 - **A round keyed by a pull request needs a recorded session.** With no ticket and no session recorded, the receiver refuses and asks for a pane, so the phone cannot start one there.
 - **Not tested:** a work session that is closed, one in the other permission mode, and any press but Start triage. Stage B's live checks cover them.
+
+## Live rounds, stage B, 2026-12-23
+
+Two rounds on a throwaway ticket (CER-198), each on one pull request in `DM/scratch` (77 and 78) merging into a throwaway branch, with three comments by the review bot's account. Pressed on the emulator, through Firebase, the service, the bridge and cerebro's real store.
+
+| | WSL | Windows |
+|---|---|---|
+| Start triage, until the session took it up | 10 s | about 9 s after the request; the checkout check before it takes 10 s |
+| Ask about a row | answered on the phone | not repeated |
+| Approve, until the replies were ready | 32 s | held up by away mode, below |
+| The automatic send | by the pane's auto mode, 0.4 s after the replies; the bridge did nothing more | by the bridge, 2 s after the replies, with no pane open |
+| Resolve | session closed: said before the press, started in the background, merged in 29 s | session open, merged |
+
+- **Found: in away mode the work session's own turn end holds its round up.** When it has written the triage or the replies it ends its turn, and the away-mode check tells it to ask John through `ask_human`. The next press then waits behind that question until Claude Code moves it to the background, up to two minutes, and John gets a question that needs no answer.
+- **Not seen:** a notification on the emulator. The bridge announced each and the service sent each without an error; John's own phone is the check.

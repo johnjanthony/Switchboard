@@ -160,7 +160,7 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 
 	// Each part is known by its id, not its place: an answer reorders the questions, and typed text must stay with its own.
 	for (pr in round.prs) key(pr.pr) { PrPrPart(round, pr, ask) }
-	for (branch in round.pushes) Text("Pushes $branch", style = small, color = dim)
+	if (round.beforeSent) for (branch in round.pushes) Text("Pushes $branch", style = small, color = dim)
 
 	if (round.questions.isNotEmpty()) {
 		val open = round.openQuestions

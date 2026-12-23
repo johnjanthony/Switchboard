@@ -63,6 +63,9 @@ data class PrRound(
 	/** Whether its questions can still be answered: until it is over, a failed one included. */
 	val takesAnswers: Boolean get() = phase !in OVER
 
+	/** Whether the pushes and draft holds are still to come, or to be lifted: a round that has sent its replies is past both. */
+	val beforeSent: Boolean get() = phase !in OVER && phase != "resolving"
+
 	/** The round with nothing left to press, for one that went while its screen was open. */
 	fun toReadOnly(): PrRound =
 		copy(phase = GONE, press = null, stuck = null, relay = relay?.copy(yes = null), rows = rows.map { it.copy(rulable = false) })

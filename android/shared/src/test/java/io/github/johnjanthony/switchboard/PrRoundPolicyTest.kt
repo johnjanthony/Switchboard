@@ -186,6 +186,11 @@ class PrRoundPolicyTest {
 		assertTrue(round { put("phase", "failed") }.takesAnswers)
 	}
 
+	@Test fun `what a round still has to push or hold is said only until its replies are sent`() {
+		for (phase in listOf("triage-ready", "fixing", "replies-ready", "failed")) assertTrue(phase, round { put("phase", phase) }.beforeSent)
+		for (phase in listOf("sent", "resolving", "resolved", "dropped")) assertFalse(phase, round { put("phase", phase) }.beforeSent)
+	}
+
 	@Test fun `a round's node holds no dot`() = assertEquals("DM-my,repo-7", prRoundNode("DM-my.repo-7"))
 
 	@Test fun `a push names its round or the lists`() {
