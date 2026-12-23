@@ -51,14 +51,15 @@ function reviewItems(rules, rows, nowMs) {
 function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
 	const all = raw.live.my_work ?? []
 	const { rounds, relay } = roundsRead
-	const running = relay?.live?.[HERE] ?? null
+	// Asked for as another environment's, so sessions listed by a beat long gone count as none, not as still running.
+	const running = rules.liveThere(relay, null, nowMs, seen)[HERE] ?? null
 	const there = rules.liveThere(relay, HERE, nowMs, seen)
 	const open = rules.openRoundKeys(rounds, running, nowMs, HERE, there)
 	const rows = rules.myWorkRows(all, false, rules.roundKept(all, rounds, running, nowMs, HERE, there))
 	const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges })
 	const atWork = rules.teammatesAtWork(raw.sessions, raw.live.me?.name ?? null, nowMs, botRows)
 	const needsPerson = rules.needsPersonKeys(botRows)
-	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, needsPerson.has(rules.myWorkKey(p)))
+	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, p.review_bot_listed !== false && needsPerson.has(rules.myWorkKey(p)))
 	const items = rules.groupMyWork(rows, open).map(item => {
 		const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
 		const key = item.key ?? rules.roundKeyOf(item.row, rows, open)

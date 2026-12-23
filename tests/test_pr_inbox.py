@@ -25,11 +25,13 @@ SNAPSHOT = {
 	"read_at": {"mine": "2026-12-22T18:00:00.000Z", "bot": None},
 	"errors": {"cerebro": None, "mine": None, "bot": "no login", "jira": None, "rounds": None},
 	"lists": {"mine": [], "asked": [], "bot": None}, "hidden": {"mine": 0, "asked": 0, "bot": 0},
-	"waiting": 2, "announce": None,
+	"waiting": 2, "announce": None, "announce_id": None,
 }
 
 
 def _snapshot(**over):
+	if over.get("announce") and "announce_id" not in over:
+		over["announce_id"] = "a1"
 	return {**copy.deepcopy(SNAPSHOT), **over}
 
 
@@ -59,14 +61,14 @@ def test_a_snapshot_is_mirrored_as_one_json_string():
 	node = a.backend.write_pr_inbox.await_args.args[0]
 	body = json.loads(node["body"])
 	assert body["lists"] == {"mine": [], "asked": [item], "bot": None}
-	assert "announce" not in body
+	assert "announce" not in body and "announce_id" not in body
 	assert (node["waiting"], node["bridge_alive"]) == (2, True)
 	assert node["published_at"]
 
 
 @pytest.mark.parametrize("bad", [
 	_snapshot(v=2), {k: v for k, v in SNAPSHOT.items() if k != "lists"}, _snapshot(lists={"mine": []}), _snapshot(lists={"mine": {}, "asked": [], "bot": []}),
-	_snapshot(waiting=True), _snapshot(waiting=-1), _snapshot(announce=5), _snapshot(cerebro="x"), ["not", "an", "object"],
+	_snapshot(waiting=True), _snapshot(waiting=-1), _snapshot(announce=5), _snapshot(announce="x", announce_id=None), _snapshot(cerebro="x"), ["not", "an", "object"],
 ])
 def test_a_bad_snapshot_is_refused_and_not_mirrored(bad):
 	a = _app(away=True)
@@ -96,9 +98,38 @@ def test_an_announcement_is_pushed_only_in_away_mode(away, announce, pushed):
 	a = _app(away=away)
 	assert a.client.post("/pr/snapshot", json=_snapshot(announce=announce)).status_code == 200
 	if pushed:
-		a.backend.send_pr_push.assert_awaited_once_with("rpdmx #8")
+		a.backend.send_pr_push.assert_awaited_once_with("rpdmx #8", "a1")
 	else:
 		a.backend.send_pr_push.assert_not_awaited()
+
+
+def test_an_announcement_sent_again_is_pushed_once():
+	"""The bridge sends again what it had no answer to in time, though the push went out."""
+	a = _app(away=True)
+	for announce_id in ("a1", "a1", "a2"):
+		assert a.client.post("/pr/snapshot", json=_snapshot(announce="x", announce_id=announce_id)).status_code == 200
+	assert [c.args[1] for c in a.backend.send_pr_push.await_args_list] == ["a1", "a2"]
+
+
+@pytest.mark.asyncio
+async def test_an_announcement_sent_again_while_the_first_is_still_going_out_is_pushed_once():
+	import asyncio
+	import httpx
+	gate = asyncio.Event()
+	pushes = []
+
+	async def slow(body, announce_id):
+		pushes.append(announce_id)
+		await gate.wait()
+	a = _app(away=True, send_pr_push=slow)
+	transport = httpx.ASGITransport(app=a.client.app, client=("127.0.0.1", 1))
+	async with httpx.AsyncClient(transport=transport, base_url="http://x") as client:
+		first = asyncio.create_task(client.post("/pr/snapshot", json=_snapshot(announce="x")))
+		await asyncio.sleep(0.05)
+		assert (await client.post("/pr/snapshot", json=_snapshot(announce="x"))).status_code == 200
+		gate.set()
+		assert (await first).status_code == 200
+	assert pushes == ["a1"]
 
 
 def test_a_failed_push_does_not_fail_the_snapshot():
@@ -224,12 +255,15 @@ async def test_the_push_opens_the_lists(monkeypatch):
 	sent = []
 	monkeypatch.setattr(fb.messaging, "send", sent.append)
 	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
-	await backend.send_pr_push("rpdmx #8 - Ann commented")
+	await backend.send_pr_push("rpdmx #8 - Ann commented", "a1")
+	await backend.send_pr_push("é" * 3000, "a2")
 	data = sent[0].data
 	assert {k: data[k] for k in ("sb_message_type", "title", "body", "pr_target")} == {
 		"sb_message_type": "pr", "title": "Pull requests", "body": "rpdmx #8 - Ann commented", "pr_target": "list",
 	}
-	assert data["message_id"].startswith("pr-") and "conv_id" not in data
+	assert data["message_id"] == "pr-a1" and "conv_id" not in data
+	# FCM refuses a message whose data passes 4 KB.
+	assert len(sent[1].data["body"].encode("utf-8")) < 3000 and sent[1].data["body"].endswith("...")
 	assert sent[0].topic == "notifications"
 
 

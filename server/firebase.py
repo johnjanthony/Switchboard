@@ -74,6 +74,9 @@ def _storage_paths_in_messages(messages) -> list[str]:
 				paths.append(sp)
 	return paths
 
+# FCM refuses a message whose data passes 4 KB.
+_PR_PUSH_MAX_BYTES = 2500
+
 
 class FirebaseBackend(
 	MessageWriter,
@@ -681,12 +684,16 @@ class FirebaseBackend(
 	async def write_pr_bridge_alive(self, alive: bool) -> None:
 		await asyncio.to_thread(lambda: db.reference("pr_inbox/bridge_alive").set(alive))
 
-	async def send_pr_push(self, body: str) -> None:
+	async def send_pr_push(self, body: str, announce_id: str) -> None:
 		"""Tell the phone what newly waits on John; a tap opens the lists. No
-		conversation is involved, so nothing is written but the notification."""
+		conversation is involved, so nothing is written but the notification. A
+		repeat of the same announcement replaces it on the phone."""
+		raw = body.encode("utf-8")
+		if len(raw) > _PR_PUSH_MAX_BYTES:
+			body = raw[:_PR_PUSH_MAX_BYTES].decode("utf-8", "ignore") + "..."
 		data = {
 			"sb_message_type": "pr", "title": "Pull requests", "body": body,
-			"pr_target": "list", "message_id": f"pr-{_uuid.uuid4().hex}",
+			"pr_target": "list", "message_id": f"pr-{announce_id}",
 		}
 		msg = messaging.Message(topic="notifications", data=data, android=messaging.AndroidConfig(priority="high"))
 		await asyncio.to_thread(lambda: messaging.send(msg))

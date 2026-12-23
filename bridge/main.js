@@ -15,7 +15,9 @@ import { readAll, readRounds } from './reads.js'
 import { loadState, saveState } from './state.js'
 
 const TICK_MS = 2000
-const HTTP_TIMEOUT_MS = 5000
+const POLL_TIMEOUT_MS = 5000
+// The service writes to Firebase and pushes before it answers, which can take a while on a bad line.
+const POST_TIMEOUT_MS = 30_000
 const LOG_MAX_BYTES = 5 * 1024 * 1024
 
 const base = (process.env.SWITCHBOARD_BASE_URL ?? 'http://127.0.0.1:9876').replace(/\/+$/, '')
@@ -48,7 +50,7 @@ let store = null
 /** The times of the two folders every round and relay write touches; a folder that is not there yet reads as none. */
 async function folderTimes() {
 	if (store === null) {
-		const answer = await runTool(root(), 'triage-store-tool/triage_store_tool.py', ['dir', '--format', 'json']).catch(() => ({}))
+		const answer = await runTool(root(), 'triage-store-tool/triage_store_tool.py', ['dir', '--format', 'json'])
 		store = answer.json?.dir ?? null
 		if (store === null) return ''
 	}
@@ -58,7 +60,7 @@ async function folderTimes() {
 
 async function getCommands() {
 	try {
-		const answer = await fetch(`${base}/pr/commands`, { signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) })
+		const answer = await fetch(`${base}/pr/commands`, { signal: AbortSignal.timeout(POLL_TIMEOUT_MS) })
 		return answer.ok ? await answer.json() : null
 	} catch {
 		return null
@@ -69,7 +71,7 @@ let refusal = null
 async function post(snapshot) {
 	try {
 		const answer = await fetch(`${base}/pr/snapshot`, {
-			method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(snapshot), signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+			method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(snapshot), signal: AbortSignal.timeout(POST_TIMEOUT_MS),
 		})
 		const said = answer.ok ? null : `the service refused the lists: ${answer.status} ${(await answer.text()).slice(0, 200)}`
 		// Sent again every tick until it is taken, so the same refusal is written once.
@@ -84,7 +86,7 @@ async function post(snapshot) {
 const bridge = createBridge({
 	load, folderTimes, getCommands, post, log, now: Date.now,
 	readAll: (rules, rounds, now) => readAll(run, rules, rounds, now), readRounds: () => readRounds(run),
-	state: { load: () => loadState(statePath, log), save: keys => saveState(statePath, keys) },
+	state: { load: () => loadState(statePath, log), save: state => saveState(statePath, state) },
 })
 
 log(`started, pid ${process.pid}, service ${base}`)

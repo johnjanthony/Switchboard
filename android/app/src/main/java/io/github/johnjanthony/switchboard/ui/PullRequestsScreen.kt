@@ -9,7 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -151,7 +151,8 @@ private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open
 		}
 	}
 	if (open) {
-		items(list.items.orEmpty(), key = { "$title ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { item ->
+		// Led by the position: cerebro can draw one PR twice (its stored session unreadable, say), and a repeated key crashes.
+		itemsIndexed(list.items.orEmpty(), key = { i, it -> "$title $i ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { _, item ->
 			PrItemRow(item, nowMs)
 			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 		}

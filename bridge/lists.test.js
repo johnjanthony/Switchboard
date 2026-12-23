@@ -34,6 +34,27 @@ test('a round at work is an activity and not yours', opts, () => {
 	assert.deepEqual([item.status, item.tone, item.yours], ['fixing', 'activity', false])
 })
 
+test('a round whose Windows session has gone reads stalled, not at work', opts, () => {
+	const owner = { session_id: 'gone', env: 'WIN', cwd: 'C:/x' }
+	const dead = round('DM-7', 'fixing', { at_work: true, owner, updated_at: '2026-12-22T17:00:00Z' })
+	const last = relay()
+	last.live.WIN = [{ sessionId: 'gone', kind: 'interactive', status: 'busy', waitingFor: null, cwd: 'C:/x', id: null, name: 'x' }]
+	const at = minutesAgo => buildLists(rules, raw({ live: answer({ my_work: [workPr(7)] }) }), { rounds: [dead], relay: last, error: null },
+		{ WIN: { at: last.beats.WIN, seenAt: NOW - minutesAgo * 60_000 } }, NOW).lists.mine[0]
+	assert.deepEqual([at(0).status, at(0).yours], ['fixing', false])
+	assert.match(at(10).status, /^stalled/)
+	assert.equal(at(10).yours, true)
+})
+
+test('a PR the review bot was taken off does not ask for a person', opts, () => {
+	const needy = session(7, { needs_person: { why: 'x', at: '2026-12-22T17:00:00Z' } })
+	const status = listed => build({
+		live: answer({ my_work: [workPr(7, { review_bot_listed: listed })] }), botSessions: [needy], bot: answer({ me: BOT, open: [queuePr(7)] }),
+	}).lists.mine[0].status
+	assert.match(status(true), /bot needs a person/)
+	assert.doesNotMatch(status(false), /bot needs a person/)
+})
+
 test('a PR of yours with no round shows its last move', opts, () => {
 	const [item] = build({ live: answer({ my_work: [workPr(7)] }) }).lists.mine
 	assert.deepEqual([item.kind, item.status, item.yours], ['pr', 'Ann Lee commented', true])

@@ -34,6 +34,7 @@ class PrInbox:
 		self._refresh = False
 		self._commit: str | None = None
 		self._mirrored_alive: bool | None = None
+		self._heard: str | None = None
 
 	def touch(self) -> None:
 		self._last_poll = self._clock()
@@ -53,6 +54,14 @@ class PrInbox:
 		"""A snapshot was mirrored, with bridge_alive true in it."""
 		self._commit = snapshot["cerebro"].get("commit")
 		self._mirrored_alive = True
+
+	def first_hearing(self, announce_id: str) -> bool:
+		"""False for an announcement already taken: the bridge sends one again
+		when it had no answer in time, though the push may have gone out."""
+		if announce_id == self._heard:
+			return False
+		self._heard = announce_id
+		return True
 
 	async def mirror_alive(self, backend) -> None:
 		"""Write bridge_alive when it changed since the last write that worked."""
@@ -87,6 +96,8 @@ def snapshot_problem(body) -> str | None:
 	announce = body.get("announce")
 	if not (announce is None or isinstance(announce, str)):
 		return "announce is not text"
+	if announce and not isinstance(body.get("announce_id"), str):
+		return "an announcement needs an id"
 	return None
 
 
@@ -116,7 +127,7 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 		problem = snapshot_problem(body)
 		if problem is not None:
 			return JSONResponse({"error": problem}, status_code=400)
-		announce = body.pop("announce", None)
+		announce, announce_id = body.pop("announce", None), body.pop("announce_id", None)
 		try:
 			await backend.write_pr_inbox({
 				"body": json.dumps(body, ensure_ascii=False), "waiting": body["waiting"],
@@ -126,9 +137,9 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 			await logger.surface_error(f"pr_inbox_write_error: {exc}")
 			return JSONResponse({"error": "not mirrored"}, status_code=503)
 		inbox.took(body)
-		if announce and registry.global_away_mode:
+		if announce and inbox.first_hearing(announce_id) and registry.global_away_mode:
 			try:
-				await backend.send_pr_push(announce)
+				await backend.send_pr_push(announce, announce_id)
 			except Exception as exc:
 				await logger.surface_error(f"pr_push_error: {exc}")
 		return JSONResponse({"ok": True})
