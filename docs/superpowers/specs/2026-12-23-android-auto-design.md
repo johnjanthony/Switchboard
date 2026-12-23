@@ -1,7 +1,7 @@
 # Switchboard in the car: Android Auto (design)
 
 **Date:** 2026-12-23
-**Status:** approved by John 2026-12-23, after a reviewer agent read it against the code.
+**Status:** approved by John 2026-12-23, after a reviewer agent read it against the code. The delivery mechanism under Replies and Server, and how a long section starts quickly, were changed with the build plans the same day.
 **Backlog:** T-013 (Android Auto messaging-style integration). Its voice-spawn stretch stays out.
 **Replaces for this surface:** `docs/Multi-Surface Voice and Summary Integration.md`, SB-04 to SB-08.
 **Evidence:** a throwaway app run on John's phone (Pixel 11 Pro Fold, Android 17, Android Auto 18.3) against Google's Desktop Head Unit 2.1 on 2026-12-23. Source and simulator: `C:\Work\Claude-Scratch\T-013-auto-spike`. "Measured" below means seen there.
@@ -86,15 +86,15 @@ The phone's notification shade and a paired watch show the same notifications, s
 
 | Reply to | Goes to |
 |---|---|
-| A question still open | that question's answer, the path the phone uses now (`answers/<conversation>/<request>`) |
+| A question still open | that question, as its answer |
 | A question already answered or ended | the agent that asked it, as a message in the conversation |
-| A permission request still open | that request's decision (`answers/`), as said, with nothing added |
-| An update or agent message | the agent that sent it, as a message in the conversation (`message_commands`) |
+| A permission request still open | that request's decision, as said, with nothing added |
+| An update or agent message | the agent that sent it, as a message in the conversation |
 | A document | the agent that sent it, as a message naming the document and section |
 
 **One agent, not the room.** A message typed in the app goes to every agent in the conversation and ends any question they are waiting on. A reply to a notification goes only to the agent whose message it answers. If that agent is waiting on a question, the reply reaches it at once and closes the question, as a typed message does today, and the agent is told to ask again if it still needs the answer. The other agents' questions stay open.
 
-The second row matters because of the pause rule: the first part of a long answer resolves the question, and what follows still has to reach the agent. A question counts as answered on the phone as soon as its first reply is recorded there.
+The second row matters because of the pause rule: the first part of a long answer resolves the question, and what follows still has to reach the agent. The phone sends every reply to one queue, `message_commands/`, and the server decides where it goes, since only it knows whether a question is still open and which session is running.
 
 **The agent is told what it is reading.** While the phone is connected to a car, a reply starts with a short bracketed note:
 
@@ -104,9 +104,9 @@ Without a document it reads "Dictated in the car." Replies typed in the shade or
 
 **A reply must leave the phone without the app being opened,** including after a dead zone: it is stored on the phone first and sent by background work.
 
-**Parts arrive in order.** Replies in one conversation leave the phone one at a time, each after the server has taken the one before. Otherwise the second part of an answer could reach the server first, end the question as an interjection, and have the real answer discarded.
+**Parts arrive in order.** The phone sends replies oldest first, and the server handles those of one conversation one at a time. With answers and messages in separate queues, the second part of an answer could be handled first, end the question as an interjection, and have the real answer discarded.
 
-**Sent means the server has it.** The phone treats a reply as delivered when the server has recorded it in the conversation, not when the database holds it. Until then it keeps the words and keeps trying.
+**Sent means the server has it.** The server writes a receipt for each reply, `reply_results/<id>`, saying whether it was delivered, held, too late for its permission request, or failed. The phone treats a reply as dealt with only once it has read the receipt. Until then it keeps the words and keeps trying.
 
 **No thought is dropped for being late.** The server drops a queued command older than 10 minutes, a rule made for commands that would surprise John at his desk. A reply from a notification is text, so it is exempt for 24 hours. If it arrives more than 2 minutes after it was spoken, the note says when it was spoken.
 
@@ -114,7 +114,7 @@ Without a document it reads "Dictated in the car." Replies typed in the shade or
 
 **An agent that is gone gets the thought later.** If the session is not running, John hears "Claude Win is not running. Your thought is saved and it will get it if you resume the session." The words are shown in the conversation at once, and held for that session through a service restart until it runs again, for at most 14 days. A reply to an ended conversation is held the same way. Today a session that closed normally is skipped in silence, and a message to an ended conversation is dropped.
 
-**A failed reply is announced.** When a reply cannot be delivered, or has waited 10 minutes for the server, John gets a message notification, audible in the car, that says so and repeats his words. The notices the server writes today make no sound and leave the words out, so they do not count.
+**A failed reply is announced.** When a reply cannot be delivered, or has waited 10 minutes for the server, the phone posts a message notification, audible in the car, that says so and repeats his words. Answering it tries again. The notices the server writes today make no sound and leave the words out, so they do not count.
 
 ## Permission requests
 
@@ -143,7 +143,7 @@ Each entry shows its title (the document's file name in words, or the message's 
 
 - Each heading is a track. Text before the first heading is an opening track named after the document. Next and previous move by section. A document with no headings is split into parts of about two minutes at paragraph breaks.
 - The heading is spoken first, then its text. A code block is announced as "Code block, 12 lines, not read" and a table as "Table, 5 rows, not read". Links are read as their text.
-- Audio is made a section at a time, with the next one ready before the current one ends. A long section starts playing before all of it is made. Playback should begin within about 3 seconds of being picked.
+- Audio is made a section at a time, with the next one ready before the current one ends. A long section is made in parts of about 90 seconds, which next and previous skip over, so that it starts quickly. Playback should begin within about 3 seconds of being picked.
 - The place is remembered per document. Picking it again resumes there, and a finished one starts over.
 - A document that ends does not run on into the next.
 - "Play <name> on Switchboard" plays the best match by title, or the newest document for a request that names nothing.
@@ -161,7 +161,8 @@ Each entry shows its title (the document's file name in words, or the message's 
 ## Server
 
 - `_send_fcm` sends the longer body, its format, whether it was cut, the conversation's title, a question's suggestions, and for documents the file name.
-- Replies use the two queues that exist, `answers/` and `message_commands/`, with added fields: that it came from a notification, when it was spoken, and which message it is about. The server's handling changes as set out under Replies: the 24-hour rule, late answers, delivery to one agent, thoughts held for a session that is gone, and failures pushed with John's words.
+- Replies arrive in `message_commands/` with added fields: that they came from a notification, the note, and which message they answer. The server's handling changes as set out under Replies.
+- Two new database nodes: `reply_results/` for receipts and `held_replies/` for thoughts held for a session.
 - No new routes or tools.
 - An older phone build must keep working with the new push, and the new build with an older server: a missing field falls back to today's behaviour.
 
