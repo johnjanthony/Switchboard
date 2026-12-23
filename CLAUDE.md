@@ -31,6 +31,7 @@ server/
   session_control.py   Pure: why a phone model/effort pick or a stop for a running session is refused (the pick lives in the SessionRecord control_* fields, the stop in SessionRegistry memory)
   session_commands.py  Validation of the slash commands the mod posts to POST /sessions/{sid}/commands, written to RTDB session_commands/<sid> for the phone's reply box
   quota_store.py       QuotaStore: the account's plan usage (5-hour and 7-day windows) as the mods last reported it; mirrored to RTDB quota, zeroed when a window's reset passes
+  pr_inbox.py          PrInbox: the pull request lists the PR bridge posts, mirrored to RTDB pr_inbox, pushed in away mode when one newly waits; the phone's refresh requests for the bridge
   model_label.py       Session model chip text: friendly model names + observed-else-spawn-pick resolution, published on sessions/ records as model_label / model_source
   messenger.py         Backend lifecycle base + 3 trait ABCs (MessageWriter, ResponsePoller, AwayModeMirror) + ConversationStore protocol + IncomingResponse
   firebase.py          FirebaseBackend (implements every messenger surface); Firebase admin logic (FCM, Realtime DB)
@@ -70,6 +71,7 @@ scripts/
   install-client.ps1         Build and deploy the Android app to a connected phone
   mod-typecheck.sh           Type-check the Claude Code mod against the engine's declarations
   lifecycle_dry_run.py       Read-only pre-deploy dry run: reads RTDB and prints which members the first start would make dormant and which conversations it would idle-end
+  register-pr-bridge-task.ps1  Install, -Restart or -Remove the PR bridge's logon task
   deploy-mod.ps1             Refresh the cache copy of the plugin (claude plugin update) and check it matches plugin/; only a session that loads the copy needs it
 plugin/                The Claude Code plugin: the marketplace's ./plugin source, and all the cache copy holds
   .claude-plugin/
@@ -105,6 +107,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     SessionControlPolicy.kt  Pure rules for changing a running session's model and effort
     SessionHandoffPolicy.kt  Pure rules for Hand off (when it shows, when it is under way)
     SessionStopPolicy.kt     Pure rules for the Stop button (when it shows, what its dialog says)
+    PrInboxPolicy.kt         Pure: parse the pull request lists and word what is wrong with them
     SlashCommandPolicy.kt    Pure slash-command rules (matching, the picked command, whose commands to offer)
     ConversationPolicy.kt    Pure conversation derivations (context rings, admin row, unread zeroing, picker targets)
     network/Models.kt        Data classes (@PropertyName annotated): ConversationSummary/Member/Row, RegistrySession, widget DTOs
@@ -138,6 +141,15 @@ dashboard/                  Switchboard Operator: zero-build Preact+htm web cock
   vendor/                  Pinned Preact + hooks + htm ESM + the htm-preact binding
   styles.css               3-pane grid (independently collapsible rails)
   *.test.js                node --test units (schema, derive, commands, store, markdown)
+bridge/                     The PR bridge: a Node program that runs as John and reads cerebro's pull request lists for the phone
+  main.js                  Entry point: HTTP to the service, folder times, log (logs/pr-bridge.log)
+  bridge.js                The loop: when to read, what to keep when a read fails, what is new enough to announce
+  cerebro.js               Finds cerebro's clone, bundles the pane's list functions (EXPORTS), runs its tools
+  reads.js                 One cycle's reads, each failing alone
+  lists.js                 The three lists for the phone, from cerebro's functions
+  state.js                 The announced keys (%LOCALAPPDATA%\Switchboard\pr-bridge\state.json)
+  fixtures.js, real-rules.js  For the tests: invented records, and the real clone's functions
+  *.test.js                node --test units (tests/test_bridge.py runs them from pytest)
 logs/
   switchboard.jsonl    Runtime audit log (gitignored)
   sessions/            Per-conversation session transcript logs keyed by conversation_id (gitignored)
@@ -344,6 +356,16 @@ The fresh-spawn dialogs (phone and Operator) also offer **Model** and **Effort**
 - `SWITCHBOARD_WSL_SPAWN_ROOT_SEGMENT` — segment appended to the resolved WSL home to locate the WSL workspace root. Default `work`. The WSL surface is rejected at spawn time if the WSL home is unresolved.
 
 `handle_fresh` and `handle_resume` call `_user_has_interactive_session()` (runs `quser`) before triggering the scheduled task and abort with a "Cannot spawn: no one is logged in..." message if no `Active` / `Disc` session exists. Without this, `schtasks /run` returns success even when there's no interactive desktop session for it to launch `wt` into. The gate degrades open if `quser` fails to launch.
+
+## Pull requests on the phone
+
+The phone's **Pull requests** screen (conversation list menu) shows the three lists of cerebro's findings pane (`/pr-inbox`), read-only. Design: [`docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md`](docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md); triage from the phone is its next stage.
+
+- **The service cannot read them**: it runs as LocalSystem, with no Bitbucket, Jira or Azure sign-in. The **PR bridge** (`bridge/`, logon task `SwitchboardPrBridge`) runs as John, reads every 5 minutes or on a refresh, looks at cerebro's round folders every 2 s, and posts one snapshot to `POST /pr/snapshot`. It polls `GET /pr/commands` every 2 s for the phone's requests. Both routes answer only this machine, and neither creates a command: those come only from RTDB `pr_commands/`, which the phone writes.
+- **cerebro's rules are never copied.** Which rows show, their order, their words and whose move it is come from the pane's own TypeScript, bundled with esbuild from the clone in `~/.claude/plugins/known_marketplaces.json` (or `SWITCHBOARD_CEREBRO_ROOT`) and bundled again when those files change, a branch switch included. A cerebro change that removes or reshapes a function in `bridge/cerebro.js` `EXPORTS` breaks the lists: the phone keeps the last ones and says why, and `tests/test_bridge.py` fails. The clone must hold cerebro's `round-state.ts` (CER-117).
+- **It only reads.** The bridge writes nothing to cerebro's stores, its caches or Bitbucket.
+- **Notifications** go out only in away mode, once per event: the bridge keeps what it has announced in its state file and stores it once the service has answered 200. A rebuild after a round change never announces, since the pull request data is then older than the round.
+- **After a change** to `bridge/*.js` run `scripts/register-pr-bridge-task.ps1 -Restart`; to `bridge/package.json`, run it with no switch. `/healthz` `pr_bridge` says when the bridge last polled and which cerebro commit the lists come from.
 
 ## List-based UI
 

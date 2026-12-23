@@ -228,4 +228,4 @@ All unit tests are offline; no credentials required.
 
 See [`CLAUDE.md`](CLAUDE.md) for the agent-oriented project tour and the canonical layout tree.
 
-The repo is a monorepo of components: `server/` (the Python MCP gateway), `android/` (the Android client, whose notifications reach a paired Wear OS watch through notification bridging), `dashboard/` (Switchboard Operator, the zero-build Preact web cockpit served at `/dashboard`), and `watchtower/` (the Windows client — Switchboard Watchtower, a .NET 9 taskbar widget).
+The repo is a monorepo of components: `server/` (the Python MCP gateway), `android/` (the Android client, whose notifications reach a paired Wear OS watch through notification bridging), `dashboard/` (Switchboard Operator, the zero-build Preact web cockpit served at `/dashboard`), `bridge/` (the PR bridge, a Node program that reads cerebro's pull request lists for the phone), and `watchtower/` (the Windows client — Switchboard Watchtower, a .NET 9 taskbar widget).

@@ -239,3 +239,12 @@ File layout inside `bridge/`, the exact JSON of a snapshot, how the phone splits
 - **Live:** the three lists against the pane at the same moment. A whole round on a throwaway ticket and pull request, from Start triage to Resolve, once with the work session in WSL and once on Windows. An Approve with Respond on and no pane open, whose replies then go by themselves. A press on a round changed meanwhile, a press with no session open, and a press made offline.
 - **Live, closed session:** the same press with the work session closed, which starts it in the background.
 - **Who presses in the live checks:** an agent may press Approve, Send and Resolve, only on a throwaway ticket and pull request made for the test (John, 2026-12-22). The store records those presses as his.
+
+## As built, stage A
+
+- **The bridge is Node throughout** and bundles eight more of the pane's functions than the four files named above hold: the list is `EXPORTS` in `bridge/cerebro.js`.
+- **Each read has its own time.** Your two lists come from one read and the review bot's from another, so a list whose read failed keeps its rows and says since when.
+- **The pane's `3/2` in STATUS is spelled "3 findings, 2 open tasks"**, and each pull request carries its verdict as a tick or a cross, since the phone has no column headings.
+- **A rebuild after a round change never announces.** The pull request data is older than the round then, and a pull request John had just answered would read as newly waiting.
+- **The review section is titled "Asked of you"**, the pane's current name for it.
+- **A service start gives the bridge 2 minutes** before the phone is told it is not running.
