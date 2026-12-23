@@ -22,7 +22,7 @@ export function createBridge(d) {
 	let readAt = { mine: null, bot: null }
 	let seen = {}
 	// The lists as last made, with the time of the read each came from.
-	let built = { lists: { mine: null, asked: null, bot: null }, hidden: { mine: 0, asked: 0, bot: 0 }, waiting: 0, readAt }
+	let built = { lists: { mine: null, asked: null, bot: null }, all: { mine: null, asked: null, bot: null }, hidden: { mine: 0, asked: 0, bot: 0 }, waiting: 0, readAt }
 	let keys = null // what was waiting when last announced; null on a first run
 	let keysAt = 0
 	let loaded = false
@@ -43,15 +43,17 @@ export function createBridge(d) {
 	/** `made` with the lists this run has not read yet, after a restart, filled from the ones made before it. */
 	function withLast(made) {
 		const lists = { ...made.lists }
+		const all = { ...made.all }
 		const hidden = { ...made.hidden }
 		for (const name of ['mine', 'asked', 'bot']) {
 			if (lists[name] === null && built.lists[name] !== null) {
 				lists[name] = built.lists[name]
+				all[name] = built.all[name]
 				hidden[name] = built.hidden[name]
 			}
 		}
 		return {
-			lists, hidden, waiting: raw.live === null ? built.waiting : made.waiting,
+			lists, all, hidden, waiting: raw.live === null ? built.waiting : made.waiting,
 			readAt: { mine: readAt.mine ?? built.readAt.mine, bot: readAt.bot ?? built.readAt.bot },
 		}
 	}
@@ -85,7 +87,7 @@ export function createBridge(d) {
 			v: 1, cerebro: { commit: code?.commit ?? null, fingerprint: code?.fingerprint ?? null },
 			read_at: built.readAt,
 			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
-			lists: built.lists, hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId,
+			lists: built.lists, all: built.all, hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId,
 		}
 		pending = { snapshot: last, keys: next }
 	}
@@ -156,7 +158,7 @@ export function createBridge(d) {
 			const state = await d.state.load()
 			keys = state?.keys ?? null
 			keysAt = state?.at ?? 0
-			if (state?.shown) built = state.shown
+			if (state?.shown) built = { ...built, ...state.shown }
 		}
 		const asked = await d.getCommands()
 		if (asked === null) {

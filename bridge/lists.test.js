@@ -107,6 +107,32 @@ test('drafts and claimed rows are counted, not listed', opts, () => {
 	assert.deepEqual([hidden.asked, hidden.mine, lists.mine.length], [2, 1, 0])
 })
 
+test('each list also comes whole, hidden rows in the place the pane gives them', opts, () => {
+	const live = answer({
+		open: [queuePr(1, { draft: true, activity_at: NOW - 90 * 60_000 }), queuePr(3)], my_work: [workPr(7, { draft: true }), workPr(8)],
+	})
+	const bot = answer({ me: BOT, open: [queuePr(4, { draft: true }), queuePr(5)] })
+	const { lists, all, hidden, waiting: count } = build({ live, bot })
+	const ids = list => list.flatMap(i => i.prs.map(p => p.id)).sort()
+	assert.deepEqual([ids(lists.asked), ids(lists.mine), ids(lists.bot)], [[3], [8], [5]])
+	assert.deepEqual([ids(all.asked), ids(all.mine), ids(all.bot)], [[1, 3], [7, 8], [4, 5]])
+	assert.match(all.asked.find(i => i.prs[0].id === 1).status, /draft/)
+	assert.match(all.mine.find(i => i.prs[0].id === 7).status, /^draft/)
+	assert.deepEqual([hidden, count], [{ mine: 1, asked: 1, bot: 1 }, 2])
+})
+
+test('a list that hides nothing is not sent twice, nor one that was not read', opts, () => {
+	assert.deepEqual(build({ live: answer({ open: [queuePr(1)] }) }).all, { mine: null, asked: null, bot: null })
+	const unread = build({ live: null, bot: null, errors: { mine: 'x', bot: 'x', jira: null } })
+	assert.deepEqual(unread.all, { mine: null, asked: null, bot: null })
+})
+
+test('a ticket whose other PR is a draft is one line once it is shown', opts, () => {
+	const my_work = [workPr(7), workPr(8, { tickets: ['DM-7'], draft: true })]
+	const { lists, all } = build({ live: answer({ my_work }) })
+	assert.deepEqual([lists.mine[0].kind, all.mine.length, all.mine[0].kind], ['pr', 1, 'ticket'])
+})
+
 test('a draft whose round is open is listed', opts, () => {
 	const { lists } = build({ live: answer({ my_work: [workPr(7, { draft: true })] }) }, [round('DM-7', 'triage-ready')])
 	assert.equal(lists.mine.length, 1)

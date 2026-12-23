@@ -21,6 +21,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -42,6 +43,7 @@ import io.github.johnjanthony.switchboard.PrItem
 import io.github.johnjanthony.switchboard.PrLine
 import io.github.johnjanthony.switchboard.PrList
 import io.github.johnjanthony.switchboard.prAge
+import io.github.johnjanthony.switchboard.prHiddenLabel
 import io.github.johnjanthony.switchboard.prInboxNotice
 import io.github.johnjanthony.switchboard.prSectionNotes
 import io.github.johnjanthony.switchboard.ui.theme.Amber
@@ -76,6 +78,10 @@ fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: ()
 		}
 	}
 	var botOpen by rememberSaveable { mutableStateOf(false) }
+	// Whether each list shows the rows the pane hides until Show.
+	var mineWhole by rememberSaveable { mutableStateOf(false) }
+	var askedWhole by rememberSaveable { mutableStateOf(false) }
+	var botWhole by rememberSaveable { mutableStateOf(false) }
 
 	Scaffold(
 		topBar = {
@@ -109,17 +115,24 @@ fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: ()
 					}
 				}
 				if (inbox != null) {
-					section("Your pull requests", inbox.mine, nowMs)
-					section("Asked of you", inbox.asked, nowMs)
-					section("Review bot", inbox.bot, nowMs, open = botOpen, onToggle = { botOpen = !botOpen })
+					section("Your pull requests", inbox.mine, nowMs, mineWhole, onShowHidden = { mineWhole = it })
+					section("Asked of you", inbox.asked, nowMs, askedWhole, onShowHidden = { askedWhole = it })
+					section(
+						"Review bot", inbox.bot, nowMs, botWhole, onShowHidden = { botWhole = it },
+						open = botOpen, onToggle = { botOpen = !botOpen },
+					)
 				}
 			}
 		}
 	}
 }
 
-/** One list: its title and count, its small lines, then its rows unless it is collapsed. */
-private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open: Boolean = true, onToggle: (() -> Unit)? = null) {
+/** One list: its title and count, the button for its hidden rows, its small lines, then its rows unless it is collapsed. */
+private fun LazyListScope.section(
+	title: String, list: PrList, nowMs: Long, showHidden: Boolean, onShowHidden: (Boolean) -> Unit,
+	open: Boolean = true, onToggle: (() -> Unit)? = null,
+) {
+	val rows = list.shown(showHidden)
 	item(key = title) {
 		Column(
 			modifier = Modifier.fillMaxWidth()
@@ -128,11 +141,15 @@ private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open
 		) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
 				Text(
-					text = if (list.items == null) title else "$title (${list.items!!.size})",
+					text = if (rows == null) title else "$title (${rows.size})",
 					style = MaterialTheme.typography.titleMedium,
 					color = MaterialTheme.colorScheme.primary,
 					modifier = Modifier.weight(1f),
 				)
+				val hiddenLabel = if (open) prHiddenLabel(list, showHidden) else null
+				if (hiddenLabel != null) {
+					TextButton(onClick = { onShowHidden(!showHidden) }) { Text(hiddenLabel) }
+				}
 				if (onToggle != null) {
 					Icon(
 						if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
@@ -141,7 +158,7 @@ private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open
 					)
 				}
 			}
-			for (note in prSectionNotes(list, nowMs)) {
+			for (note in prSectionNotes(list, showHidden, nowMs)) {
 				Text(
 					text = note,
 					style = MaterialTheme.typography.bodySmall,
@@ -152,7 +169,7 @@ private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open
 	}
 	if (open) {
 		// Led by the position: cerebro can draw one PR twice (its stored session unreadable, say), and a repeated key crashes.
-		itemsIndexed(list.items.orEmpty(), key = { i, it -> "$title $i ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { _, item ->
+		itemsIndexed(rows.orEmpty(), key = { i, it -> "$title $i ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { _, item ->
 			PrItemRow(item, nowMs)
 			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 		}

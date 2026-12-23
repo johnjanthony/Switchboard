@@ -22,9 +22,15 @@ data class PrItem(
 
 /**
  * One list. [items] is null when it has never been read; [error] says why the last read failed, the items then being the
- * ones [readAt] brought; [note] is what a read beside this one could not add.
+ * ones [readAt] brought; [note] is what a read beside this one could not add. [all] is the list with the [hidden] rows the
+ * pane leaves out until Show (drafts, claimed PRs and the like) in their places; null when it hides none.
  */
-data class PrList(val items: List<PrItem>?, val hidden: Int, val error: String?, val readAt: String?, val note: String?)
+data class PrList(
+	val items: List<PrItem>?, val all: List<PrItem>?, val hidden: Int, val error: String?, val readAt: String?, val note: String?,
+) {
+	/** The rows to draw. */
+	fun shown(showHidden: Boolean): List<PrItem>? = if (showHidden) all ?: items else items
+}
 
 /** The findings pane's three lists as the PR bridge last posted them; [codeError] when cerebro's code could not make them. */
 data class PrInbox(val mine: PrList, val asked: PrList, val bot: PrList, val codeError: String?)
@@ -43,10 +49,14 @@ fun parsePrInbox(body: String?): PrInbox? {
 		val lists = root.getJSONObject("lists")
 		val errors = root.optJSONObject("errors") ?: JSONObject()
 		val hidden = root.optJSONObject("hidden") ?: JSONObject()
+		val all = root.optJSONObject("all") ?: JSONObject()
 		val readAt = root.optJSONObject("read_at") ?: JSONObject()
 		// Your own pull requests and those asked of you come from one read.
 		fun list(name: String, read: String, note: String? = null) =
-			PrList(lists.optJSONArray(name)?.objects()?.map(::item), hidden.optInt(name), errors.text(read), readAt.text(read), note)
+			PrList(
+				lists.optJSONArray(name)?.objects()?.map(::item), all.optJSONArray(name)?.objects()?.map(::item),
+				hidden.optInt(name), errors.text(read), readAt.text(read), note,
+			)
 		PrInbox(
 			mine = list("mine", "mine", errors.text("rounds")?.let { "Rounds are as last read: $it" }),
 			asked = list("asked", "mine", errors.text("jira")?.let { "Jira was not read, so tickets may be split: $it" }),
@@ -97,14 +107,20 @@ fun prInboxNotice(
 	}
 }
 
+/** What the button that shows or hides a list's hidden rows says; null when it hides none. */
+fun prHiddenLabel(list: PrList, showHidden: Boolean): String? = when {
+	list.all == null || list.hidden == 0 -> null
+	showHidden -> "Hide ${list.hidden}"
+	else -> "Show ${list.hidden} hidden"
+}
+
 /** The small lines under a list's title, in order. */
-fun prSectionNotes(list: PrList, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<String> {
+fun prSectionNotes(list: PrList, showHidden: Boolean, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): List<String> {
 	val since = if (list.items == null) null else clock(list.readAt, nowMs, zone)
 	return listOfNotNull(
 		list.error?.let { if (since == null) "Not read: $it" else "Not read since $since: $it" },
-		if (list.error == null && list.items?.isEmpty() == true) "Nothing here." else null,
+		if (list.error == null && list.shown(showHidden)?.isEmpty() == true) "Nothing here." else null,
 		list.note,
-		if (list.hidden > 0) "${list.hidden} hidden, as in the pane" else null,
 	)
 }
 

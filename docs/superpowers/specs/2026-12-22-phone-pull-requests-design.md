@@ -249,5 +249,6 @@ File layout inside `bridge/`, the exact JSON of a snapshot, how the phone splits
 - **The review section is titled "Asked of you"**, the pane's current name for it.
 - **A service start gives the bridge 2 minutes** before the phone is told it is not running.
 - **The count is what the lists mark as John's,** as the pane's own titles count it. A pull request he reviewed without being asked sits in the review bot's list: it is announced, as in the pane, and not counted.
+- **Each list can show its hidden rows** (John, 2026-12-23): drafts, claimed pull requests and the like, in the places the pane gives them, behind a Show and Hide button. The snapshot carries such a list twice, as `lists` and `all`. The menu's count never includes them, and each visit to the screen starts with them hidden.
 - **An announcement carries an id,** so one the service took but could not answer in time is not pushed twice, and the bridge keeps the last lists across its own restarts.
 - **Live, 2026-12-23** (Windows, cerebro on CER-143, the app on the emulator): the lists against the raw answers; a refresh in 19 s; a round change in a scratch store in about 1 s with no Bitbucket read; a service restart, after which the lists came back with nothing announced; the task registered without elevation. Not checked live: a push in away mode, which the tests cover.

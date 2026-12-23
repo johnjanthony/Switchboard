@@ -30,8 +30,8 @@ function kept(rules, sessions, live, forBot) {
 // One waiting for the review bot first offers its action, but is not the person's to take yet.
 const waitsOnYou = (rules, r) => rules.queueAction(r) !== null && r.botFirst !== true
 
-/** A review list's lines from its rows. */
-function reviewItems(rules, rows, nowMs) {
+/** A review list's lines from its rows, with the ones the pane hides until Show when `whole`. */
+function reviewItems(rules, rows, nowMs, whole = false) {
 	const drawn = r => {
 		const action = rules.queueAction(r)
 		const shown = rules.findingsShown(r, null, 99)
@@ -41,7 +41,7 @@ function reviewItems(rules, rows, nowMs) {
 			yours: waitsOnYou(rules, r),
 		}
 	}
-	return rules.groupRows(rules.queueRows(rows, false, nowMs)).map(item => {
+	return rules.groupRows(rules.queueRows(rows, whole, nowMs)).map(item => {
 		const members = item.kind === 'pr' ? [item.row] : item.rows
 		const shown = members.map(drawn)
 		const prs = members.map((r, i) => line(r.pr, { title: r.title ?? '', author: r.author, verdict: verdictOf(r.verdict), status: shown[i].status, tone: shown[i].tone, at: r.activityAt }))
@@ -50,37 +50,40 @@ function reviewItems(rules, rows, nowMs) {
 	})
 }
 
-/** Your own PRs' lines, each with where its round stands. */
+/** Your own PRs' lines, each with where its round stands; `all`: with your drafts, parked PRs and those with no reviewers. */
 function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
-	const all = raw.live.my_work ?? []
+	const work = raw.live.my_work ?? []
 	const { rounds, relay } = roundsRead
 	// Asked for as another environment's, so sessions listed by a beat long gone count as none, not as still running.
 	const running = rules.liveThere(relay, null, nowMs, seen)[HERE] ?? null
 	const there = rules.liveThere(relay, HERE, nowMs, seen)
 	const open = rules.openRoundKeys(rounds, running, nowMs, HERE, there)
-	const rows = rules.myWorkRows(all, false, rules.roundKept(all, rounds, running, nowMs, HERE, there))
-	const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges })
 	const atWork = rules.teammatesAtWork(raw.sessions, raw.live.me?.name ?? null, nowMs, botRows)
 	const needsPerson = rules.needsPersonKeys(botRows)
 	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, p.review_bot_listed !== false && needsPerson.has(rules.myWorkKey(p)))
-	const items = rules.groupMyWork(rows, open).map(item => {
-		const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
-		const key = item.key ?? rules.roundKeyOf(item.row, rows, open)
-		const drawn = byKey.get(key) ?? null
-		const shown = members.map(m => move(m.row, item.kind === 'pr' ? drawn : null))
-		const own = item.kind === 'pr' ? shown[0] : rules.ticketMove(drawn, members.length)
-		return {
-			kind: item.kind, key: item.key ?? null, status: own.text, tone: own.tone,
-			yours: drawn === null ? members.some(m => m.row.waiting_on === 'me') : YOURS.has(drawn.glyph),
-			round_key: key,
-			prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
-		}
-	})
-	return { items, hidden: all.length - rows.length, open }
+	const itemsOf = rows => {
+		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges })
+		return rules.groupMyWork(rows, open).map(item => {
+			const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
+			const key = item.key ?? rules.roundKeyOf(item.row, rows, open)
+			const drawn = byKey.get(key) ?? null
+			const shown = members.map(m => move(m.row, item.kind === 'pr' ? drawn : null))
+			const own = item.kind === 'pr' ? shown[0] : rules.ticketMove(drawn, members.length)
+			return {
+				kind: item.kind, key: item.key ?? null, status: own.text, tone: own.tone,
+				yours: drawn === null ? members.some(m => m.row.waiting_on === 'me') : YOURS.has(drawn.glyph),
+				round_key: key,
+				prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
+			}
+		})
+	}
+	const rows = rules.myWorkRows(work, false, rules.roundKept(work, rounds, running, nowMs, HERE, there))
+	const hidden = work.length - rows.length
+	return { items: itemsOf(rows), all: hidden === 0 ? null : itemsOf(rules.myWorkRows(work, true)), hidden, open }
 }
 
 /**
- * The lists for the phone, how many rows each hides, how many things wait on the person, and what the pane would announce
+ * The lists for the phone, how many rows each hides, each list with those rows in it (`all`, null when it hides none), how many things wait on the person, and what the pane would announce
  * (`moves`, null while your own queue could not be read). A list whose read failed is null. `seen`: the relay beats as
  * this bridge first saw them, handed back for the next call.
  */
@@ -93,21 +96,24 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs) {
 	const sections = rules.splitSections(joined, botRows)
 	const lists = { mine: null, asked: null, bot: null }
 	const hidden = { mine: 0, asked: 0, bot: 0 }
-	if (raw.bot !== null) {
-		lists.bot = reviewItems(rules, sections.bot, nowMs)
-		hidden.bot = rules.claimedHidden(sections.bot, { file: null, foreign: [] }, nowMs)
+	const all = { mine: null, asked: null, bot: null }
+	const review = name => {
+		lists[name] = reviewItems(rules, sections[name], nowMs)
+		hidden[name] = rules.claimedHidden(sections[name], { file: null, foreign: [] }, nowMs)
+		if (hidden[name] > 0) all[name] = reviewItems(rules, sections[name], nowMs, true)
 	}
-	if (raw.live === null) return { lists, hidden, waiting: 0, moves: null, seen: beats }
-	lists.asked = reviewItems(rules, sections.asked, nowMs)
-	hidden.asked = rules.claimedHidden(sections.asked, { file: null, foreign: [] }, nowMs)
+	if (raw.bot !== null) review('bot')
+	if (raw.live === null) return { lists, all, hidden, waiting: 0, moves: null, seen: beats }
+	review('asked')
 	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs)
 	lists.mine = own.items
 	hidden.mine = own.hidden
+	all.mine = own.all
 	const work = raw.live.my_work ?? []
 	const underWay = new Set(work.filter(p => own.open.has(rules.roundKeyOf(p, work, own.open))).map(p => `mine:${rules.myWorkKey(p)}`))
 	const moves = rules.actionable(rules.withBotStanding(joined, botRows), raw.live).filter(m => !underWay.has(m.key))
 	// What the lists mark as yours, as the pane's own titles count it: a PR reviewed unasked is announced but not counted.
 	const asked = rules.queueRows(sections.asked, false, nowMs).filter(r => waitsOnYou(rules, r)).length
 	const waiting = asked + lists.mine.filter(i => i.yours).length
-	return { lists, hidden, waiting, moves, seen: beats }
+	return { lists, all, hidden, waiting, moves, seen: beats }
 }

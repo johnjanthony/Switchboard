@@ -273,6 +273,24 @@ test('a restarted bridge that cannot read shows the last lists, with their time'
 	assert.deepEqual([w.last().lists, w.last().read_at, w.last().errors.cerebro], [before.lists, before.read_at, 'cerebro no longer has rowRounds'])
 })
 
+test('a restarted bridge keeps the hidden rows of the lists it cannot read', opts, async () => {
+	const w = world({ raw: raw({ live: answer({ my_work: [workPr(7), workPr(8, { draft: true })] }) }) })
+	await w.step()
+	const before = w.last()
+	assert.deepEqual([before.lists.mine.length, before.all.mine.length, before.hidden.mine], [1, 2, 1])
+	w.raw = raw({ live: null, sessions: null, errors: { mine: 'VPN down', bot: null, jira: null } })
+	w.bridge = w.make()
+	await w.step(READ_EVERY_MS)
+	assert.deepEqual([w.last().all.mine, w.last().hidden.mine], [before.all.mine, 1])
+})
+
+test('a state file from before the hidden rows were kept still starts', opts, async () => {
+	const w = world({ raw: raw({ live: null, sessions: null, errors: { mine: 'x', bot: null, jira: null } }) })
+	w.stored = { keys: [], at: 1, shown: { lists: { mine: [], asked: [], bot: [] }, hidden: { mine: 1, asked: 0, bot: 0 }, waiting: 0, readAt: { mine: 'then', bot: 'then' } } }
+	await w.step()
+	assert.deepEqual([w.last().lists.mine, w.last().all.mine], [[], null])
+})
+
 test('a restarted bridge whose bot read fails keeps only that list old', opts, async () => {
 	const w = world({ raw: raw({ bot: answer({ me: BOT, open: [queuePr(4)] }) }) })
 	await w.step()

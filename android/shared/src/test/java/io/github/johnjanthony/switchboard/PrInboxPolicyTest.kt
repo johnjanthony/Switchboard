@@ -13,9 +13,9 @@ class PrInboxPolicyTest {
 
 	private fun body(
 		v: Int = 1, mine: String = "[]", asked: String = "[]", bot: String = "[]", errors: String = "{}",
-		readAt: String = """{"mine":"2026-12-22T18:05:00.000Z","bot":"2026-12-22T17:00:00.000Z"}""", hidden: String = "{}",
+		readAt: String = """{"mine":"2026-12-22T18:05:00.000Z","bot":"2026-12-22T17:00:00.000Z"}""", hidden: String = "{}", all: String = "{}",
 	) = """{"v":$v,"cerebro":{"commit":"abc"},"read_at":$readAt,"errors":$errors,
-		"lists":{"mine":$mine,"asked":$asked,"bot":$bot},"hidden":$hidden,"waiting":1}"""
+		"lists":{"mine":$mine,"asked":$asked,"bot":$bot},"hidden":$hidden,"all":$all,"waiting":1}"""
 
 	private val item = """{"kind":"ticket","key":"DM-7","status":"triage ready · 2 PRs","tone":null,"yours":true,"round_key":"DM-7","prs":[
 		{"project":"DM","repo":"rpdmx","id":712,"title":"Fix \"a\" <b> & 🚀 café","author":null,"verdict":"approved","status":"Ann commented","tone":"warn","at":1798000000000},
@@ -78,21 +78,40 @@ class PrInboxPolicyTest {
 
 	@Test fun `a list says why it was not read, and since when`() {
 		val failed = parsePrInbox(body(asked = "null", errors = """{"mine":"VPN down","bot":"no login"}"""))!!
-		assertEquals(listOf("Not read since 6:05 PM: VPN down"), prSectionNotes(failed.mine, now, zone))
-		assertEquals(listOf("Not read since 5:00 PM: no login"), prSectionNotes(failed.bot, now, zone))
-		assertEquals(listOf("Not read: VPN down"), prSectionNotes(failed.asked, now, zone))
+		assertEquals(listOf("Not read since 6:05 PM: VPN down"), prSectionNotes(failed.mine, false, now, zone))
+		assertEquals(listOf("Not read since 5:00 PM: no login"), prSectionNotes(failed.bot, false, now, zone))
+		assertEquals(listOf("Not read: VPN down"), prSectionNotes(failed.asked, false, now, zone))
 	}
 
-	@Test fun `an empty list and hidden rows are said`() {
-		val inbox = parsePrInbox(body(mine = "[$item]", hidden = """{"mine":1,"asked":3}"""))!!
-		assertEquals(listOf("1 hidden, as in the pane"), prSectionNotes(inbox.mine, now, zone))
-		assertEquals(listOf("Nothing here.", "3 hidden, as in the pane"), prSectionNotes(inbox.asked, now, zone))
+	@Test fun `a list offers its hidden rows, and showing them swaps the rows`() {
+		val inbox = parsePrInbox(body(mine = "[]", hidden = """{"mine":2}""", all = """{"mine":[$item],"asked":null}"""))!!
+		assertEquals("Show 2 hidden", prHiddenLabel(inbox.mine, showHidden = false))
+		assertEquals("Hide 2", prHiddenLabel(inbox.mine, showHidden = true))
+		assertEquals(emptyList<PrItem>(), inbox.mine.shown(showHidden = false))
+		assertEquals("DM-7", inbox.mine.shown(showHidden = true)!!.single().key)
+	}
+
+	@Test fun `with nothing hidden there is nothing to show`() {
+		val inbox = parsePrInbox(body(mine = "[$item]"))!!
+		assertNull(prHiddenLabel(inbox.mine, showHidden = false))
+		assertEquals(inbox.mine.items, inbox.mine.shown(showHidden = true))
+	}
+
+	@Test fun `a snapshot from before the hidden rows were sent offers none`() {
+		val inbox = parsePrInbox(body(mine = "[$item]", hidden = """{"mine":2}"""))!!
+		assertNull(prHiddenLabel(inbox.mine, showHidden = false))
+	}
+
+	@Test fun `an empty list is said only while nothing is drawn, and hidden rows are not described`() {
+		val inbox = parsePrInbox(body(hidden = """{"mine":1}""", all = """{"mine":[$item]}"""))!!
+		assertEquals(listOf("Nothing here."), prSectionNotes(inbox.mine, false, now, zone))
+		assertEquals(emptyList<String>(), prSectionNotes(inbox.mine, true, now, zone))
 	}
 
 	@Test fun `what is missing from a list is said where it shows`() {
 		val inbox = parsePrInbox(body(mine = "[$item]", errors = """{"jira":"token expired","rounds":"locked"}"""))!!
-		assertEquals(listOf("Rounds are as last read: locked"), prSectionNotes(inbox.mine, now, zone))
-		assertEquals(listOf("Nothing here.", "Jira was not read, so tickets may be split: token expired"), prSectionNotes(inbox.asked, now, zone))
+		assertEquals(listOf("Rounds are as last read: locked"), prSectionNotes(inbox.mine, false, now, zone))
+		assertEquals(listOf("Nothing here.", "Jira was not read, so tickets may be split: token expired"), prSectionNotes(inbox.asked, false, now, zone))
 	}
 
 	@Test fun `ages are short`() {
