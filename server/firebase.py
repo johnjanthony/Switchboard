@@ -11,7 +11,7 @@ from typing import AsyncIterator, Callable
 import firebase_admin
 from firebase_admin import credentials, db, messaging, storage
 
-from server.command_freshness import COMMAND_TTL_SECONDS, command_age_seconds
+from server.command_freshness import command_age_seconds, command_ttl_seconds
 from server.gateway.bg_tasks import _spawn_bg
 from server.logging_jsonl import JsonlLogger
 from server.messenger import (
@@ -723,6 +723,23 @@ class FirebaseBackend(
 	async def delete_pr_results(self, ids) -> None:
 		await asyncio.to_thread(lambda: db.reference("pr_results").update({i: None for i in ids}))
 
+	async def write_reply_result(self, command_id: str, state: str) -> None:
+		"""The receipt for one of John's replies to a notification, under the
+		message command's own key (server/notification_replies.py)."""
+		from server.clock import now_iso
+		node = {"state": state, "at": now_iso()}
+		await asyncio.to_thread(lambda: db.reference(f"reply_results/{command_id}").set(node))
+
+	async def reply_result_exists(self, command_id: str) -> bool:
+		return await asyncio.to_thread(lambda: db.reference(f"reply_results/{command_id}").get()) is not None
+
+	async def list_reply_results(self) -> dict:
+		found = await asyncio.to_thread(lambda: db.reference("reply_results").get())
+		return found if isinstance(found, dict) else {}
+
+	async def delete_reply_results(self, ids) -> None:
+		await asyncio.to_thread(lambda: db.reference("reply_results").update({i: None for i in ids}))
+
 	async def write_held_reply(self, session_id: str, reply_id: str, node: dict) -> None:
 		"""Something John said to a session that is not running (server/held_replies.py)."""
 		await asyncio.to_thread(lambda: db.reference(f"held_replies/{session_id}/{reply_id}").set(node))
@@ -1126,7 +1143,7 @@ class FirebaseBackend(
 		  commands written while the server was down are dispatched on
 		  (re)connect (H12/M13; T-015 queue-until-online).
 		- Gates every dispatch on the command's issued_at freshness: commands
-		  older than COMMAND_TTL_SECONDS are deleted with a phone-visible
+		  older than command_ttl_seconds are deleted with a phone-visible
 		  notice (unless stale_notice=False), never executed and never silently
 		  dropped, and always logged (decided 2026-06-11). Missing/unparseable
 		  stamps fail open (dispatch).
@@ -1163,7 +1180,8 @@ class FirebaseBackend(
 				return
 			processed.add(cmd_id)
 			age = command_age_seconds(cmd.get("issued_at"))
-			if age is not None and age > COMMAND_TTL_SECONDS:
+			ttl = command_ttl_seconds(cmd)
+			if age is not None and age > ttl:
 				if self._logger:
 					log_coro = self._logger.surface_error(
 						f"stale_command_dropped: {key}/{cmd_id} issued_at={cmd.get('issued_at')}"
@@ -1175,7 +1193,7 @@ class FirebaseBackend(
 					notice = (
 						f"Dropped stale {node[:-1].replace('_', ' ')} from {cmd.get('issued_at')}: "
 						f"the server was offline when it was sent and it is older than "
-						f"{COMMAND_TTL_SECONDS // 60} minutes. Re-send it if still wanted."
+						f"{f'{ttl // 3600} hours' if ttl >= 7200 else f'{ttl // 60} minutes'}. Re-send it if still wanted."
 					)
 					coro = self.send_text(notice)
 					self._loop.call_soon_threadsafe(
@@ -1217,7 +1235,8 @@ class FirebaseBackend(
 			if not path:
 				# Initial/reconnect snapshot: the whole node.
 				if isinstance(data, dict):
-					for cmd_id, cmd in data.items():
+					# Push keys sort in the order they were sent.
+					for cmd_id, cmd in sorted(data.items()):
 						if isinstance(cmd, dict):
 							_dispatch_entry(cmd_id, cmd)
 				return

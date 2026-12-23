@@ -1426,6 +1426,7 @@ async def _run(config: Config) -> None:
 	message_task = asyncio.create_task(
 		dispatch_message_commands(
 			registry, backend, logger, loop_sups["dispatch_message_commands"], session_registry=session_registry,
+			approvals=approvals, held=held,
 		)
 	)
 

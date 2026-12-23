@@ -13,6 +13,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 
 COMMAND_TTL_SECONDS = 600  # 10 minutes (decided 2026-06-11)
+# A reply from a notification is only text, and may wait out a dead zone.
+NOTIFICATION_REPLY_TTL_SECONDS = 86_400
+
+
+def command_ttl_seconds(cmd: dict) -> int:
+	return NOTIFICATION_REPLY_TTL_SECONDS if cmd.get("via") == "notification" else COMMAND_TTL_SECONDS
 
 
 def command_age_seconds(issued_at) -> float | None:

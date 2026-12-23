@@ -44,3 +44,9 @@ def test_naive_stamp_is_treated_as_utc():
 	naive = (datetime.now(timezone.utc) - timedelta(seconds=30)).replace(tzinfo=None).isoformat()
 	age = command_age_seconds(naive)
 	assert age is not None and 0 <= age < 90
+
+
+def test_a_reply_from_a_notification_stays_valid_for_a_day():
+	from server.command_freshness import command_ttl_seconds
+	assert command_ttl_seconds({"via": "notification"}) == 86_400
+	assert command_ttl_seconds({}) == command_ttl_seconds({"via": "other"}) == COMMAND_TTL_SECONDS

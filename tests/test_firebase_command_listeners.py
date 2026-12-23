@@ -442,3 +442,44 @@ async def test_failed_handler_leaves_command_for_restart_replay(monkeypatch):
 	await asyncio.sleep(0.05)
 
 	assert deletes == [], "failed handler must not delete the command entry"
+
+
+async def _message_listener(monkeypatch):
+	from unittest.mock import AsyncMock
+	import server.firebase_supervisor as sup_mod
+	be = _make_backend(monkeypatch, asyncio.get_running_loop())
+	be.send_text = AsyncMock()
+	_FakeSupervised.instances.clear()
+	monkeypatch.setattr(sup_mod, "SupervisedListener", _FakeSupervised)
+	received: list[str] = []
+
+	async def _handler(cmd, command_id=None):
+		received.append(command_id)
+	await be.start_message_command_listener(_handler)
+	return be, _FakeSupervised.instances[0], received
+
+
+def _aged(minutes, **fields):
+	from datetime import datetime, timedelta, timezone
+	at = datetime.now(timezone.utc) - timedelta(minutes=minutes)
+	return {"conversation_id": "c", "text": "x", "issued_at": at.isoformat(), **fields}
+
+
+@pytest.mark.asyncio
+async def test_a_notification_reply_outlives_the_ordinary_limit(monkeypatch):
+	be, sup, received = await _message_listener(monkeypatch)
+	sup.callback(_Event("put", "/", {
+		"-a": _aged(23 * 60, via="notification"), "-b": _aged(25 * 60, via="notification"), "-c": _aged(11), "-d": _aged(9),
+	}))
+	await asyncio.sleep(0.05)
+	assert received == ["-a", "-d"]
+	notices = [c.args[0] for c in be.send_text.await_args_list]
+	assert ["24 hours" in n for n in notices] == [True, False] and "10 minutes" in notices[1]
+
+
+@pytest.mark.asyncio
+async def test_a_snapshot_is_dispatched_in_the_order_it_was_sent(monkeypatch):
+	_be, sup, received = await _message_listener(monkeypatch)
+	sup.callback(_Event("put", "/", {"-O3": _aged(1), "-O1": _aged(3), "-O2": _aged(2)}))
+	await asyncio.sleep(0.05)
+	assert received == ["-O1", "-O2", "-O3"]

@@ -462,8 +462,10 @@ export const PENDING_SEND_STATUS = {
 	notDelivered: 'Not delivered',
 };
 
+// A reply John gave to a phone notification waits in the same queue, but the
+// phone accounts for it; it is not one of the composer's sends.
 function isQueuedMessage(cmd) {
-	return !!cmd && typeof cmd.conversation_id === 'string' && typeof cmd.text === 'string';
+	return !!cmd && cmd.via !== 'notification' && typeof cmd.conversation_id === 'string' && typeof cmd.text === 'string';
 }
 
 export function commandIdsIn(messages) {

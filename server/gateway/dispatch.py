@@ -23,6 +23,53 @@ class _DispatchResponsesBackend(ResponsePoller, MessageWriter, ConversationStore
 	"""Backend surface used by dispatch_responses."""
 
 
+def write_answer_row(backend, logger, conversation_id: str, text: str, attached: str | None) -> asyncio.Task:
+	"""Add John's answer to the history as a message of its own, so it shows up
+	in-line in the app. attached_to_msg_id links it back to the question; the
+	client uses it to splice the reply under its question and to derive the
+	question's RESPONDED badge."""
+	from server.gateway.handlers import _append_session_log
+
+	async def _write():
+		try:
+			await backend.write_conversation_message(conversation_id, "John", "human", text, attached_to_msg_id=attached)
+			await logger.notify_sent(conversation_id, f"Reply: {text}")
+			await _append_session_log(logger.log_path, conversation_id, "←", text, logger)
+		except Exception as exc:
+			await logger.surface_error(f"history_write_failed: {exc}")
+	return _spawn_bg(_write(), label=f"history_write:{conversation_id}")
+
+
+async def resolve_open_question(
+	registry, backend, logger, session_registry, conversation_id: str, request_id: str, text: str,
+	*, shown: str | None = None, slot: str | None = None, wait_for_row: bool = False,
+) -> bool:
+	"""Answer an open question, live, parked or background. False if there is
+	none under request_id. shown is what the conversation shows as John's words
+	when the agent is told more than that. wait_for_row returns only once that
+	is written, so that what he said next cannot land above it."""
+	record = registry.find_by_request_id(conversation_id, request_id)
+	if registry.resolve(conversation_id, request_id, text) is None or record is None:
+		return False
+	# Drop the response slot now that resolution is committed. Done here
+	# (rather than only in handlers.ask_human's success path) so the cleanup
+	# runs even when the agent coroutine dies between future-resolve and
+	# post-resolve bookkeeping - common with MCP streamable-HTTP transport,
+	# whose disconnect propagation is not reliable.
+	if slot:
+		_spawn_bg(backend.delete_response_slot(slot), label=f"response_slot_cleanup:{slot}")
+	row = write_answer_row(backend, logger, conversation_id, text if shown is None else shown, record.msg_id)
+	if record.future is None:
+		if record.background:
+			from server.inbound import deliver_background_answer
+			await deliver_background_answer(registry, backend, session_registry, logger, record, text)
+		else:
+			await finish_parked_resolve(backend, session_registry, logger, record, text)
+	if wait_for_row:
+		await row
+	return True
+
+
 async def dispatch_responses(
 	registry: Registry,
 	backend: _DispatchResponsesBackend,
@@ -31,7 +78,6 @@ async def dispatch_responses(
 	session_registry=None,
 	approvals=None,
 ) -> None:
-	from server.gateway.handlers import _append_session_log
 	while True:
 		try:
 			async for response in backend.poll_responses():
@@ -45,9 +91,10 @@ async def dispatch_responses(
 						await approvals.answer(conversation_id, response.request_id, response.text, response.slot)
 						continue
 					if conversation_id and response.request_id:
-						record = registry.find_by_request_id(conversation_id, response.request_id)
-						req_id = registry.resolve(conversation_id, response.request_id, response.text)
-						if req_id is None:
+						if not await resolve_open_question(
+							registry, backend, logger, session_registry, conversation_id, response.request_id, response.text,
+							slot=response.slot,
+						):
 							# No live pending for this correlation. Distinguish a
 							# benign replay of an answer we already delivered/ended
 							# (the answers-listener reconnect snapshot can re-enqueue
@@ -74,40 +121,6 @@ async def dispatch_responses(
 									await logger.surface_error(
 										f"delete_stale_response_failed: slot={response.slot} {exc}"
 									)
-						elif record is not None:
-							# Drop the response slot now that resolution is committed.
-							# Done here (rather than only in handlers.ask_human's
-							# success path) so the cleanup runs even when the agent
-							# coroutine dies between future-resolve and post-resolve
-							# bookkeeping — common with MCP streamable-HTTP transport,
-							# whose disconnect propagation is not reliable.
-							if response.slot:
-								_spawn_bg(
-									backend.delete_response_slot(response.slot),
-									label=f"response_slot_cleanup:{response.slot}",
-								)
-							# Add a NEW message to the history so it shows up in-line in the app.
-							# The attached_to_msg_id field links it back to the question; the client
-							# uses this to splice the reply directly under its question and to derive
-							# the answered-state for the question's RESPONDED badge.
-							attached = record.msg_id
-							async def _write_history(cid=conversation_id, txt=response.text, attached=attached):
-								try:
-									await backend.write_conversation_message(
-										cid, "John", "human", txt,
-										attached_to_msg_id=attached,
-									)
-									await logger.notify_sent(cid, f"Reply: {txt}")
-									await _append_session_log(logger.log_path, cid, "←", txt, logger)
-								except Exception as exc:
-									await logger.surface_error(f"history_write_failed: {exc}")
-							_spawn_bg(_write_history(), label=f"history_write:{conversation_id}")
-							if record.future is None:
-								if record.background:
-									from server.inbound import deliver_background_answer
-									await deliver_background_answer(registry, backend, session_registry, logger, record, response.text)
-								else:
-									await finish_parked_resolve(backend, session_registry, logger, record, response.text)
 					else:
 						await logger.surface_error(f"legacy_correlation_dropped: {response.correlation}")
 				except asyncio.CancelledError:
@@ -303,16 +316,28 @@ async def dispatch_combine_commands(registry, backend, logger, supervisor, pendi
 		await logger.info("combine_command_listener not wired (backend missing method)")
 
 
-async def dispatch_message_commands(registry, backend, logger, supervisor, session_registry=None):
-	"""Watch /message_commands for free-form phone/Operator messages.
+async def dispatch_message_commands(registry, backend, logger, supervisor, session_registry=None, approvals=None, held=None):
+	"""Watch /message_commands for free-form phone/Operator messages, and for
+	John's replies to notifications (via "notification"), which go to one agent
+	and leave a receipt (server/notification_replies.py).
 
 	command shape: {"conversation_id": "<conv-id>", "text": "...", "issued_at": "<ISO-8601>"}
 	Freshness gating, delete-after-handler, and at-least-once redelivery dedup
 	all come from the shared _start_command_listener."""
 	from server.inbound import deliver_human_message
+	from server.notification_replies import handle_notification_reply
+	reply_locks: dict[str, asyncio.Lock] = {}
 
 	async def _handle(cmd: dict, command_id: str | None = None, ack=None):
 		try:
+			if cmd.get("via") == "notification":
+				async with reply_locks.setdefault(str(cmd.get("conversation_id")), asyncio.Lock()):
+					await handle_notification_reply(
+						cmd, command_id, registry=registry, backend=backend, session_registry=session_registry,
+						approvals=approvals, held=held, logger=logger,
+					)
+				supervisor.record_success()
+				return
 			conversation_id = cmd.get("conversation_id")
 			text = cmd.get("text")
 			if not conversation_id or not isinstance(text, str) or not text.strip():
@@ -1060,6 +1085,20 @@ async def _prune_pr_results_once(backend, *, now_ts=None) -> list[str]:
 	return stale
 
 
+async def _prune_reply_results_once(backend, *, now_ts=None) -> list[str]:
+	"""Delete the receipts of replies once they are 48 hours old: the phone
+	deletes each as it reads it, and gives a reply up after a day."""
+	now = now_ts if now_ts is not None else time.time()
+	stale = []
+	for result_id, entry in (await backend.list_reply_results()).items():
+		epoch = _parse_iso_to_epoch(entry.get("at")) if isinstance(entry, dict) else None
+		if epoch is None or now - epoch > 48 * 3600:
+			stale.append(result_id)
+	if stale:
+		await backend.delete_reply_results(stale)
+	return stale
+
+
 async def dispatch_conversation_sweep(
 	registry, backend, logger, supervisor, *,
 	retention_hours, admin_retention_hours, interval: float = 3600.0, idle_end_days: int = 0,
@@ -1125,8 +1164,10 @@ async def dispatch_conversation_sweep(
 			ok = False
 			await supervisor.record_crash(exc)
 		try:
-			if held is not None and (dropped := await held.prune(datetime.now(timezone.utc))):
-				await logger.info(f"held_replies_pruned: {dropped}")
+			if held is not None:
+				if dropped := await held.prune(datetime.now(timezone.utc)):
+					await logger.info(f"held_replies_pruned: {dropped}")
+				await _prune_reply_results_once(backend)
 		except asyncio.CancelledError:
 			raise
 		except Exception as exc:

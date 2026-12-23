@@ -378,6 +378,13 @@ test('derivePendingSends: an unparseable issued_at is notPickedUp and never expi
 	assert.equal(future[0].state, 'sending');
 });
 
+test('a reply from a notification is not a composer send', () => {
+	const queued = { k: { ...cmdAt('c1', 'x', T0), via: 'notification' } };
+	assert.deepEqual(pending({ queued }), []);
+	assert.deepEqual(updateSeenSends({}, queued, T0, 'c1', new Set()), {});
+	assert.equal(pendingSendsNeedTick('c1', queued, {}), false);
+});
+
 test('derivePendingSends: a command whose row already landed shows nothing while still queued', () => {
 	const rows = pending({
 		queued: { k1: cmdAt('c1', 'hello', T0 - 1000) },

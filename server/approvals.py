@@ -226,9 +226,9 @@ class ApprovalRegistry:
 		)
 		return True
 
-	async def answer(self, conversation_id: str, card_id: str, text: str, slot: str | None) -> None:
-		"""John's reply to a card (dispatch_responses' branch) decides its
-		approval. A reply to a card that has already ended is a benign replay."""
+	async def answer(self, conversation_id: str, card_id: str, text: str, slot: str | None) -> bool:
+		"""John's reply to a card decides its approval. A reply to a card that has
+		already ended decides nothing and is a benign replay; False says so."""
 		if slot:
 			_spawn_bg(self._backend.delete_response_slot(slot), label=f"approval_slot_cleanup:{slot}")
 		approval = self._by_card.get(card_id)
@@ -236,7 +236,7 @@ class ApprovalRegistry:
 			await self._logger.info(
 				f"approval_replay_ignored: conversation_id={conversation_id} card_id={card_id}"
 			)
-			return
+			return False
 		msg_id = approval.msg_id
 		async with self._cards:
 			# The wait for the lock can outlast the card or the approval.
@@ -250,13 +250,13 @@ class ApprovalRegistry:
 			await self._logger.info(
 				f"approval_replay_ignored: conversation_id={conversation_id} card_id={card_id}"
 			)
-			return
+			return False
 		_spawn_bg(
 			self._backend.remove_pending_question_record(conversation_id, card_id),
 			label=f"approval_record_cleanup:{conversation_id}:{card_id}",
 		)
 		_spawn_bg(self._write_reply(conversation_id, msg_id, text), label=f"approval_reply:{conversation_id}")
-		await self.close(approval, Outcome("decided", decision=decide_reply(text), reason="phone"))
+		return await self.close(approval, Outcome("decided", decision=decide_reply(text), reason="phone"))
 
 	async def settle_from_terminal(
 		self, cli_session_id: str, *, agent_id: str | None, tool: str, tool_input: object, decision: str, source: str,
