@@ -199,7 +199,7 @@ function triageNext(auto, rules, c) {
 		if (handing != null) return 'The ticket that waits is being handed to a new session.'
 		return (everywhere[at] ?? []).find(s => s.sessionId === id)?.status === 'busy' ? "The ticket's session is busy." : null
 	}
-	const times = rows.map(p => p.waiting_since + auto.QUIET_MS)
+	const times = rows.map(p => p.waiting_since + auto.TRIAGE_QUIET_MS)
 	const at = firstTime(times, nowMs, t => candidates(t).some(k => why(k) === null))
 	if (at !== null) return atTime(at, nowMs)
 	const [first] = candidates(Math.max(nowMs, ...times.filter(Number.isFinite)))

@@ -118,7 +118,7 @@ One line for reviews and one for triage. The first of these that applies:
 | Something in the open pane holds it | A review is running, a question waits on your reply, a reload is needed, the shared store is not set up | A round is already at work, since one triage runs at a time |
 | A usage limit holds it | Held until the time it frees, and which window; or that there is no reading | The same, by triage's own limits |
 | Something is ready | "At the pane's next look, within 5 minutes" | The same |
-| Something waits, but has not been quiet for 10 minutes | The earliest time one of them will have been | The same |
+| Something waits, but has not been quiet for long enough | The earliest time one of them will have been quiet for 10 minutes | The same, for 5 minutes |
 | Something waits, but cannot start | Jira could not read the ticket | The ticket's session is busy, being handed off, or recorded in the other environment |
 | Nothing waits | Nothing waiting | Nothing waiting |
 
@@ -142,7 +142,7 @@ One line for reviews and one for triage. The first of these that applies:
 
 - **Reading.** The usage readings, the settings and the people list are read with each cycle of the lists. Opening the page, or pulling it down, asks for those three alone, about 2 s. The bridge also watches the settings file, so a switch changed at the desk shows on the phone within seconds.
 - **Each read fails alone.** A people list that cannot be read keeps its last rows and says so. A settings file that is there but cannot be read shows its error and turns the controls off. It is never drawn as "off".
-- **cerebro's constants.** The bundle's check takes anything that is not a function for missing, and this page needs a few constants (`DEFAULT_AUTO`, `QUIET_MS`). That comes first, or the lists stop loading.
+- **cerebro's constants.** The bundle's check takes anything that is not a function for missing, and this page needs a few constants (`DEFAULT_AUTO`, `QUIET_MS`, `TRIAGE_QUIET_MS`). That comes first, or the lists stop loading.
 - **Writing.** Read the file, apply cerebro's function, write a file beside it and rename it over, as a pane does. Read it again a second later. If the change is not there, apply it once more; if it is still not there, say it did not hold.
 - **The read and the rename come straight after each other,** with nothing awaited between them that is not needed, so the moment in which a pane's own write could be lost is as short as it can be.
 - **Nothing else in the file may change.** The session that runs the mode keeps running it, with its beat as it was, unless the change leaves nothing for it to run: the change is made in that session's name and at that beat's time. A file the bridge cannot read, or of a version it does not know, is never written over. With no file at all, the defaults are where a change starts, as in the pane.

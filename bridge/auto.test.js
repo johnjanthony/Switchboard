@@ -131,9 +131,10 @@ test('a reload the pane needs holds both', opts, () => {
 test('triage: feedback quiet long enough starts at the pane\'s next look, fresher feedback at a time', opts, () => {
 	assert.equal(draw({ raw: waits(7) }).triage.next.kind, 'ready')
 	const w = waits(7)
+	// Triage waits 5 minutes, half of what a review does.
 	w.live.my_work[0].waiting_since = ago(4)
 	const { next } = draw({ raw: w }).triage
-	assert.deepEqual([next.kind, next.at], ['quiet', ago(4) + 10 * MIN])
+	assert.deepEqual([next.kind, next.at], ['quiet', ago(4) + 5 * MIN])
 	assert.equal(draw().triage.next.kind, 'nothing')
 })
 

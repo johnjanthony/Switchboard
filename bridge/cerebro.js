@@ -31,7 +31,7 @@ export const EXPORTS = {
 export const AUTO_EXPORTS = {
 	auto: ['DEFAULT_AUTO', 'QUIET_MS', 'parseAuto', 'autoText', 'withSwitch', 'withLevel', 'withRounds', 'withCushion', 'switchOn', 'reviewsOn', 'sendsOn', 'runnerOf', 'candidates', 'keptShared'],
 	usage: ['CUSHION_MAX', 'parseUsage', 'neededOf', 'leftOf', 'floorEnd'],
-	'auto-triage': ['triageCandidates', 'roundsHold'],
+	'auto-triage': ['TRIAGE_QUIET_MS', 'triageCandidates', 'roundsHold'],
 	'team-box': ['teamLines', 'teamDetail'],
 	queue: ['needsReview'],
 	runner: ['parseRunner', 'rowState'],
