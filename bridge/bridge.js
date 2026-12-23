@@ -1,18 +1,26 @@
-// The bridge's loop: when to read, what to keep when a read fails, what to post to the Switchboard service, and what is new
-// enough to announce. Everything outside itself comes in through `d`, so the tests run it over a fake world.
+// The bridge's loop: when to read, what to keep when a read fails, what to post to the Switchboard service, what is new
+// enough to announce, and the phone's presses, one at a time. Everything outside itself comes in through `d`, so the tests
+// run it over a fake world.
 
 import { createHash } from 'node:crypto'
 
+import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
+import { offeredRounds } from './reads.js'
+import { drawRound, wantedRounds } from './rounds.js'
 
 export const READ_EVERY_MS = 5 * 60_000
 // How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
 const RESEND_AFTER_MS = 30_000
+// How often rounds at work, and presses on their way, are looked at though no folder changed: a stall writes nothing.
+const LOOK_EVERY_MS = 30_000
 
 /**
  * `d`: `load()` cerebro's code as it is on disk now; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
- * `folderTimes()`, which changes when a round or a relayed press does; `getCommands()`, null while the service is not
- * answering; `post(snapshot)`, whether it was taken; `state`, what is remembered across restarts (state.js); `now()`; `log(text)`.
+ * `readWhole(wanted)`, those rounds whole; `readMerges(rules, offered)`; `respondOn()`; `folderTimes()`, which changes when a
+ * round or a relayed press does; `getCommands()`, null while the service is not answering; `post(snapshot)` and
+ * `postResult(id, result)`, whether it was taken; `carryOut(command, context)` and `follow(input, context)` (presses.js,
+ * follow.js); `state`, what is remembered across restarts (state.js); `now()`; `log(text)`.
  */
 export function createBridge(d) {
 	let code = null // cerebro's code as last loaded
@@ -29,16 +37,31 @@ export function createBridge(d) {
 	let times = null
 	let lastReadStart = null
 	let reading = null
-	let wanted = false
+	let asksRead = false
 	let pending = null // a snapshot the service has not taken yet, and the keys to store once it has
 	let last = null
 	let refusedAt = null
 	let instance = null
 	let down = false
 	let saveError = null
+	// The rounds the phone gets, as listed and whole; null until they have been read once.
+	let wanted = null
+	let whole = {}
+	let respondOn = false
+	let lastLook = 0
+	let heard = null // the round events already said; null on a first run
+	let made = []
+	let approved = {}
+	let woken = {}
+	let refused = {}
+	let results = [] // what the service has not taken yet of the presses' outcomes
+	let presses = Promise.resolve()
+	let turn = Promise.resolve()
+	let loading = null
+	let sending = null
 
 	/** The folders' times, or the ones last seen when they cannot be looked at: the next read says what is wrong. */
-	const look = () => d.folderTimes().catch(() => times)
+	const folders = () => d.folderTimes().catch(() => times)
 
 	/** `made` with the lists this run has not read yet, after a restart, filled from the ones made before it. */
 	function withLast(made) {
@@ -58,8 +81,107 @@ export function createBridge(d) {
 		}
 	}
 
+	/** Runs `work` once what was given here before it is done: looks at the rounds never overlap. */
+	function inTurn(work) {
+		const run = turn.then(work)
+		turn = run.catch(() => {})
+		return run
+	}
+
+	/** cerebro's code as it is on disk now; two askers share one load. */
+	function loadCode() {
+		loading ??= d.load().finally(() => { loading = null })
+		return loading
+	}
+
+	/** What a press and its follow-up are judged by. */
+	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [] })
+
+	async function persist() {
+		// What was announced is known here whether or not the file takes it; only a restart would announce it again.
+		try {
+			await d.state.save({ keys, at: keysAt, shown: built, events: heard, made, approved, woken, refused })
+			saveError = null
+		} catch (err) {
+			if (saveError !== err.message) d.log(`the state could not be saved: ${err.message}`)
+			saveError = err.message
+		}
+	}
+
+	/** The rounds as the phone draws them, and what they newly need of the person; null rounds until they were read once. */
+	function drawRounds() {
+		if (code === null || wanted === null) return { drawn: null, events: [], heard }
+		const { rules } = code
+		const c = { relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken }
+		const drawn = Object.fromEntries(wanted.map(listed => {
+			const answer = whole[listed.key] ?? { error: 'it was not read' }
+			try {
+				return [listed.key, drawRound(rules, answer, { ...c, listed })]
+			} catch (err) {
+				d.log(`${listed.key}'s round could not be drawn: ${err.stack ?? err.message}`)
+				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed })]
+			}
+		}))
+		return { drawn, ...roundEvents(rules, { drawn, read: whole, relay: c.relay, seen, made, approved, nowMs: c.nowMs }, heard) }
+	}
+
+	/**
+	 * Reads the rounds and the relay, follows up the presses made here, and makes the snapshot. `fresh`: it follows a read of
+	 * the lists. `quiet`: a snapshot that says nothing new is not sent.
+	 */
+	async function look({ fresh = false, quiet = false } = {}) {
+		lastLook = d.now()
+		const read = await d.readRounds()
+		takeRounds(read)
+		if (read.error === null && code !== null) {
+			const { rules } = code
+			const work = raw?.live?.my_work ?? null
+			seen = rules.noteBeats(seen, read.relay.beats, d.now())
+			const want = wantedRounds(rules, read.rounds, work, d.now())
+			whole = await d.readWhole(want)
+			wanted = want
+			if (want.some(r => r.phase === 'triage-ready')) respondOn = await d.respondOn()
+			// A round sent since the last read of the lists has no merge check yet.
+			const unchecked = work === null ? [] : offeredRounds(read.rounds, work).filter(r => raw.merges[rules.resolveKey(r.key, r.round, r.resolve.report_rev)] === undefined)
+			if (unchecked.length > 0) {
+				const checked = await d.readMerges(rules, unchecked)
+				raw = { ...raw, merges: { ...raw.merges, ...checked } }
+			}
+			if (await followUp(want)) {
+				// Read again: what was read before the follow-up would show, and announce, a round as it no longer stands.
+				const after = await d.readRounds()
+				if (after.error === null) {
+					takeRounds(after)
+					const still = wantedRounds(rules, after.rounds, work, d.now())
+					whole = await d.readWhole(still)
+					wanted = still
+				}
+			}
+		}
+		publish(fresh, quiet)
+	}
+
+	/** Follows up the presses made here; whether that may have changed a round. */
+	async function followUp(want) {
+		const before = JSON.stringify([made, approved, woken, refused])
+		// A press made while this runs adds to these, so what is followed is taken out and what is left of it put back.
+		const following = made
+		const waiting = approved
+		const left = await d.follow({ read: whole, relay: rounds.relay, made: following, approved: waiting }, context())
+		made = [...left.made, ...made.filter(m => !following.includes(m))]
+		approved = { ...left.approved, ...Object.fromEntries(Object.entries(approved).filter(([at]) => !(at in waiting))) }
+		refused = { ...refused, ...left.refused }
+		// Once a round has an owner, that is who works it.
+		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => want.some(r => r.key === key && r.owner == null)))
+		if (JSON.stringify([made, approved, woken, refused]) !== before) await persist()
+		return left.wrote === true
+	}
+
+	/** Why the last triage asked for here was refused, on the line that offers another. */
+	const withRefusals = items => items?.map(i => (i.triage == null ? i : { ...i, triage: { ...i.triage, last: refused[i.triage.key] ?? null } })) ?? null
+
 	/** Makes the snapshot from what is held now. `fresh`: it follows a read, so what newly waits may be announced. */
-	function publish(fresh) {
+	function publish(fresh, quiet = false) {
 		// A post still waiting may hold an announcement nobody has heard: a later snapshot carries it on.
 		let announce = pending?.snapshot.announce ?? null
 		let announceId = pending?.snapshot.announce_id ?? null
@@ -67,7 +189,7 @@ export function createBridge(d) {
 		if (code !== null && raw !== null) {
 			try {
 				const { rules } = code
-				const made = buildLists(rules, raw, rounds, seen, d.now())
+				const made = buildLists(rules, raw, rounds, seen, d.now(), woken)
 				built = withLast(made)
 				seen = made.seen
 				if (fresh && made.moves !== null) {
@@ -83,33 +205,69 @@ export function createBridge(d) {
 				d.log(`cerebro's code could not make the lists: ${err.stack ?? err.message}`)
 			}
 		}
-		last = {
+		const now = drawRounds()
+		const snapshot = {
 			v: 1, cerebro: { commit: code?.commit ?? null, fingerprint: code?.fingerprint ?? null },
 			read_at: built.readAt,
 			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
-			lists: built.lists, all: built.all, hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId,
+			lists: { ...built.lists, mine: withRefusals(built.lists.mine) }, all: { ...built.all, mine: withRefusals(built.all.mine) },
+			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events,
 		}
-		pending = { snapshot: last, keys: next }
+		if (quiet && pending === null && JSON.stringify(snapshot) === JSON.stringify(last)) return
+		last = snapshot
+		pending = { snapshot, keys: next, heard: now.heard }
 	}
 
-	async function send() {
+	/** Sends what waits; a second caller shares the send under way, and the next look sends what came after it. */
+	function send() {
+		sending ??= sendOnce().finally(() => { sending = null })
+		return sending
+	}
+
+	async function sendOnce() {
 		if (pending === null || (refusedAt !== null && d.now() - refusedAt < RESEND_AFTER_MS)) return
 		const sent = pending
 		refusedAt = (await d.post(sent.snapshot)) ? null : d.now()
 		if (refusedAt !== null) return
-		pending = null
+		if (pending === sent) pending = null
 		if (sent.keys !== null) {
 			keys = sent.keys
 			keysAt = d.now()
 		}
-		// What was announced is known here whether or not the file takes it; only a restart would announce it again.
-		try {
-			await d.state.save({ keys, at: keysAt, shown: built })
-			saveError = null
-		} catch (err) {
-			if (saveError !== err.message) d.log(`the state could not be saved: ${err.message}`)
-			saveError = err.message
+		heard = sent.heard
+		await persist()
+	}
+
+	/** Hands over what became of the presses, each until the service has it. */
+	async function sendResults() {
+		for (const result of [...results]) {
+			if (await d.postResult(result.id, { state: result.state, text: result.text })) results = results.filter(r => r !== result)
 		}
+	}
+
+	/** Carries out one thing the phone asked for, and shows the round as it stands after it. */
+	async function press(command) {
+		let result
+		try {
+			code ??= await loadCode()
+		} catch (err) {
+			result = { state: 'failed', text: `cerebro's code could not be read, so nothing was done: ${err.message}` }
+		}
+		result ??= await d.carryOut(command, context())
+		d.log(`${command.action} ${command.args?.key ?? ''}: ${result.state}: ${result.text}`)
+		const { made: request, covered } = result
+		if (request !== undefined) {
+			made = [...made, request]
+			if (request.target !== null) woken = { ...woken, [request.key]: { sessionId: request.target.sessionId, env: request.target.env } }
+			if (request.what === 'triage requested') refused = Object.fromEntries(Object.entries(refused).filter(([key]) => key !== request.key))
+		}
+		if (covered !== undefined) approved = { ...approved, [`${covered.key}#${covered.round}`]: { left: null } }
+		results.push({ id: command.id, state: result.state, text: result.text })
+		await persist()
+		await sendResults()
+		if (code === null) return
+		await inTurn(() => look({ quiet: true }))
+		await send()
 	}
 
 	/** A failed read keeps what the last good one of the same kind answered, so its list stays, marked with the error. */
@@ -119,7 +277,7 @@ export function createBridge(d) {
 		const from = (ok, field) => (ok ? now[field] : raw?.[field] ?? null)
 		const jiraLost = now.errors.jira !== null && Object.keys(now.jira).length === 0
 		raw = {
-			sessions: from(mine, 'sessions'), live: from(mine, 'live'), merges: from(mine, 'merges') ?? {},
+			sessions: from(mine, 'sessions'), live: from(mine, 'live'), merges: from(mine, 'merges') ?? {}, records: from(mine, 'records') ?? {},
 			jira: (mine && !jiraLost ? now.jira : raw?.jira) ?? {},
 			botSessions: from(bot, 'botSessions'), bot: from(bot, 'bot'), errors: now.errors,
 		}
@@ -133,7 +291,7 @@ export function createBridge(d) {
 	async function read() {
 		const before = JSON.stringify(raw?.errors ?? null)
 		try {
-			code = await d.load()
+			code = await loadCode()
 			codeError = null
 		} catch (err) {
 			if (codeError !== err.message) d.log(`cerebro's code did not load: ${err.message}`)
@@ -148,10 +306,10 @@ export function createBridge(d) {
 		})
 		keep(answers, new Date(d.now()).toISOString())
 		if (JSON.stringify(raw.errors) !== before) d.log(`read: ${JSON.stringify(raw.errors)}`)
-		publish(true)
+		await inTurn(() => look({ fresh: true }))
 	}
 
-	/** One look, every two seconds: the phone's requests, a read when one is due, a round that changed, and what is unsent. */
+	/** One look, every two seconds: the phone's requests, a read when one is due, rounds that changed, and what is unsent. */
 	async function tick() {
 		if (!loaded) {
 			loaded = true
@@ -159,6 +317,11 @@ export function createBridge(d) {
 			keys = state?.keys ?? null
 			keysAt = state?.at ?? 0
 			if (state?.shown) built = { ...built, ...state.shown }
+			heard = state?.events ?? null
+			made = state?.made ?? []
+			approved = state?.approved ?? {}
+			woken = state?.woken ?? {}
+			refused = state?.refused ?? {}
 		}
 		const asked = await d.getCommands()
 		if (asked === null) {
@@ -172,17 +335,20 @@ export function createBridge(d) {
 			down = false
 			// Another process answers than last time: it holds no lists yet, and heard any announcement before it stopped.
 			if (instance !== null && asked.instance !== instance && last !== null && pending === null) {
-				pending = { snapshot: { ...last, announce: null, announce_id: null }, keys: null }
+				pending = { snapshot: { ...last, announce: null, announce_id: null, events: [] }, keys: null, heard }
 			}
 			instance = asked.instance
 			// A read already out answers a request made while it runs.
-			if (reading === null && asked.commands.some(c => c.action === 'refresh')) wanted = true
+			if (reading === null && asked.commands.some(c => c.action === 'refresh')) asksRead = true
+			for (const command of asked.commands.filter(c => c.action !== 'refresh')) {
+				presses = presses.then(() => press(command)).catch(err => d.log(`a press failed: ${err.stack ?? err.message}`))
+			}
 		}
 		const now = d.now()
-		if (reading === null && (wanted || lastReadStart === null || now - lastReadStart >= READ_EVERY_MS)) {
-			wanted = false
+		if (reading === null && (asksRead || lastReadStart === null || now - lastReadStart >= READ_EVERY_MS)) {
+			asksRead = false
 			lastReadStart = now
-			times = await look()
+			times = await folders()
 			reading = read()
 				.catch(err => d.log(`a read failed: ${err.stack ?? err.message}`))
 				.then(send)
@@ -190,14 +356,24 @@ export function createBridge(d) {
 				.finally(() => { reading = null })
 			return
 		}
-		const changed = await look()
-		if (changed !== times && reading === null) {
+		const changed = await folders()
+		const working = made.length > 0 || (wanted ?? []).some(r => r.at_work)
+		if (changed !== times || (working && now - lastLook >= LOOK_EVERY_MS)) {
 			times = changed
-			takeRounds(await d.readRounds())
-			publish(false)
+			await inTurn(() => look({ quiet: true }))
 		}
-		if (!down && reading === null) await send()
+		if (down) return
+		await sendResults()
+		await send()
 	}
 
-	return { tick, settled: () => reading ?? Promise.resolve() }
+	/** Once nothing is under way, for the tests. */
+	async function settled() {
+		await reading
+		await presses
+		await turn
+		await sending
+	}
+
+	return { tick, settled }
 }

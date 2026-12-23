@@ -1,5 +1,6 @@
-// The PR bridge: runs as the person, reads cerebro's pull request lists and hands them to the Switchboard service, which
-// has neither their credentials nor their files. Started at logon by scripts/register-pr-bridge-task.ps1.
+// The PR bridge: runs as the person, reads cerebro's pull request lists and respond rounds for the Switchboard service, which
+// has neither their credentials nor their files, and carries out what the phone asks of a round. Started at logon by
+// scripts/register-pr-bridge-task.ps1.
 
 import { execFile } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync, renameSync, statSync } from 'node:fs'
@@ -11,7 +12,10 @@ import { promisify } from 'node:util'
 
 import { createBridge } from './bridge.js'
 import { cerebroRoot, loadRules, runTool } from './cerebro.js'
-import { readAll, readRounds } from './reads.js'
+import { follow } from './follow.js'
+import { carryOut } from './presses.js'
+import { readAll, readMerges, readRounds } from './reads.js'
+import { createRoundReader } from './rounds.js'
 import { loadState, saveState } from './state.js'
 
 const TICK_MS = 2000
@@ -83,9 +87,29 @@ async function post(snapshot) {
 	}
 }
 
+/** Whether the service took it, or no longer knows the press: one that restarted meanwhile has nobody to tell. */
+async function postResult(id, result) {
+	try {
+		const answer = await fetch(`${base}/pr/commands/${encodeURIComponent(id)}/result`, {
+			method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(result), signal: AbortSignal.timeout(POST_TIMEOUT_MS),
+		})
+		if (!answer.ok && answer.status !== 404) log(`the service refused a result: ${answer.status}`)
+		return answer.ok || answer.status === 404
+	} catch {
+		return false
+	}
+}
+
+const reader = createRoundReader(run)
+const respondOn = async () => (await run('triage-store-tool/triage_store_tool.py', ['respond-switch', '--format', 'json'])).json?.on === true
+// What a press and its follow-up work through.
+const hands = context => ({ ...context, run, now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), log })
+
 const bridge = createBridge({
-	load, folderTimes, getCommands, post, log, now: Date.now,
+	load, folderTimes, getCommands, post, postResult, log, now: Date.now,
 	readAll: (rules, rounds, now) => readAll(run, rules, rounds, now), readRounds: () => readRounds(run),
+	readWhole: reader.read, readMerges: (rules, offered) => readMerges(run, rules, offered), respondOn,
+	carryOut: (command, context) => carryOut(command, hands(context)), follow: (input, context) => follow(input, hands(context)),
 	state: { load: () => loadState(statePath, log), save: state => saveState(statePath, state) },
 })
 

@@ -48,7 +48,7 @@ export async function readAll(run, rules, rounds, nowMs) {
 	let records = {}
 	if (live !== null) {
 		const work = live.my_work ?? []
-		const [tickets, checked, sessions] = await Promise.all([readTickets(run, rules, live, nowMs), readMerges(run, rules, rounds, work), readRecords(run, rules, work)])
+		const [tickets, checked, sessions] = await Promise.all([readTickets(run, rules, live, nowMs), readMerges(run, rules, offeredRounds(rounds, work)), readRecords(run, rules, work)])
 		live = tickets.live
 		jira = tickets.jira
 		errors.jira = tickets.error
@@ -86,10 +86,14 @@ async function readTickets(run, rules, live, nowMs) {
 	return { live: { ...live, open: add('open'), closed: add('closed'), missing: add('missing'), errors: add('errors') }, jira, error }
 }
 
-/** Whether each sent round that offers resolve on open PRs of yours could merge now, by cerebro's resolve key. */
-async function readMerges(run, rules, rounds, myWork) {
+/** The sent rounds that offer resolve, every pull request of which is open and yours. */
+export function offeredRounds(rounds, myWork) {
 	const open = new Set(myWork.map(idOf))
-	const offered = (rounds ?? []).filter(r => r.phase === 'sent' && r.resolve?.offered === true && r.resolve.prs.every(p => open.has(p.pr)))
+	return (rounds ?? []).filter(r => r.phase === 'sent' && r.resolve?.offered === true && r.resolve.prs.every(p => open.has(p.pr)))
+}
+
+/** Whether each of the rounds given (offeredRounds) could merge now, by cerebro's resolve key. */
+export async function readMerges(run, rules, offered) {
 	const checked = await Promise.all(offered.map(async r => [rules.resolveKey(r.key, r.round, r.resolve.report_rev), await mergeable(run, rules, r.resolve.prs)]))
 	return Object.fromEntries(checked)
 }

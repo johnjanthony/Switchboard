@@ -72,7 +72,22 @@ export async function carryOut(command, d) {
 	}
 }
 
-function helpers(d) {
+/**
+ * Sends replies an approval on the phone covered, with nobody pressing: the store takes it only while it finds nothing in
+ * them the triage did not show. Answers `{ text }`, and `made` when the session was told. Never rejects.
+ */
+export async function sendCovered(key, pins, d) {
+	const h = helpers(d)
+	try {
+		if (await h.press(key, 'send', pins, ['--by', 'auto']) === null) return { text: 'already sent' }
+		return await h.wake(key, 'send pressed', 'Sent.', { manual: false })
+	} catch (err) {
+		return { text: err.message }
+	}
+}
+
+/** The store and the relay as the presses use them, over `d` (see carryOut). */
+export function helpers(d) {
 	const { rules } = d
 	/** Runs a tool; a busy store is tried once more. A refusal or a failure ends the action with the tool's own words. */
 	async function tool(name, args, options) {

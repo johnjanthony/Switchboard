@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 
 import { READ_EVERY_MS, createBridge } from './bridge.js'
-import { BOT, NOW, answer, queuePr, relay, round, workPr } from './fixtures.js'
+import { BOT, NOW, answer, queuePr, relay, request, round, whole, workPr } from './fixtures.js'
 import { rules, skip } from './real-rules.js'
 import { loadState, saveState } from './state.js'
 
@@ -19,12 +19,19 @@ const raw = (over = {}) => ({
 function world(over = {}) {
 	const w = {
 		now: NOW, raw: raw(), rounds: { rounds: [], relay: relay(), error: null }, times: 'a', instance: 's1', commands: [], up: true,
-		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1' }, gate: null, taken: true, tries: 0, sent: [], ...over,
+		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1' }, gate: null, taken: true, tries: 0, sent: [],
+		whole: {}, carried: [], results: [], resultsTaken: true, checks: [], respond: false, carry: async () => ({ state: 'done', text: 'Recorded.' }), follow: async i => ({ made: i.made, approved: i.approved, refused: {} }), ...over,
 	}
 	w.make = () => createBridge({
 		load: async () => { if (w.loaded instanceof Error) throw w.loaded; return w.loaded },
 		readAll: async () => { w.reads++; await w.gate; if (w.raw instanceof Error) throw w.raw; return structuredClone(w.raw) },
 		readRounds: async () => structuredClone(w.rounds),
+		readWhole: async wanted => Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })])),
+		readMerges: async (_rules, rounds) => { w.checks.push(rounds.map(r => r.key)); return Object.fromEntries(rounds.map(r => [`${r.key}#${r.round}#${r.resolve.report_rev}`, { ok: true }])) },
+		respondOn: async () => w.respond,
+		carryOut: async (command, context) => { w.carried.push([command.id, context]); return w.carry(command) },
+		follow: async (input, context) => w.follow(input, context),
+		postResult: async (id, result) => { if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
 		folderTimes: async () => { if (w.times instanceof Error) throw w.times; return w.times },
 		getCommands: async () => (w.up ? { instance: w.instance, commands: w.commands.splice(0) } : null),
 		post: async s => {
@@ -325,4 +332,261 @@ test('the state file round-trips, and a missing or broken one is a first run', a
 	assert.equal(JSON.parse(await readFile(path, 'utf8')).v, 1)
 	await writeFile(path, '{"v":1,"ke')
 	assert.equal(await loadState(path), null)
+})
+
+const command = (id, action = 'approve') => ({ id, action, args: { key: 'DM-7' }, issued_at: new Date(NOW).toISOString() })
+const ready = (over = {}) => ({ rounds: [round('DM-7', 'triage-ready', over)], relay: relay(), error: null })
+
+test('commands run one at a time, in order, and each result reaches the service', opts, async () => {
+	const w = world()
+	await w.step()
+	const running = []
+	let most = 0
+	w.carry = async c => {
+		running.push(c.id)
+		most = Math.max(most, running.length)
+		await new Promise(r => setImmediate(r))
+		running.pop()
+		return { state: 'done', text: c.id }
+	}
+	w.commands = [command('c1'), command('c2'), command('c3')]
+	await w.step()
+	assert.deepEqual([w.carried.map(c => c[0]), most, w.results.map(r => r[0])], [['c1', 'c2', 'c3'], 1, ['c1', 'c2', 'c3']])
+	assert.deepEqual(w.results[0][1], { state: 'done', text: 'c1' })
+})
+
+test('a command runs while a list read is out, and the polls go on while a command runs', opts, async () => {
+	const w = world()
+	await w.step()
+	let open
+	w.gate = new Promise(r => { open = r })
+	w.commands = [{ action: 'refresh' }]
+	await w.bridge.tick()
+	w.commands = [command('c1')]
+	await w.bridge.tick()
+	await new Promise(r => setTimeout(r, 20))
+	assert.deepEqual([w.carried.length, w.results.length], [1, 1])
+	open()
+	await w.bridge.settled()
+	let done
+	w.carry = () => new Promise(r => { done = () => r({ state: 'done', text: 'x' }) })
+	w.commands = [command('c2')]
+	await w.bridge.tick()
+	w.commands = [command('c3')]
+	await w.bridge.tick()
+	assert.deepEqual([w.commands.length, w.carried.length], [0, 2])
+	w.carry = async () => ({ state: 'done', text: 'x' })
+	done()
+	await w.bridge.settled()
+	assert.equal(w.carried.length, 3)
+})
+
+test('a result the service did not take is sent again, and the press is not repeated', opts, async () => {
+	const w = world({ resultsTaken: false })
+	await w.step()
+	w.commands = [command('c1')]
+	await w.step()
+	assert.deepEqual([w.carried.length, w.results.length], [1, 0])
+	w.resultsTaken = true
+	await w.step()
+	await w.step()
+	assert.deepEqual([w.carried.length, w.results.length], [1, 1])
+})
+
+test('a command before the first read loads cerebro\'s code itself, and says so when it cannot', opts, async () => {
+	const w = world({ commands: [command('c1')], loaded: new Error('cerebro was not found') })
+	await w.step()
+	assert.deepEqual([w.carried.length, w.results[0][1]], [0, { state: 'failed', text: "cerebro's code could not be read, so nothing was done: cerebro was not found" }])
+})
+
+test('the rounds go out whole right after a press, with no Bitbucket read', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].phase, w.last().rounds['DM-7'].press.which], ['triage-ready', 'approve'])
+	w.carry = async () => {
+		w.rounds = { rounds: [round('DM-7', 'approved')], relay: relay(), error: null }
+		return { state: 'done', text: 'Approved.' }
+	}
+	w.commands = [command('c1')]
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].phase, w.reads], ['approved', 1])
+})
+
+test('a round change while the lists are being read still goes out', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	let open
+	w.gate = new Promise(r => { open = r })
+	w.commands = [{ action: 'refresh' }]
+	await w.bridge.tick()
+	w.rounds = { rounds: [round('DM-7', 'fixing')], relay: relay(), error: null }
+	w.times = 'b'
+	await w.bridge.tick()
+	await new Promise(r => setTimeout(r, 20))
+	assert.equal(w.last().rounds['DM-7'].phase, 'fixing')
+	open()
+	await w.bridge.settled()
+})
+
+test('rounds that could not be read keep the last ones, and none read yet is told from none', opts, async () => {
+	const w = world({ rounds: { rounds: null, relay: null, error: 'locked' } })
+	await w.step()
+	assert.equal(w.last().rounds, null)
+	w.rounds = ready()
+	w.times = 'b'
+	await w.step()
+	w.rounds = { rounds: null, relay: null, error: 'locked' }
+	w.times = 'c'
+	await w.step()
+	assert.deepEqual([Object.keys(w.last().rounds), w.last().errors.rounds], [['DM-7'], 'locked'])
+	w.rounds = { rounds: [], relay: relay(), error: null }
+	w.times = 'd'
+	await w.step()
+	assert.deepEqual(w.last().rounds, {})
+})
+
+test('a round newly sent that offers resolve gets its merge check at once, and once', opts, async () => {
+	const w = world({ raw: raw({ live: answer({ my_work: [workPr(7, { waiting_on: 'reviewers' })] }) }) })
+	await w.step()
+	const resolve = { offered: true, prs: [{ pr: 'DM/rpdmx/7', target: 'next-gen' }], report_rev: 2 }
+	w.rounds = { rounds: [round('DM-7', 'sent', { resolve })], relay: relay(), error: null }
+	w.times = 'b'
+	await w.step()
+	assert.match(w.last().lists.mine[0].status, /^can merge/)
+	w.times = 'c'
+	await w.step()
+	assert.deepEqual([w.checks, w.reads], [[['DM-7']], 1])
+})
+
+test('what a round needs goes out after a round change; pull request moves still do not', opts, async () => {
+	const w = world()
+	await w.step()
+	assert.deepEqual(w.last().events, [])
+	w.raw = two()
+	w.rounds = ready()
+	w.times = 'b'
+	await w.step()
+	assert.deepEqual([w.last().events, w.last().announce], [[{ id: 'triage:DM-7#1', key: 'DM-7', text: 'DM-7: the triage is ready' }], null])
+	w.times = 'c'
+	await w.step()
+	assert.deepEqual(w.last().events, [])
+})
+
+test('an event is said until the service has it, then never again, by a restarted bridge either', opts, async () => {
+	const w = world()
+	await w.step()
+	w.rounds = ready()
+	w.times = 'b'
+	w.taken = false
+	await w.step()
+	w.times = 'c'
+	await w.step()
+	w.taken = true
+	await w.step(31_000)
+	assert.deepEqual([w.last().events.length, w.stored.events], [1, ['triage:DM-7#1']])
+	w.bridge = w.make()
+	await w.step()
+	assert.deepEqual(w.last().events, [])
+})
+
+test('a request the bridge left is followed, across a restart, and its session is who a requested round is judged by', opts, async () => {
+	const w = world()
+	await w.step()
+	const made = { key: 'DM-7', id: 'req-1', env: 'WSL', what: 'triage requested', round: 1, target: { sessionId: 'owner-1', env: 'WSL', cwd: '/x' } }
+	const busy = { ...relay(), requests: [request('DM-7', { phase: 'requested', what: 'triage requested' })] }
+	busy.live.WSL[0].status = 'busy'
+	w.carry = async () => {
+		w.rounds = { rounds: [round('DM-7', 'requested', { owner: null, at_work: true, updated_at: '2026-12-22T17:50:00Z' })], relay: busy, error: null }
+		const r = whole('DM-7', 'requested', { owner: null, rows: [], updated_at: '2026-12-22T17:50:00Z' })
+		w.whole = { 'DM-7': { round: { ...r, view: { ...r.view, rows: [], at_work: true } } } }
+		return { state: 'done', text: 'x', made, covered: { key: 'DM-7', round: 1 } }
+	}
+	w.commands = [command('c1', 'triage')]
+	const followed = []
+	w.follow = async i => { followed.push(structuredClone(i)); return { made: i.made, approved: i.approved, refused: {} } }
+	await w.step()
+	assert.deepEqual([followed.at(-1).made, followed.at(-1).approved], [[made], { 'DM-7#1': { left: null } }])
+	assert.equal(w.last().rounds['DM-7'].stuck, null)
+	w.bridge = w.make()
+	await w.step()
+	assert.deepEqual([followed.at(-1).made, w.last().rounds['DM-7'].stuck], [[made], null])
+})
+
+test('why a triage was refused stays on its line until another is started', opts, async () => {
+	const w = world()
+	await w.step()
+	assert.equal(w.last().lists.mine[0].triage.last, null)
+	w.follow = async i => ({ ...i, refused: { 'DM-7': 'No checkout there.' } })
+	w.times = 'b'
+	await w.step()
+	w.follow = async i => ({ ...i, refused: {} })
+	w.times = 'c'
+	await w.step()
+	assert.equal(w.last().lists.mine[0].triage.last, 'No checkout there.')
+	w.carry = async () => ({ state: 'done', text: 'x', made: { key: 'DM-7', id: 'r', env: 'WSL', what: 'triage requested', round: 1, target: null } })
+	w.commands = [command('c1', 'triage')]
+	await w.step()
+	assert.equal(w.last().lists.mine[0].triage.last, null)
+})
+
+test('a round at work is looked at every half minute, so a stall shows though nothing was written', opts, async () => {
+	const w = world({ rounds: { rounds: [round('DM-7', 'fixing', { at_work: true, updated_at: new Date(NOW).toISOString() })], relay: relay(), error: null } })
+	const r = whole('DM-7', 'fixing', { updated_at: new Date(NOW).toISOString() })
+	w.whole = { 'DM-7': { round: { ...r, view: { ...r.view, at_work: true } } } }
+	await w.step()
+	const before = w.posted.length
+	assert.equal(w.last().rounds['DM-7'].stuck, null)
+	for (let i = 0; i < 30; i++) await w.step()
+	assert.equal(w.posted.length, before, 'nothing is posted while nothing changed')
+	for (let i = 0; i < 50; i++) await w.step()
+	assert.equal(w.last().rounds['DM-7'].stuck, 'stalled')
+	assert.equal(w.reads, 1)
+})
+
+test('an approval is drawn as sending the replies while Respond is on', opts, async () => {
+	const w = world({ rounds: ready(), respond: true })
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].press.covers_send, true)
+})
+
+test('a snapshot that arrived while another was being sent is not lost', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	w.rounds = { rounds: [round('DM-7', 'fixing')], relay: relay(), error: null }
+	w.times = 'b'
+	const first = w.bridge.tick()
+	w.rounds = { rounds: [round('DM-7', 'replies-ready')], relay: relay(), error: null }
+	w.commands = [command('c1')]
+	await Promise.all([first, w.bridge.tick()])
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].phase, 'replies-ready')
+})
+
+test('a press before the lists were ever read still shows its round', opts, async () => {
+	let open
+	const w = world({ gate: new Promise(r => { open = r }) })
+	const resolve = { offered: true, prs: [], report_rev: 2 }
+	w.rounds = { rounds: [round('DM-7', 'triage-ready'), round('DM-8', 'sent', { resolve })], relay: relay(), error: null }
+	w.commands = [command('c1')]
+	await w.bridge.tick()
+	await new Promise(r => setTimeout(r, 30))
+	assert.deepEqual([w.results.length, Object.keys(w.last()?.rounds ?? {})], [1, ['DM-7', 'DM-8']])
+	assert.deepEqual([w.last().lists.mine, w.last().read_at.mine, w.logged.filter(l => /failed/.test(l))], [null, null, []])
+	open()
+	await w.bridge.settled()
+})
+
+test('replies that just went by themselves are shown as sent, not announced as waiting', opts, async () => {
+	const batch = { threads: [], resets: [], tickets: [], top_comment: null }
+	const w = world({ stored: { keys: [], at: 1, shown: null, events: [], approved: { 'DM-7#1': { left: null } } } })
+	w.rounds = { rounds: [round('DM-7', 'replies-ready')], relay: relay(), error: null }
+	w.whole = { 'DM-7': { round: whole('DM-7', 'replies-ready', { batch, batch_at: 't1' }) } }
+	w.follow = async i => {
+		if (i.approved['DM-7#1']?.left !== null) return { ...i, refused: {}, wrote: false }
+		w.rounds = { rounds: [round('DM-7', 'sending')], relay: relay(), error: null }
+		w.whole = { 'DM-7': { round: whole('DM-7', 'sending', { batch, batch_at: 't1' }) } }
+		return { made: i.made, approved: { 'DM-7#1': { left: 't1' } }, refused: {}, wrote: true }
+	}
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].phase, w.last().events], ['sending', []])
 })

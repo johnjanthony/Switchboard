@@ -1,5 +1,7 @@
 // What the bridge remembers across its own restarts: `keys`, what was already waiting on the person; `at`, when that was
-// last announced or found unchanged; `shown`, the last lists it made, for a start that cannot read.
+// last announced or found unchanged; `shown`, the last lists it made, for a start that cannot read; `events`, what was said of
+// the rounds; and of the presses made here: `made`, their relay requests; `approved`, the approvals that cover the send;
+// `woken`, the session each round was last sent to; `refused`, why a triage was.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
@@ -13,8 +15,8 @@ export async function loadState(path, log = () => {}) {
 		return null
 	}
 	try {
-		const { v, keys, at, shown } = JSON.parse(text)
-		if (v === 1 && (keys === null || Array.isArray(keys))) return { keys, at, shown }
+		const { v, ...state } = JSON.parse(text)
+		if (v === 1 && (state.keys === null || Array.isArray(state.keys))) return state
 	} catch { /* said below */ }
 	log(`the state file ${path} could not be used, so nothing is announced on this run's first read`)
 	return null
