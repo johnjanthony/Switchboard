@@ -1,0 +1,120 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { BOT, NOW, answer, queuePr, relay, round, session, workPr } from './fixtures.js'
+import { buildLists } from './lists.js'
+import { rules, skip } from './real-rules.js'
+
+const opts = { skip }
+const raw = (over = {}) => ({
+	sessions: [], botSessions: [], live: answer(), bot: answer({ me: BOT }), jira: {}, merges: {},
+	errors: { mine: null, bot: null, jira: null }, ...over,
+})
+const build = (over, rounds = []) => buildLists(rules, raw(over), { rounds, relay: relay(), error: null }, {}, NOW)
+const offered = round('DM-7', 'sent', { resolve: { offered: true, prs: [{ pr: 'DM/rpdmx/7', target: 'next-gen' }], report_rev: 2 } })
+const waiting = workPr(7, { waiting_on: 'reviewers', waiting_actor: 'Jo Doe' })
+
+test('a triage that is ready is yours', opts, () => {
+	const { lists, waiting: count } = build({ live: answer({ my_work: [workPr(7)] }) }, [round('DM-7', 'triage-ready')])
+	assert.equal(lists.mine.length, 1)
+	assert.match(lists.mine[0].status, /^triage ready/)
+	assert.deepEqual([lists.mine[0].yours, lists.mine[0].round_key, count], [true, 'DM-7', 1])
+})
+
+test('a sent round can merge only once its check passed', opts, () => {
+	const live = answer({ my_work: [waiting] })
+	assert.match(build({ live, merges: { 'DM-7#1#2': { ok: true } } }, [offered]).lists.mine[0].status, /^can merge/)
+	const held = build({ live, merges: { 'DM-7#1#2': { ok: false, why: 'x' } } }, [offered]).lists.mine[0]
+	assert.match(held.status, /^waiting on reviewers/)
+	assert.equal(held.yours, false)
+})
+
+test('a round at work is an activity and not yours', opts, () => {
+	const [item] = build({ live: answer({ my_work: [workPr(7)] }) }, [round('DM-7', 'fixing', { at_work: true })]).lists.mine
+	assert.deepEqual([item.status, item.tone, item.yours], ['fixing', 'activity', false])
+})
+
+test('a PR of yours with no round shows its last move', opts, () => {
+	const [item] = build({ live: answer({ my_work: [workPr(7)] }) }).lists.mine
+	assert.deepEqual([item.kind, item.status, item.yours], ['pr', 'Ann Lee commented', true])
+	assert.deepEqual(item.prs.map(p => [p.project, p.repo, p.id, p.at]), [['DM', 'rpdmx', 7, NOW - 30 * 60_000]])
+})
+
+test('two PRs of one ticket share a line', opts, () => {
+	const back = workPr(8, { tickets: ['DM-7'], to_branch: 'release/10.1.3', title: 'DM-7 - Fix the reader' })
+	const { lists, waiting: count } = build({ live: answer({ my_work: [workPr(7), back] }) }, [round('DM-7', 'triage-ready')])
+	assert.equal(lists.mine.length, 1)
+	assert.deepEqual([lists.mine[0].kind, lists.mine[0].key, lists.mine[0].prs.length, count], ['ticket', 'DM-7', 2, 1])
+	assert.equal(lists.mine[0].prs[1].title, 'release/10.1.3 · backport')
+})
+
+test('a review you owe says so and waits on you', opts, () => {
+	const { lists, moves, waiting: count } = build({ live: answer({ open: [queuePr(1)] }) })
+	assert.deepEqual([lists.asked[0].status, lists.asked[0].yours, lists.asked[0].prs[0].author], ['Review', true, 'Ann Lee'])
+	assert.deepEqual([moves.length, count], [1, 1])
+})
+
+test('each PR carries its verdict: the reviewer row its own, yours what the reviewers said', opts, () => {
+	const bot = answer({ me: BOT, open: [queuePr(4, { my_status: 'APPROVED' }), queuePr(5, { my_status: 'NEEDS_WORK' }), queuePr(6)] })
+	const my_work = [workPr(7, { approval_state: 'approved' }), workPr(8, { approval_state: 'needs_work' }), workPr(9)]
+	const { lists } = build({ live: answer({ my_work }), bot })
+	const verdicts = list => Object.fromEntries(list.flatMap(i => i.prs).map(p => [p.id, p.verdict]))
+	assert.deepEqual(verdicts(lists.bot), { 4: 'approved', 5: 'needs_work', 6: null })
+	assert.deepEqual(verdicts(lists.mine), { 7: 'approved', 8: 'needs_work', 9: null })
+})
+
+test('findings and tasks are spelled out', opts, () => {
+	const { lists } = build({ live: answer({ open: [queuePr(1, { my_open_tasks: 2, touched: true })] }), sessions: [session(1)] })
+	assert.match(lists.asked[0].status, /3 findings, 2 open tasks/)
+	assert.doesNotMatch(lists.asked[0].status, /\d\/\d/)
+})
+
+test('drafts and claimed rows are counted, not listed', opts, () => {
+	const live = answer({ open: [queuePr(1, { draft: true }), queuePr(2, { claimed_by: ['Bo Ray'] }), queuePr(3)], my_work: [workPr(7, { draft: true })] })
+	const { lists, hidden } = build({ live })
+	assert.deepEqual(lists.asked.map(i => i.prs[0].id), [3])
+	assert.deepEqual([hidden.asked, hidden.mine, lists.mine.length], [2, 1, 0])
+})
+
+test('a draft whose round is open is listed', opts, () => {
+	const { lists } = build({ live: answer({ my_work: [workPr(7, { draft: true })] }) }, [round('DM-7', 'triage-ready')])
+	assert.equal(lists.mine.length, 1)
+})
+
+test('a session whose PR merged draws no row', opts, () => {
+	const live = answer({ closed: [{ project: 'DM', repo: 'rpdmx', id: 2, state: 'MERGED', title: 't', author: 'a' }] })
+	assert.deepEqual(build({ live, sessions: [session(2)] }).lists.asked, [])
+})
+
+test('a failed bot read gives a null bot list and a full asked list', opts, () => {
+	const { lists, moves } = build({ live: answer({ open: [queuePr(1)] }), bot: null, errors: { mine: null, bot: 'x', jira: null } })
+	assert.deepEqual([lists.bot, lists.asked.length, moves.length], [null, 1, 1])
+})
+
+test('a failed read of your queue gives two null lists, no moves and the bot still', opts, () => {
+	const { lists, moves } = build({ live: null, bot: answer({ me: BOT, open: [queuePr(4)] }), errors: { mine: 'x', bot: null, jira: null } })
+	assert.deepEqual([lists.mine, lists.asked, lists.bot.length, moves], [null, null, 1, null])
+})
+
+test('a PR waiting on the bot first is not yours yet', opts, () => {
+	const { lists, moves, waiting: count } = build({ live: answer({ open: [queuePr(1)] }), bot: answer({ me: BOT, open: [queuePr(1)] }) })
+	assert.match(lists.asked[0].status, /bot first/)
+	assert.deepEqual([lists.asked[0].yours, moves, count], [false, [], 0])
+})
+
+test('a pull request with an open round is no move', opts, () => {
+	const live = answer({ my_work: [workPr(7)] })
+	assert.equal(build({ live }).moves.length, 1)
+	assert.equal(build({ live }, [round('DM-7', 'triaging', { at_work: true })]).moves.length, 0)
+})
+
+test('rounds that could not be read leave the list without them', opts, () => {
+	const built = buildLists(rules, raw({ live: answer({ my_work: [workPr(7)] }) }), { rounds: null, relay: null, error: 'locked' }, {}, NOW)
+	assert.equal(built.lists.mine[0].status, 'Ann Lee commented')
+})
+
+test('a title with quotes, emoji and < is unchanged', opts, () => {
+	const title = 'Fix "a" <b> & 🚀 café'
+	const { lists } = build({ live: answer({ open: [queuePr(1, { title, ticket: null, tickets: [] })] }) })
+	assert.equal(lists.asked[0].prs[0].title, title)
+})

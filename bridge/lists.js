@@ -1,0 +1,107 @@
+// The three lists as the findings pane draws them, from one cycle's reads. Which rows show, their order, their words and
+// whose move it is are all cerebro's functions (`rules`); this only arranges their answers for the phone.
+
+// The round glyphs that mean the round waits on the person.
+const YOURS = new Set(['triage', 'yours', 'send', 'retry', 'resolve'])
+const ACTIONS = { review: 'Review', 're-review': 'Re-review', finish: 'Finish' }
+// The environment the bridge runs in, as cerebro names it.
+const HERE = 'WIN'
+
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
+
+/** The pane's `3/2` (findings over your open tasks) in words, since the phone has no column heading to explain it. */
+function spelled(text) {
+	return text.replace(/(^| )(–|\d+)\/(\d+)(?= |$)/, (_, lead, findings, tasks) => {
+		const parts = [findings === '–' ? '' : plural(Number(findings), 'finding'), Number(tasks) > 0 ? plural(Number(tasks), 'open task') : '']
+		return lead + parts.filter(p => p !== '').join(', ')
+	})
+}
+
+const line = (p, over) => ({ project: p.project, repo: p.repo, id: p.id, title: '', author: null, verdict: null, status: '', tone: null, at: null, ...over })
+/** `approved`, `needs_work` or null, from either spelling cerebro's tools use. */
+const verdictOf = v => (['approved', 'needs_work'].includes(v?.toLowerCase()) ? v.toLowerCase() : null)
+
+/** The stored sessions a list is made from: not hidden, nor one the pane would clear on this answer. */
+function kept(rules, sessions, live, forBot) {
+	const gone = new Set(rules.writeBacks(sessions, live, { forBot }).filter(w => ['clear', 'hide', 'archive'].includes(w.command)).map(w => w.session))
+	return sessions.filter(s => s.hidden !== true && !gone.has(rules.sessionRef(s)))
+}
+
+/** A review list's lines from its rows. */
+function reviewItems(rules, rows, nowMs) {
+	const drawn = r => {
+		const action = rules.queueAction(r)
+		const shown = rules.findingsShown(r, null, 99)
+		return {
+			status: [action === null ? '' : ACTIONS[action], spelled(shown.text)].filter(t => t !== '').join(' · '),
+			tone: shown.color === 'warning' ? 'warn' : shown.dim === true ? 'dim' : null,
+			yours: action !== null && r.botFirst !== true,
+		}
+	}
+	return rules.groupRows(rules.queueRows(rows, false, nowMs)).map(item => {
+		const members = item.kind === 'pr' ? [item.row] : item.rows
+		const shown = members.map(drawn)
+		const prs = members.map((r, i) => line(r.pr, { title: r.title ?? '', author: r.author, verdict: verdictOf(r.verdict), status: shown[i].status, tone: shown[i].tone, at: r.activityAt }))
+		const own = item.kind === 'pr' ? shown[0] : { status: `${members.length} PRs`, tone: null }
+		return { kind: item.kind, key: item.key ?? null, status: own.status, tone: own.tone, yours: shown.some(s => s.yours), round_key: null, prs }
+	})
+}
+
+/** Your own PRs' lines, each with where its round stands. */
+function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
+	const all = raw.live.my_work ?? []
+	const { rounds, relay } = roundsRead
+	const running = relay?.live?.[HERE] ?? null
+	const there = rules.liveThere(relay, HERE, nowMs, seen)
+	const open = rules.openRoundKeys(rounds, running, nowMs, HERE, there)
+	const rows = rules.myWorkRows(all, false, rules.roundKept(all, rounds, running, nowMs, HERE, there))
+	const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges })
+	const atWork = rules.teammatesAtWork(raw.sessions, raw.live.me?.name ?? null, nowMs, botRows)
+	const needsPerson = rules.needsPersonKeys(botRows)
+	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, needsPerson.has(rules.myWorkKey(p)))
+	const items = rules.groupMyWork(rows, open).map(item => {
+		const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
+		const key = item.key ?? rules.roundKeyOf(item.row, rows, open)
+		const drawn = byKey.get(key) ?? null
+		const shown = members.map(m => move(m.row, item.kind === 'pr' ? drawn : null))
+		const own = item.kind === 'pr' ? shown[0] : rules.ticketMove(drawn, members.length)
+		return {
+			kind: item.kind, key: item.key ?? null, status: own.text, tone: own.tone,
+			yours: drawn === null ? members.some(m => m.row.waiting_on === 'me') : YOURS.has(drawn.glyph),
+			round_key: key,
+			prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
+		}
+	})
+	return { items, hidden: all.length - rows.length, open }
+}
+
+/**
+ * The lists for the phone, how many rows each hides, how many things wait on the person, and what the pane would announce
+ * (`moves`, null while your own queue could not be read). A list whose read failed is null. `seen`: the relay beats as
+ * this bridge first saw them, handed back for the next call.
+ */
+export function buildLists(rules, raw, roundsRead, seen, nowMs) {
+	const beats = roundsRead.relay === null ? seen : rules.noteBeats(seen, roundsRead.relay.beats, nowMs)
+	const me = raw.live?.me
+	const botRows = raw.bot === null ? [] : rules.joinQueue(kept(rules, raw.botSessions ?? [], raw.bot, true), raw.bot, raw.jira,
+		{ forBot: { person: me?.name ?? null, personDisplay: me?.display_name ?? null } })
+	const joined = raw.live === null ? [] : rules.joinQueue(kept(rules, raw.sessions ?? [], raw.live, false), raw.live, raw.jira)
+	const sections = rules.splitSections(joined, botRows)
+	const lists = { mine: null, asked: null, bot: null }
+	const hidden = { mine: 0, asked: 0, bot: 0 }
+	if (raw.bot !== null) {
+		lists.bot = reviewItems(rules, sections.bot, nowMs)
+		hidden.bot = rules.claimedHidden(sections.bot, { file: null, foreign: [] }, nowMs)
+	}
+	if (raw.live === null) return { lists, hidden, waiting: 0, moves: null, seen: beats }
+	lists.asked = reviewItems(rules, sections.asked, nowMs)
+	hidden.asked = rules.claimedHidden(sections.asked, { file: null, foreign: [] }, nowMs)
+	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs)
+	lists.mine = own.items
+	hidden.mine = own.hidden
+	const work = raw.live.my_work ?? []
+	const underWay = new Set(work.filter(p => own.open.has(rules.roundKeyOf(p, work, own.open))).map(p => `mine:${rules.myWorkKey(p)}`))
+	const moves = rules.actionable(rules.withBotStanding(joined, botRows), raw.live).filter(m => !underWay.has(m.key))
+	const waiting = moves.filter(m => !m.key.startsWith('mine:')).length + lists.mine.filter(i => i.yours).length
+	return { lists, hidden, waiting, moves, seen: beats }
+}
