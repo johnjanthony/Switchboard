@@ -9,7 +9,7 @@ const HERE = 'WIN'
 /**
  * One look, after the rounds and the relay were read. `made`: the bridge's own requests; `approved`: the rounds approved on
  * the phone whose replies may go by themselves, by `<key>#<round>`, each with the batch `left` for the person. Answers both
- * as they now stand; `refused`, why each refused triage was, by key; `untold`, what was sent
+ * as they now stand; `refused`, why each refused triage was and its round, by key; `untold`, what was sent
  * with its session not told; and `wrote`, whether a round may have changed, so what
  * was read of it is old. `d` as for carryOut, and `log(text)`.
  */
@@ -32,7 +32,7 @@ export async function follow({ read, relay, made, approved }, d) {
 			continue
 		}
 		if (outcome === 'refused' && req.what === 'triage requested' && m.settled !== true) {
-			refused[m.key] = req.result.text
+			refused[m.key] = { text: req.result.text, round: req.round }
 			wrote = true
 			kept.push({ ...m, settled: await dropRefused(req, h, d) })
 			continue

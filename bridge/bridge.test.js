@@ -26,7 +26,7 @@ function world(over = {}) {
 		load: async () => { if (w.loaded instanceof Error) throw w.loaded; return w.loaded },
 		readAll: async () => { w.reads++; await w.gate; if (w.raw instanceof Error) throw w.raw; return structuredClone(w.raw) },
 		readRounds: async () => structuredClone(w.rounds),
-		readWhole: async wanted => Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })])),
+		readWhole: async wanted => (await w.wholeGate, Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })]))),
 		readMerges: async (_rules, rounds) => { w.checks.push(rounds.map(r => r.key)); return Object.fromEntries(rounds.map(r => [`${r.key}#${r.round}#${r.resolve.report_rev}`, { ok: true }])) },
 		respondOn: async () => w.respond,
 		carryOut: async (command, context) => { w.carried.push([command.id, context]); return w.carry(command) },
@@ -42,7 +42,7 @@ function world(over = {}) {
 		},
 		state: {
 			load: async () => w.stored,
-			save: async state => { if (w.saveFails) throw new Error('disk full'); w.stored = JSON.parse(JSON.stringify(state)) },
+			save: async state => { const now = JSON.parse(JSON.stringify(state)); await w.savePause?.(); if (w.saveFails) throw new Error('disk full'); w.stored = now },
 		},
 		now: () => w.now, log: text => w.logged.push(text),
 	})
@@ -516,7 +516,7 @@ test('why a triage was refused stays on its line until another is started', opts
 	const w = world()
 	await w.step()
 	assert.equal(w.last().lists.mine[0].triage.last, null)
-	w.follow = async i => ({ ...i, refused: { 'DM-7': 'No checkout there.' } })
+	w.follow = async i => ({ ...i, refused: { 'DM-7': { text: 'No checkout there.', round: 1 } } })
 	w.times = 'b'
 	await w.step()
 	w.follow = async i => ({ ...i, refused: {} })
@@ -621,4 +621,95 @@ test('a result is handed over once, though a look comes by while it is being sen
 	await look
 	await w.bridge.settled()
 	assert.equal(w.results.length, 1)
+})
+
+test('why a triage was refused goes once a later round began elsewhere', opts, async () => {
+	const w = world()
+	await w.step()
+	w.follow = async i => ({ ...i, refused: { 'DM-7': { text: 'No checkout there.', round: 1 } } })
+	w.times = 'b'
+	await w.step()
+	w.follow = async i => ({ ...i, refused: {} })
+	w.rounds = { rounds: [round('DM-7', 'resolved', { round: 2, updated_at: '2026-12-01T00:00:00Z' })], relay: relay(), error: null }
+	w.times = 'c'
+	await w.step()
+	assert.equal(w.last().lists.mine[0].triage.last, null)
+})
+
+test('a press is judged by the sessions open now, not at the last look', opts, async () => {
+	const w = world()
+	await w.step()
+	const later = { ...relay(), beats: { WIN: '2026-12-22T18:04:50Z', WSL: '2026-12-22T18:04:50Z' } }
+	w.rounds = { rounds: [round('DM-7', 'approved')], relay: later, error: null }
+	w.now += 200_000
+	w.commands = [command('c1')]
+	await w.step()
+	const context = w.carried[0][1]
+	assert.equal(rules.beatFresh(context.relay.beats, 'WSL', w.now, context.seen), true)
+	assert.equal(context.rounds[0].phase, 'approved')
+})
+
+test('a look under way when a press lands does not forget the request it left', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	const made = { key: 'DM-7', id: 'req-1', env: 'WSL', what: 'triage approved', round: 1, target: { sessionId: 'owner-1', env: 'WSL', cwd: '/x' } }
+	const seen = []
+	// As follow does: a request the listing does not hold is gone.
+	w.follow = async i => { seen.push(i.relay.requests.length); return { made: i.made.filter(m => i.relay.requests.some(r => r.id === m.id)), approved: i.approved, refused: {} } }
+	let open
+	const gate = new Promise(r => { open = r })
+	w.wholeGate = gate
+	w.times = 'b'
+	const look = w.bridge.tick()
+	await new Promise(r => setTimeout(r, 10))
+	w.carry = async () => {
+		w.rounds = { rounds: [round('DM-7', 'approved')], relay: { ...relay(), requests: [request('DM-7')] }, error: null }
+		return { state: 'done', text: 'x', made, untold: { key: 'DM-7', round: 1, what: 'x', env: null } }
+	}
+	w.commands = [command('c1')]
+	const polled = w.bridge.tick()
+	await new Promise(r => setTimeout(r, 30))
+	open()
+	await Promise.all([look, polled])
+	await w.bridge.settled()
+	assert.deepEqual(w.stored.made, [made])
+})
+
+test('a round the list could not read this time stays, and so does its approval', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	w.carry = async () => ({ state: 'done', text: 'x', covered: { key: 'DM-7', round: 1 } })
+	w.commands = [command('c1')]
+	await w.step()
+	const followed = []
+	w.follow = async i => { followed.push(Object.keys(i.read)); return { made: i.made, approved: i.approved, refused: {} } }
+	w.rounds = { rounds: [{ key: 'DM-7', error: 'half written' }], relay: relay(), error: null }
+	w.times = 'z'
+	await w.step()
+	assert.deepEqual([followed.at(-1), Object.keys(w.last().rounds)], [['DM-7'], ['DM-7']])
+})
+
+test('a round that could not be read is looked at again within half a minute', opts, async () => {
+	const w = world({ rounds: ready(), whole: { 'DM-7': { error: 'locked' } } })
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].problem, 'locked')
+	w.whole = {}
+	for (let i = 0; i < 16; i++) await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].problem, w.reads], [null, 1])
+})
+
+test('two saves never overlap, and the last one holds the newest state', opts, async () => {
+	let running = 0
+	let most = 0
+	const w = world({ rounds: ready() })
+	w.savePause = async () => { running++; most = Math.max(most, running); await new Promise(r => setTimeout(r, 5)); running-- }
+	w.carry = async c => ({ state: 'done', text: 'x', covered: { key: 'DM-7', round: Number(c.id) } })
+	w.commands = ['1', '2', '3'].map(n => command(n))
+	const ticks = [w.step()]
+	w.times = 'b'
+	ticks.push(w.step())
+	await Promise.all(ticks)
+	await w.step()
+	assert.equal(most, 1)
+	assert.deepEqual(Object.keys(w.stored.approved).length, 3)
 })

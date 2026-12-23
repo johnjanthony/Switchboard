@@ -66,7 +66,7 @@ private const val REFRESH_GIVES_UP_MS = 30_000L
 @Composable
 fun PullRequestsScreen(
 	state: PrInboxState, serverSeenAt: String?, sent: Map<String, PrSent>, onRefresh: () -> Unit, onOpenRound: (key: String) -> Unit,
-	onAsk: (place: String, action: String, args: JSONObject) -> Unit, onForget: (place: String) -> Unit, onBack: () -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onBack: () -> Unit,
 ) {
 	// Ages and the "these lists are old" line move with the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -96,7 +96,7 @@ fun PullRequestsScreen(
 	var starting by remember { mutableStateOf<PrTriage?>(null) }
 	var startIn by remember { mutableStateOf<String?>(null) }
 	val rows = PrRowActions(
-		ask = { key -> PrAsk(key, sent, nowMs, onAsk, onForget) }, open = onOpenRound,
+		ask = { key -> PrAsk(key, null, null, sent, nowMs, onAsk, onForget) }, open = onOpenRound,
 		start = {
 			starting = it
 			startIn = it.offer.singleOrNull()
@@ -151,7 +151,7 @@ fun PullRequestsScreen(
 			triage, startIn, onEnv = { startIn = it }, onDismiss = { starting = null },
 			onStart = { args ->
 				starting = null
-				onAsk("${triage.key}:triage", "triage", args)
+				rows.ask(triage.key).ask("triage", "triage", args)
 			},
 		)
 	}
@@ -253,8 +253,8 @@ private fun PrItemRow(item: PrItem, nowMs: Long, actions: PrRowActions?) {
 			triage.why?.let { StatusText(it, null, false) }
 			if (triage.why == null) TextButton(onClick = { actions.start(triage) }, enabled = !ask.busy("triage")) { Text("Triage") }
 		}
-		// Shown whether or not the row still offers one: once it is requested, it does not.
-		item.roundKey?.let { if (actions != null) PrOutcome(actions.ask(it), "triage") }
+		// Once it is requested the line offers no other: how the triage goes on is then its round's to say.
+		item.roundKey?.let { if (actions != null) PrOutcome(actions.ask(it), "triage", failures = item.triage != null) }
 	}
 }
 

@@ -24,6 +24,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,7 @@ private const val PRESS = "press"
 @Composable
 fun PrRoundScreen(
 	state: PrRoundState, sent: Map<String, PrSent>, notice: String?,
-	onAsk: (place: String, action: String, args: JSONObject) -> Unit, onForget: (place: String) -> Unit, onBack: () -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onBack: () -> Unit,
 ) {
 	// An answer that never comes is said by the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -69,7 +70,7 @@ fun PrRoundScreen(
 	var last by remember(state.key) { mutableStateOf<PrRound?>(null) }
 	LaunchedEffect(state.round) { state.round?.let { last = it } }
 	val round = state.round ?: last?.toReadOnly()
-	val ask = PrAsk(state.key.orEmpty(), sent, nowMs, onAsk, onForget)
+	val ask = PrAsk(state.key.orEmpty(), round?.round, round?.phase, sent, nowMs, onAsk, onForget)
 	// The round as it was drawn when the button was tapped: the press goes out for that one, whatever arrives meanwhile.
 	var asking by remember { mutableStateOf<Pair<PrRound, PrAction>?>(null) }
 
@@ -133,8 +134,9 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 	val dim = MaterialTheme.colorScheme.onSurfaceVariant
 	val small = MaterialTheme.typography.bodySmall
 	if (round.problem != null) {
-		Text("This round cannot be shown: ${round.problem}", color = Amber, style = MaterialTheme.typography.bodyMedium)
-		return
+		// What was read before it stays, and with it anything half typed; a press on it is still held to what it was drawn from.
+		val shown = round.rows.isNotEmpty() || round.prs.isNotEmpty()
+		Text("This round could not be read${if (shown) ", so it is shown as it was" else ""}: ${round.problem}", color = Amber, style = MaterialTheme.typography.bodyMedium)
 	}
 	round.presses?.let { Text(it, style = small, color = dim) }
 	if (round.handoff != null) Text("Being handed off to a new session, which acts on it once it has taken over.", style = small, color = Amber)
@@ -156,7 +158,8 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 	}
 	PrOutcome(ask, "state")
 
-	for (pr in round.prs) PrPrPart(round, pr, ask)
+	// Each part is known by its id, not its place: an answer reorders the questions, and typed text must stay with its own.
+	for (pr in round.prs) key(pr.pr) { PrPrPart(round, pr, ask) }
 	for (branch in round.pushes) Text("Pushes $branch", style = small, color = dim)
 
 	if (round.questions.isNotEmpty()) {
@@ -169,12 +172,12 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 			) { Text("All ${ready.size} as recommended") }
 			PrOutcome(ask, "all")
 		}
-		for (q in open + (round.questions - open.toSet())) PrQuestionPart(round, q, ask)
+		for (q in open + (round.questions - open.toSet())) key(q.id) { PrQuestionPart(round, q, ask) }
 	}
 
 	if (round.rows.isNotEmpty()) {
 		PrHeading("Comments (${round.rows.size})")
-		for (row in round.rows) PrRowPart(round, row, ask)
+		for (row in round.rows) key(row.id) { PrRowPart(round, row, ask) }
 	}
 
 	if (round.replies.isNotEmpty() || round.resets.isNotEmpty() || round.tickets.isNotEmpty()) {
@@ -182,7 +185,7 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 		if (round.phase == "replies-ready" && round.autoSendReasons.isNotEmpty()) {
 			Text("They wait for your Send: ${round.autoSendReasons.joinToString("; ")}", style = small, color = dim)
 		}
-		for (reply in round.replies) PrReplyPart(round, reply, ask)
+		for (reply in round.replies) key(reply.id) { PrReplyPart(round, reply, ask) }
 		for (reset in round.resets) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
 				Text(

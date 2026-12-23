@@ -58,9 +58,12 @@ export async function readAll(run, rules, rounds, nowMs) {
 	return { sessions: mine.sessions, botSessions: bot.sessions, live, bot: bot.bot, jira, merges, records, errors }
 }
 
-/** The session recorded for each key a triage could start on: `{ record }`, null with none, or `{ error }`. */
+/**
+ * The session recorded for each key a triage could start on: `{ record }`, null with none, or `{ error }`. A pull request
+ * can be drawn under any of its tickets, by which of the others are shown.
+ */
 async function readRecords(run, rules, work) {
-	const keys = [...new Set(work.filter(p => p.waiting_on === 'me').map(p => rules.roundKeyOf(p, work)))]
+	const keys = [...new Set(work.filter(p => p.waiting_on === 'me').flatMap(p => [...(p.tickets ?? []), rules.roundKeyOf(p, work)]))]
 	return Object.fromEntries(await Promise.all(keys.map(async key => {
 		const read = await run(TICKET, ['session', key, '--format', 'json'])
 		if (read.error === undefined) return [key, { record: read.json }]

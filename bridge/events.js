@@ -12,6 +12,7 @@ const HERE = 'WIN'
  * bridge's own relay requests; `approved`, the approvals that cover the send; `nowMs`.
  */
 export function roundEvents(rules, c, heard) {
+	const before = new Set(heard ?? [])
 	const found = []
 	// Held without being said: the round waits on the same thing for another reason, which is said instead.
 	const quiet = []
@@ -25,7 +26,15 @@ export function roundEvents(rules, c, heard) {
 		const open = r.view.open_questions
 		for (const q of open) say(`question:${at}#${q}`, 'a question about the triage')
 		const waits = open.length > 0 ? id => quiet.push(id) : say
-		if (r.phase === 'triage-ready') waits(`triage:${at}`, 'the triage is ready')
+		if (r.phase === 'triage-ready') {
+			// An answer the session still has to apply holds Approve back, for minutes maybe: the triage is ready once it is
+			// there. Where it is there as soon as the last question is answered, the person answering it knows.
+			const held = !r.view.can_press.approve.ok
+			if (open.length > 0) quiet.push(`asked:${at}`)
+			else if (held && before.has(`asked:${at}`)) quiet.push(`applying:${at}`)
+			else if (before.has(`asked:${at}`) && !before.has(`applying:${at}`)) quiet.push(`triage:${at}`)
+			else say(`triage:${at}`, 'the triage is ready')
+		}
 		if (r.phase === 'replies-ready') {
 			const batch = r.batch_at ?? ''
 			const goes = c.approved[at] !== undefined && c.approved[at].left !== batch
@@ -44,7 +53,6 @@ export function roundEvents(rules, c, heard) {
 		const fresh = rules.beatFresh(c.relay.beats, req.env, c.nowMs, c.seen)
 		found.push({ id: `relay:${id}#${outcome}`, key, text: `${key}: ${rules.relayLine(req, fresh, req.env)}` })
 	}
-	const before = new Set(heard ?? [])
 	const there = id => {
 		const [, kind, about] = /^(\w+):(.*)$/.exec(id) ?? []
 		return kind === 'relay' ? requests.has(about.split('#')[0]) : rounds.has(about?.split('#').slice(0, 2).join('#'))

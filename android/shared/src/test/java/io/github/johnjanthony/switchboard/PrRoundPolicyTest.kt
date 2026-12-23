@@ -127,11 +127,47 @@ class PrRoundPolicyTest {
 	}
 
 	@Test fun `what became of a press`() {
-		assertEquals(PrPress.Idle, prPressState(null, 0))
-		val sent = PrSent("approve", 1_000, null)
-		assertEquals(PrPress.Sending, prPressState(sent, 90_999))
-		assertEquals(PrPress.Unknown, prPressState(sent, 91_000))
-		assertEquals(PrPress.Ended("done", "Approved."), prPressState(sent.copy(result = PrResult("done", "Approved.")), 500_000))
+		assertEquals(PrPress.Idle, prPressState(null, 0, "triage-ready"))
+		val sent = PrSent("approve", 1_000, "triage-ready", null)
+		assertEquals(PrPress.Sending, prPressState(sent, 90_999, "triage-ready"))
+		assertEquals(PrPress.Unknown, prPressState(sent, 91_000, "triage-ready"))
+		assertEquals(PrPress.Ended("done", "Approved."), prPressState(sent.copy(result = PrResult("done", "Approved.")), 500_000, "approved"))
+	}
+
+	@Test fun `no answer is no longer said once the round has visibly moved on`() =
+		assertEquals(PrPress.Idle, prPressState(PrSent("approve", 1_000, "triage-ready", null), 91_000, "approved"))
+
+	@Test fun `a new press clears what is settled on its round, and nothing else`() {
+		fun sent(state: String?) = PrSent("x", 1, null, state?.let { PrResult(it, "") })
+		val before = mapOf("DM-7#1:press" to sent("failed"), "DM-7#1:T1" to sent(null), "DM-7#2:press" to sent("failed"), "DM-70#1:press" to sent("refused"), "DM-7:triage" to sent("failed"))
+		val now = sent(null)
+		val after = prSentAfter(before, "DM-7#1:state", now)
+		assertEquals(setOf("DM-7#1:T1", "DM-7#2:press", "DM-70#1:press", "DM-7:triage", "DM-7#1:state"), after.keys)
+		assertEquals(now, after["DM-7#1:state"])
+		assertEquals(now, prSentAfter(before, "DM-7:triage", now)["DM-7:triage"])
+	}
+
+	@Test fun `the screen that opened last keeps the round, whichever goes away first`() {
+		val watch = PrRoundWatch()
+		val old = Any()
+		val new = Any()
+		assertTrue(watch.claim(old, "DM-7"))
+		assertFalse("the same round is already listened to", watch.claim(new, "DM-7"))
+		assertFalse("the old screen no longer owns it", watch.release(old))
+		assertEquals("DM-7", watch.key)
+		assertTrue(watch.claim(old, "DM-8"))
+		assertFalse(watch.release(new))
+		assertTrue(watch.release(old))
+		assertNull(watch.key)
+	}
+
+	@Test fun `a round that cannot be read for a moment keeps what was on screen, with the reason`() {
+		val unread = round { put("problem", "locked"); put("rows", org.json.JSONArray()) }
+		val kept = prKeepReadable(round(), unread)
+		assertEquals(listOf("locked", 1), listOf(kept.problem, kept.rows.size))
+		assertEquals(0, prKeepReadable(null, unread).rows.size)
+		assertEquals("another round is not this one", 0, prKeepReadable(round { put("round", 1) }, unread).rows.size)
+		assertNull(prKeepReadable(kept, round()).problem)
 	}
 
 	@Test fun `the phase and the verdicts are worded`() {

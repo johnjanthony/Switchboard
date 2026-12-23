@@ -12,7 +12,7 @@ import { drawRound, wantedRounds } from './rounds.js'
 export const READ_EVERY_MS = 5 * 60_000
 // How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
 const RESEND_AFTER_MS = 30_000
-// How often rounds at work, and presses on their way, are looked at though no folder changed: a stall writes nothing.
+// How often rounds at work or unread, and presses on their way, are looked at though no folder changed: a stall writes nothing.
 const LOOK_EVERY_MS = 30_000
 
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key))
@@ -63,6 +63,7 @@ export function createBridge(d) {
 	let loading = null
 	let sending = null
 	let telling = null
+	let saving = Promise.resolve()
 
 	/** The folders' times, or the ones last seen when they cannot be looked at: the next read says what is wrong. */
 	const folders = () => d.folderTimes().catch(() => times)
@@ -101,7 +102,13 @@ export function createBridge(d) {
 	/** What a press and its follow-up are judged by. */
 	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [], woken, untold })
 
-	async function persist() {
+	/** Saves the state, one write at a time, each as things stand when its turn comes: two at once would share a file. */
+	function persist() {
+		saving = saving.then(saveOnce)
+		return saving
+	}
+
+	async function saveOnce() {
 		// What was announced is known here whether or not the file takes it; only a restart would announce it again.
 		try {
 			await d.state.save({ keys, at: keysAt, shown: built, events: heard, made, approved, woken, refused, untold })
@@ -135,13 +142,18 @@ export function createBridge(d) {
 	 */
 	async function look({ fresh = false, quiet = false } = {}) {
 		lastLook = d.now()
+		// As they stood before the listing was read: a press that lands from here on is not in it, and is left alone.
+		const before = { made, approved, woken, untold }
 		const read = await d.readRounds()
 		takeRounds(read)
 		if (read.error === null && code !== null) {
 			const { rules } = code
 			const work = raw?.live?.my_work ?? null
 			seen = rules.noteBeats(seen, read.relay.beats, d.now())
-			const want = wantedRounds(rules, read.rounds, work, d.now())
+			// A round this listing could not read was there a moment ago, and is there still.
+			const unreadable = new Set(read.rounds.filter(r => 'error' in r).map(r => r.key))
+			const kept = () => (wanted ?? []).filter(r => unreadable.has(r.key))
+			const want = [...wantedRounds(rules, read.rounds, work, d.now()), ...kept()]
 			whole = await d.readWhole(want)
 			wanted = want
 			if (want.some(r => r.phase === 'triage-ready')) respondOn = await d.respondOn()
@@ -151,12 +163,12 @@ export function createBridge(d) {
 				const checked = await d.readMerges(rules, unchecked)
 				raw = { ...raw, merges: { ...raw.merges, ...checked } }
 			}
-			if (await followUp(want)) {
+			if (await followUp(read, want, before)) {
 				// Read again: what was read before the follow-up would show, and announce, a round as it no longer stands.
 				const after = await d.readRounds()
 				if (after.error === null) {
 					takeRounds(after)
-					const still = wantedRounds(rules, after.rounds, work, d.now())
+					const still = [...wantedRounds(rules, after.rounds, work, d.now()), ...kept()]
 					whole = await d.readWhole(still)
 					wanted = still
 				}
@@ -167,27 +179,30 @@ export function createBridge(d) {
 
 	const holdUntold = ({ key, round, what, env }) => { untold = { ...untold, [key]: { round, what, env } } }
 
-	/** Follows up the presses made here; whether that may have changed a round. */
-	async function followUp(want) {
-		const before = JSON.stringify([made, approved, woken, refused, untold])
-		// A press made while this runs adds to these, so what is followed is taken out and what is left of it put back.
-		const following = made
-		const waiting = approved
-		const left = await d.follow({ read: whole, relay: rounds.relay, made: following, approved: waiting }, context())
-		made = [...left.made, ...made.filter(m => !following.includes(m))]
-		approved = { ...left.approved, ...Object.fromEntries(Object.entries(approved).filter(([at]) => !(at in waiting))) }
+	/**
+	 * Follows up the presses made here, `before` as they stood when `read` was; whether that may have changed a round. What a
+	 * press has added since is kept as it is.
+	 */
+	async function followUp(read, want, before) {
+		const was = JSON.stringify([made, approved, woken, refused, untold])
+		const left = await d.follow({ read: whole, relay: read.relay, made: before.made, approved: before.approved }, context())
+		made = [...left.made, ...made.filter(m => !before.made.includes(m))]
+		approved = { ...left.approved, ...Object.fromEntries(Object.entries(approved).filter(([at]) => !(at in before.approved))) }
 		refused = { ...refused, ...left.refused }
 		// Once a round has an owner, that is who works it.
-		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => want.some(r => r.key === key && r.owner == null)))
-		for (const one of left.untold ?? []) holdUntold(one)
+		const added = (map, key, old) => map[key] !== old[key]
+		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => added(woken, key, before.woken) || want.some(r => r.key === key && r.owner == null)))
 		// It is about one round: over with it, or with the next.
-		untold = Object.fromEntries(Object.entries(untold).filter(([key, u]) => want.some(r => r.key === key && r.round === u.round)))
-		if (JSON.stringify([made, approved, woken, refused, untold]) !== before) await persist()
+		untold = Object.fromEntries(Object.entries(untold).filter(([key, u]) => added(untold, key, before.untold) || want.some(r => r.key === key && r.round === u.round)))
+		for (const one of left.untold ?? []) holdUntold(one)
+		// A later round, started anywhere, is the answer to it.
+		refused = Object.fromEntries(Object.entries(refused).filter(([key, f]) => !read.rounds.some(r => r.key === key && r.round > f.round)))
+		if (JSON.stringify([made, approved, woken, refused, untold]) !== was) await persist()
 		return left.wrote === true
 	}
 
 	/** Why the last triage asked for here was refused, on the line that offers another. */
-	const withRefusals = items => items?.map(i => (i.triage == null ? i : { ...i, triage: { ...i.triage, last: refused[i.triage.key] ?? null } })) ?? null
+	const withRefusals = items => items?.map(i => (i.triage == null ? i : { ...i, triage: { ...i.triage, last: refused[i.triage.key]?.text ?? null } })) ?? null
 
 	/** Makes the snapshot from what is held now. `fresh`: it follows a read, so what newly waits may be announced. */
 	function publish(fresh, quiet = false) {
@@ -267,7 +282,13 @@ export function createBridge(d) {
 		} catch (err) {
 			result = { state: 'failed', text: `cerebro's code could not be read, so nothing was done: ${err.message}` }
 		}
-		result ??= await d.carryOut(command, context())
+		if (result === undefined) {
+			// Read now: the last look may be minutes old, and says nothing of the sessions open since.
+			const read = await d.readRounds()
+			takeRounds(read)
+			if (read.error === null) seen = code.rules.noteBeats(seen, read.relay.beats, d.now())
+			result = await d.carryOut(command, context())
+		}
 		d.log(`${command.action} ${command.args?.key ?? ''}: ${result.state}: ${result.text}`)
 		const { made: request, covered } = result
 		if (result.untold !== undefined) holdUntold(result.untold)
@@ -375,7 +396,7 @@ export function createBridge(d) {
 			return
 		}
 		const changed = await folders()
-		const working = made.length > 0 || (wanted ?? []).some(r => r.at_work)
+		const working = made.length > 0 || (wanted ?? []).some(r => r.at_work) || Object.values(whole).some(a => a.error !== undefined)
 		if (changed !== times || (working && now - lastLook >= LOOK_EVERY_MS)) {
 			times = changed
 			await inTurn(() => look({ quiet: true }))

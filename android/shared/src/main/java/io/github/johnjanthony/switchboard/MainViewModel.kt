@@ -133,6 +133,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	/** The respond round whose screen is open, mirrored from pr_rounds/<key>. */
 	val prRound: StateFlow<PrRoundState> = _prRound.asStateFlow()
 	private var prRoundListener: ValueEventListener? = null
+	private val prRoundWatch = PrRoundWatch()
+	private val prResultListeners = mutableMapOf<String, () -> Unit>()
 
 	private val _prSent = MutableStateFlow<Map<String, PrSent>>(emptyMap())
 	/** The last thing asked in each place of the triage screens, by the name the place gives itself. */
@@ -170,7 +172,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	// request_ids answered locally and optimistically removed; suppressed from the
 	// authoritative set until the server deletes the node record, to avoid a flicker-back.
 	private val localAnswers = LocalAnswerSuppression()
-	private val subscriptions = Subscriptions()
+	private val subscriptions = Subscriptions().apply {
+		add { stopPrRound(prRoundWatch.key) }
+		add { prResultListeners.values.forEach { it() } }
+	}
 	private val messageBuffer = PendingMessageBuffer()
 	private val rejectedToastTracker = RejectedToastTracker()
 	private val messageListenerAttachedAt = mutableMapOf<String, String>()
@@ -1007,18 +1012,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		writeReporting(database.getReference("stop_commands").push(), record, "stop session")
 	}
 
-	/** Listen to one respond round, for its open screen; null stops. A whole round is loaded only while it is open. */
-	fun watchPrRound(key: String?) {
-		val before = _prRound.value.key
-		if (key == before) return
-		prRoundListener?.let { database.getReference("pr_rounds/${prRoundNode(before.orEmpty())}").removeEventListener(it) }
-		prRoundListener = null
+	/** Listen to one respond round for the screen [owner]. A whole round is loaded only while it is open. */
+	fun watchPrRound(owner: Any, key: String) {
+		val before = prRoundWatch.key
+		if (!prRoundWatch.claim(owner, key)) return
+		stopPrRound(before)
 		_prRound.value = PrRoundState(key)
-		if (key == null) return
 		val listener = object : ValueEventListener {
 			override fun onDataChange(snapshot: DataSnapshot) {
-				if (_prRound.value.key != key) return
-				_prRound.value = PrRoundState(key, parsePrRound(snapshot.child("body").value as? String), gone = !snapshot.exists())
+				if (prRoundWatch.key != key) return
+				val round = parsePrRound(snapshot.child("body").value as? String)
+				_prRound.value = PrRoundState(key, round?.let { prKeepReadable(_prRound.value.round, it) }, gone = !snapshot.exists())
 			}
 			override fun onCancelled(error: DatabaseError) {
 				android.util.Log.w("MainViewModel", "pr_rounds listener cancelled ($key): $error")
@@ -1028,25 +1032,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		database.getReference("pr_rounds/${prRoundNode(key)}").addValueEventListener(listener)
 	}
 
-	/** Stop listening when the screen of [key] goes away; one opened since for another round keeps its own. */
-	fun releasePrRound(key: String) {
-		if (_prRound.value.key == key) watchPrRound(null)
+	/** Stop listening when the screen [owner] goes away; a screen that opened since keeps the round. */
+	fun releasePrRound(owner: Any) {
+		val key = prRoundWatch.key
+		if (!prRoundWatch.release(owner)) return
+		stopPrRound(key)
+		_prRound.value = PrRoundState()
+	}
+
+	private fun stopPrRound(key: String?) {
+		prRoundListener?.let { database.getReference("pr_rounds/${prRoundNode(key.orEmpty())}").removeEventListener(it) }
+		prRoundListener = null
 	}
 
 	/**
-	 * Ask something of a round through the PR bridge. [place] names where on the screen it was asked, so its outcome shows
-	 * there. Nothing is written while offline: the write would go out by itself later, when John no longer expects it.
+	 * Ask something of a round through the PR bridge; whether it was sent. [place] (prPlace) names where it was asked, so its
+	 * outcome shows there; [phase], where the round stood. Nothing is written while offline: the write would go out by itself
+	 * later, when John no longer expects it.
 	 */
-	fun sendPrCommand(place: String, action: String, args: org.json.JSONObject) {
+	fun sendPrCommand(place: String, action: String, args: org.json.JSONObject, phase: String?): Boolean {
 		if (!_firebaseConnected.value) {
 			Toast.makeText(getApplication(), "You are offline, so nothing was sent.", Toast.LENGTH_LONG).show()
-			return
+			return false
 		}
 		val ref = database.getReference("pr_commands").push()
-		val id = ref.key ?: return
-		val sent = PrSent(action, System.currentTimeMillis(), null)
-		_prSent.value += place to sent
+		val id = ref.key ?: return false
+		val sent = PrSent(action, System.currentTimeMillis(), phase, null)
+		_prSent.value = prSentAfter(_prSent.value, place, sent)
 		val result = database.getReference("pr_results/$id")
+		// One listener to a place: an answer that never comes leaves its own until something else is asked there.
+		prResultListeners.remove(place)?.invoke()
 		val listener = object : ValueEventListener {
 			override fun onDataChange(snapshot: DataSnapshot) {
 				val state = snapshot.child("state").value as? String ?: return
@@ -1060,9 +1075,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 				android.util.Log.w("MainViewModel", "pr_results listener cancelled ($id): $error")
 			}
 		}
+		prResultListeners[place] = { result.removeEventListener(listener) }
 		result.addValueEventListener(listener)
-		subscriptions.add { result.removeEventListener(listener) }
 		writeReporting(ref, mapOf("action" to action, "args" to args.toString(), "issued_at" to nowIso()), "$action ${args.optString("key")}")
+		return true
 	}
 
 	/** Forget what was last asked in a place, once its outcome has been read. */

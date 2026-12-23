@@ -1,7 +1,7 @@
 // The three lists as the findings pane draws them, from one cycle's reads. Which rows show, their order, their words and
 // whose move it is are all cerebro's functions (`rules`); this only arranges their answers for the phone.
 
-import { sessionShown } from './rounds.js'
+import { sessionShown, wantedRounds } from './rounds.js'
 
 // The round glyphs that mean the round waits on the person.
 const YOURS = new Set(['triage', 'yours', 'send', 'retry', 'resolve'])
@@ -65,8 +65,10 @@ function triageOf(rules, key, drawn, work, record, relay, seen, nowMs) {
 	const known = record?.record ?? null
 	const { session, receiver } = sessionShown(rules, rules.targetOf(null, known, 'triage'), relay, seen, nowMs)
 	const failed = record?.error !== undefined
-	const offer = known === null && !failed && byTicket && relay !== null ? ENVS.filter(env => rules.beatFresh(relay.beats, env, nowMs, seen)) : []
-	const why = failed ? `Its session could not be read: ${record.error}`
+	const unread = record === undefined
+	const offer = known === null && !failed && !unread && byTicket && relay !== null ? ENVS.filter(env => rules.beatFresh(relay.beats, env, nowMs, seen)) : []
+	const why = unread ? 'Its session has not been read yet. Refresh the list.'
+		: failed ? `Its session could not be read: ${record.error}`
 		: known !== null || offer.length > 0 ? null
 		: byTicket ? 'No session has worked this ticket, and no cerebro session is open on your PC to start one.'
 		: 'No session has worked this pull request. Start its triage at your desk.'
@@ -84,6 +86,8 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 	const atWork = rules.teammatesAtWork(raw.sessions, raw.live.me?.name ?? null, nowMs, botRows)
 	const needsPerson = rules.needsPersonKeys(botRows)
 	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, p.review_bot_listed !== false && needsPerson.has(rules.myWorkKey(p)))
+	// Only what the phone is given can be opened there; the pane reads any round when asked.
+	const sent = new Set(wantedRounds(rules, rounds, work, nowMs).map(r => r.key))
 	const itemsOf = rows => {
 		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges, woken })
 		return rules.groupMyWork(rows, open).map(item => {
@@ -95,7 +99,7 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 			return {
 				kind: item.kind, key: item.key ?? null, status: own.text, tone: own.tone,
 				yours: drawn === null ? members.some(m => m.row.waiting_on === 'me') : YOURS.has(drawn.glyph),
-				round_key: key, round_open: drawn?.press === 'open' || drawn?.title === 'open',
+				round_key: key, round_open: sent.has(key) && (drawn?.press === 'open' || drawn?.title === 'open'),
 				triage: drawn?.press === 'triage' ? triageOf(rules, key, members.map(m => m.row), work, raw.records?.[key], relay, seen, nowMs) : null,
 				prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
 			}

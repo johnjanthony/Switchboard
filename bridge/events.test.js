@@ -25,7 +25,7 @@ test('a ready triage', opts, () => {
 	assert.deepEqual(look([whole('DM-7')]).events, [{ id: 'triage:DM-7#1', key: 'DM-7', text: 'DM-7: the triage is ready' }])
 })
 
-test('each open question, once, and not the triage again when they are answered', opts, () => {
+test('each open question, once, and not the triage again when Approve is there as soon as they are answered', opts, () => {
 	const asked = seen(whole('DM-7'), { open_questions: ['Q1', 'Q2'] })
 	const first = look([asked])
 	assert.deepEqual(first.events.map(e => e.id), ['question:DM-7#1#Q1', 'question:DM-7#1#Q2'])
@@ -88,4 +88,14 @@ test('a round that is gone leaves nothing behind, one that could not be read kee
 	assert.deepEqual(look([whole('DM-7')], heard).heard, ['triage:DM-7#1'])
 	const unread = look([{ key: 'DM-7', error: 'locked' }], heard)
 	assert.deepEqual([unread.events, unread.heard], [[], ['triage:DM-7#1']])
+})
+
+test('a triage whose answers the session still had to apply is ready once it has', opts, () => {
+	const asked = look([seen(whole('DM-7'), { open_questions: ['Q1'] })])
+	const held = whole('DM-7')
+	const applying = look([seen(held, { can_press: { ...held.view.can_press, approve: { ok: false, why: 'T1: your answer is not applied yet' } } })], asked.heard)
+	assert.deepEqual(applying.events, [])
+	const ready = look([whole('DM-7')], applying.heard)
+	assert.deepEqual(ready.events.map(e => e.id), ['triage:DM-7#1'])
+	assert.deepEqual(look([whole('DM-7')], ready.heard).events, [])
 })

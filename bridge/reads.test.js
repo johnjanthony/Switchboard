@@ -126,3 +126,11 @@ test('the session of each ticket that waits on you is read, none and a failure t
 	assert.deepEqual(raw.records, { 'DM-7': { record: { key: 'DM-7', session_id: 's' } }, 'DM-8': null, 'DM-9': { error: 'locked' } })
 	assert.ok(calls.length > 0)
 })
+
+test('the session is read for every ticket a pull request could be drawn under', opts, async () => {
+	const my_work = [workPr(7, { tickets: ['DM-1', 'DM-2'] }), workPr(8, { tickets: ['DM-2'], draft: true, waiting_on: 'reviewers' })]
+	const { run, calls } = fakeRun({ ...base(), 'review-queue': answer({ my_work }), session: { key: 'x' } })
+	await readAll(run, rules, [], NOW)
+	const asked = calls.filter(c => c[1] === 'session').map(c => c[2])
+	assert.ok(asked.includes('DM-1') && asked.includes('DM-2'), asked.join(' '))
+})

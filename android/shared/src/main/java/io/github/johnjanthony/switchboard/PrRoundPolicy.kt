@@ -78,8 +78,8 @@ data class PrConfirm(val title: String, val lines: List<String>, val button: Str
 
 data class PrResult(val state: String, val text: String)
 
-/** Something asked of the PR bridge, and what became of it once that is known. */
-data class PrSent(val action: String, val sentAtMs: Long, val result: PrResult?)
+/** Something asked of the PR bridge while its round was in [phase] (null: asked of no round), and what became of it once known. */
+data class PrSent(val action: String, val sentAtMs: Long, val phase: String?, val result: PrResult?)
 
 sealed interface PrPress {
 	data object Idle : PrPress
@@ -95,11 +95,48 @@ private val OVER = setOf("sent", "resolved", "done", "dropped", GONE)
 
 private const val NO_ANSWER_AFTER_MS = 90_000L
 
-fun prPressState(sent: PrSent?, nowMs: Long): PrPress = when {
+/** [phase]: the round's now. One that moved on while no answer came shows what happened better than any line could. */
+fun prPressState(sent: PrSent?, nowMs: Long, phase: String?): PrPress = when {
 	sent == null -> PrPress.Idle
 	sent.result != null -> PrPress.Ended(sent.result.state, sent.result.text)
-	nowMs - sent.sentAtMs >= NO_ANSWER_AFTER_MS -> PrPress.Unknown
+	nowMs - sent.sentAtMs >= NO_ANSWER_AFTER_MS -> if (phase == sent.phase) PrPress.Unknown else PrPress.Idle
 	else -> PrPress.Sending
+}
+
+/** Where on the screens something is asked: a place on one round, `<key>#<round>:<place>`, or `<key>:<place>` on its line. */
+fun prPlace(key: String, round: Int?, place: String): String = if (round == null) "$key:$place" else "$key#$round:$place"
+
+/** [sent] with something new asked at [place]. What was settled on the same round goes: it is not about the round as it is now. */
+fun prSentAfter(sent: Map<String, PrSent>, place: String, new: PrSent): Map<String, PrSent> {
+	val round = place.substringBefore(':')
+	return sent.filterNot { (at, before) -> before.result != null && at.substringBefore(':') == round } + (place to new)
+}
+
+/** The round to show when [now] arrived over [last]: one that cannot be read for a moment keeps what was there, with the reason. */
+fun prKeepReadable(last: PrRound?, now: PrRound): PrRound =
+	if (now.problem != null && last != null && last.key == now.key && last.round == now.round) last.copy(problem = now.problem) else now
+
+/** Which screen holds the open round's listener: the one that opened last, since the one it replaced goes away after it came. */
+class PrRoundWatch {
+	private var owner: Any? = null
+	var key: String? = null
+		private set
+
+	/** Takes over for [by]; true when [key] is another round than the one listened to. */
+	fun claim(by: Any, key: String): Boolean {
+		owner = by
+		val changed = key != this.key
+		this.key = key
+		return changed
+	}
+
+	/** True when [by] still holds it, and the listener is to go. */
+	fun release(by: Any): Boolean {
+		if (owner !== by) return false
+		owner = null
+		key = null
+		return true
+	}
 }
 
 /** The round `pr_rounds` holds, or null when there is none, it is not JSON, or it is of a version this app does not know. */

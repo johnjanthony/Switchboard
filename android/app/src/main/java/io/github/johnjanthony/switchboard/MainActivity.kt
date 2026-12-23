@@ -400,9 +400,9 @@ private fun SwitchboardNavHost(
 		}
 		composable("pr_round/{key}") { entry ->
 			val key = entry.arguments?.getString("key").orEmpty()
-			DisposableEffect(key) {
-				viewModel.watchPrRound(key)
-				onDispose { viewModel.releasePrRound(key) }
+			DisposableEffect(entry) {
+				viewModel.watchPrRound(entry, key)
+				onDispose { viewModel.releasePrRound(entry) }
 			}
 			PrRoundScreen(
 				state = if (prRound.key == key) prRound else PrRoundState(key),

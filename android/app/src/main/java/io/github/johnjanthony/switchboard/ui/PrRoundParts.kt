@@ -37,6 +37,7 @@ import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundPr
 import io.github.johnjanthony.switchboard.PrRow
 import io.github.johnjanthony.switchboard.PrSent
+import io.github.johnjanthony.switchboard.prPlace
 import io.github.johnjanthony.switchboard.prPressState
 import io.github.johnjanthony.switchboard.prShortName
 import io.github.johnjanthony.switchboard.prVerdictWords
@@ -48,24 +49,28 @@ import org.json.JSONObject
 // How long an outcome that needs nothing more stays on screen.
 private const val DONE_SHOWN_MS = 12_000L
 
-/** What the parts of a round's screen share: the outcomes so far, the time, and how to ask something of the round. */
+/**
+ * What the parts of a round's screen share: the outcomes so far, the time, and how to ask something of the round. [round] and
+ * [phase] are null on the list, whose lines ask about no round yet.
+ */
 class PrAsk(
-	private val key: String, private val sent: Map<String, PrSent>, private val nowMs: Long,
-	private val send: (place: String, action: String, args: JSONObject) -> Unit, private val clear: (place: String) -> Unit,
+	private val key: String, private val round: Int?, private val phase: String?, private val sent: Map<String, PrSent>, private val nowMs: Long,
+	private val send: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, private val clear: (place: String) -> Unit,
 ) {
-	private fun at(place: String) = "$key:$place"
-	fun state(place: String): PrPress = prPressState(sent[at(place)], nowMs)
+	private fun at(place: String) = prPlace(key, round, place)
+	fun state(place: String): PrPress = prPressState(sent[at(place)], nowMs, phase)
 	fun busy(place: String): Boolean = state(place) == PrPress.Sending
 	fun forget(place: String) = clear(at(place))
 
-	/** [args] go out with the key; the caller adds the round they were drawn on. */
-	fun ask(place: String, action: String, args: JSONObject) = send(at(place), action, args.put("key", key))
+	/** Whether it was sent. [args] go out with the key; the caller adds the round they were drawn on. */
+	fun ask(place: String, action: String, args: JSONObject): Boolean = send(at(place), action, args.put("key", key), phase)
 }
 
-/** What became of the last thing asked at [place]: nothing while there is nothing to say. */
+/** What became of the last thing asked at [place]: nothing while there is nothing to say. [failures]: whether to say those. */
 @Composable
-fun PrOutcome(ask: PrAsk, place: String, modifier: Modifier = Modifier) {
+fun PrOutcome(ask: PrAsk, place: String, modifier: Modifier = Modifier, failures: Boolean = true) {
 	val state = ask.state(place)
+	if (!failures && (state == PrPress.Unknown || state is PrPress.Ended && state.state != "done")) return
 	LaunchedEffect(state) {
 		if (state is PrPress.Ended && state.state == "done") {
 			delay(DONE_SHOWN_MS)
@@ -112,8 +117,9 @@ private fun Passage(name: String, text: String?) {
 
 /**
  * A button that opens a field, and sends what is typed there. The text is kept through a rotation and every update of the
- * round, until it has been taken. [rev] is what the text answers: it goes out as it was when the field was opened, so a
- * change meanwhile is refused; John then sees what changed, and sending again answers what is shown by then.
+ * round, until it has been taken. [rev] is what the text answers: it goes out as it was when the field was opened, so it is
+ * refused over a change the phone has not shown yet. Once a change is on screen, nothing goes until John says his text
+ * stands for that too.
  */
 @Composable
 private fun PrTextEntry(
@@ -123,7 +129,6 @@ private fun PrTextEntry(
 	var open by rememberSaveable(stateKey) { mutableStateOf(false) }
 	var text by rememberSaveable(stateKey) { mutableStateOf("") }
 	var typedAt by rememberSaveable(stateKey) { mutableIntStateOf(rev) }
-	var refused by rememberSaveable(stateKey) { mutableStateOf(false) }
 	// Whether the outcome at this place is of this field: other buttons share the place.
 	var mine by rememberSaveable(stateKey) { mutableStateOf(false) }
 	val state = ask.state(place)
@@ -133,8 +138,6 @@ private fun PrTextEntry(
 		if (state.state == "done") {
 			open = false
 			text = ""
-		} else {
-			refused = true
 		}
 	}
 	if (!open) {
@@ -144,7 +147,6 @@ private fun PrTextEntry(
 				open = true
 				text = initial
 				typedAt = rev
-				refused = false
 			},
 			enabled = !ask.busy(place),
 		) { Text(button) }
@@ -155,12 +157,15 @@ private fun PrTextEntry(
 		Row {
 			TextButton(
 				onClick = {
-					mine = true
-					ask.ask(place, action, args(text, if (refused) rev else typedAt))
+					mine = ask.ask(place, action, args(text, typedAt))
 				},
-				enabled = enabled && text.isNotBlank() && !ask.busy(place),
+				enabled = enabled && text.isNotBlank() && !ask.busy(place) && rev == typedAt,
 			) { Text(send) }
 			TextButton(onClick = { open = false }) { Text("Cancel") }
+		}
+		if (enabled && rev != typedAt) {
+			Small("What this answers has changed since you opened it. The new version is shown above.", Amber)
+			TextButton(onClick = { typedAt = rev }) { Text("Keep my text for the new version") }
 		}
 		if (!enabled) Small("The round has moved on, so this cannot be sent. Your text is still here to copy.", Amber)
 	}
@@ -170,7 +175,7 @@ private fun PrTextEntry(
 fun PrPrPart(round: PrRound, pr: PrRoundPr, ask: PrAsk) {
 	val place = "hold:${pr.pr}"
 	Column(modifier = Modifier.padding(vertical = 6.dp)) {
-		Text(pr.title ?: prShortName(pr.pr), style = MaterialTheme.typography.bodyMedium)
+		pr.title?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 		Small(listOfNotNull(prShortName(pr.pr), pr.target?.let { "into $it" }).joinToString(" "))
 		if (pr.stop != null) Small("Left out: ${pr.stop}", Amber)
 		for (commit in pr.ahead) Small("Also pushes: $commit")

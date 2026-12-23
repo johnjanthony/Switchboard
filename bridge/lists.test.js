@@ -220,3 +220,14 @@ test('a requested round the bridge woke a busy session for is starting, not stal
 	assert.match(at({}), /not picked up/)
 	assert.match(at({ 'DM-7': { sessionId: 'owner-1', env: 'WSL' } }), /^starting/)
 })
+
+test('a round the phone does not get cannot be opened', opts, () => {
+	const live = answer({ my_work: [workPr(7)] })
+	const open = r => build({ live, records: { 'DM-7': record() } }, [r]).lists.mine[0].round_open
+	assert.deepEqual([open(round('DM-7', 'dropped')), open(round('DM-7', 'sent', { updated_at: '2026-12-10T00:00:00Z' })), open(round('DM-7', 'sent')), open({ key: 'DM-7', error: 'bad file' })], [false, false, true, false])
+})
+
+test('a session that was not read is not taken for none', opts, () => {
+	const [item] = triaged({ live: answer({ my_work: [workPr(7)] }), records: {} })
+	assert.deepEqual([item.triage.offer, item.triage.why], [[], 'Its session has not been read yet. Refresh the list.'])
+})

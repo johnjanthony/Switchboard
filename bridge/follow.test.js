@@ -52,7 +52,7 @@ test('a refused triage\'s round is dropped once, pinned, and its reason kept', o
 	const rounds = [whole('DM-7', 'requested', { owner: null, rev: 1 })]
 	const first = await go({ ...refusal, rounds })
 	assert.deepEqual(first.writes.map(w => w.args), [['drop', 'DM-7', '--expect-round', '1', '--expect-rev', '1']])
-	assert.deepEqual(first.refused, { 'DM-7': 'No checkout there.' })
+	assert.deepEqual(first.refused, { 'DM-7': { text: 'No checkout there.', round: 1 } })
 	assert.deepEqual((await go({ ...refusal, rounds, made: first.made })).writes, [])
 })
 
