@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto'
 import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
 import { offeredRounds } from './reads.js'
-import { drawRound, wantedRounds } from './rounds.js'
+import { drawRound, heldSessions, wantedRounds } from './rounds.js'
 
 export const READ_EVERY_MS = 5 * 60_000
 // How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
@@ -121,7 +121,7 @@ export function createBridge(d) {
 
 	/** The rounds as the phone draws them, and what they newly need of the person; null rounds until they were read once. */
 	function drawRounds() {
-		if (code === null || wanted === null) return { drawn: null, events: [], heard }
+		if (code === null || wanted === null) return { drawn: null, events: [], heard, held: null }
 		const { rules } = code
 		const c = { relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold }
 		const drawn = Object.fromEntries(wanted.map(listed => {
@@ -133,7 +133,7 @@ export function createBridge(d) {
 				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed })]
 			}
 		}))
-		return { drawn, ...roundEvents(rules, { drawn, read: whole, relay: c.relay, seen, made, approved, nowMs: c.nowMs }, heard) }
+		return { drawn, held: heldSessions(rules, whole), ...roundEvents(rules, { drawn, read: whole, relay: c.relay, seen, made, approved, nowMs: c.nowMs }, heard) }
 	}
 
 	/**
@@ -235,7 +235,7 @@ export function createBridge(d) {
 			read_at: built.readAt,
 			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
 			lists: { ...built.lists, mine: withRefusals(built.lists.mine) }, all: { ...built.all, mine: withRefusals(built.all.mine) },
-			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events,
+			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events, held_sessions: now.held,
 		}
 		if (quiet && pending === null && JSON.stringify(snapshot) === JSON.stringify(last)) return
 		last = snapshot

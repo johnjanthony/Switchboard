@@ -27,6 +27,23 @@ export function wantedRounds(rules, rounds, myWork, nowMs) {
 	})
 }
 
+// The phases a session works in of its own accord. In every other open one its next move is a press: one still to come, or
+// one already made that is on its way to it.
+const AT_WORK = new Set(['requested', 'triaging', 'fixing'])
+
+/**
+ * The sessions whose round goes on with a press of the person's, from the rounds as read whole (`{ round }` or `{ error }`
+ * by key): they may end a turn without asking anything, since the round is their question.
+ */
+export function heldSessions(rules, whole) {
+	const waits = r => {
+		if (r.owner == null || r.handoff != null) return false
+		if (r.phase === 'sent') return r.report?.resolve?.offered === true
+		return !rules.isOver(r.phase) && (!AT_WORK.has(r.phase) || r.view.open_questions.length > 0)
+	}
+	return [...new Set(Object.values(whole).filter(a => a.round !== undefined && waits(a.round)).map(a => a.round.owner.session_id))]
+}
+
 /** Reads whole rounds, each again only when it changed. `run(tool, args)` answers `{ json }` or `{ error }`. */
 export function createRoundReader(run, now = Date.now) {
 	let held = {}

@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { NOW, relay, request, round, whole, workPr } from './fixtures.js'
 import { rules, skip } from './real-rules.js'
-import { createRoundReader, drawRound, wantedRounds } from './rounds.js'
+import { createRoundReader, drawRound, heldSessions, wantedRounds } from './rounds.js'
 
 const opts = { skip }
 const at = hoursAgo => new Date(NOW - hoursAgo * 3_600_000).toISOString()
@@ -206,4 +206,22 @@ test('a round whose session was not told of a press is stuck, whatever its phase
 	const untold = { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } }
 	assert.equal(draw(whole('DM-7'), { untold }).stuck, 'stalled')
 	assert.equal(draw(whole('DM-7', 'triage-ready', { round: 2 }), { untold }).stuck, null)
+})
+
+test('the sessions whose next move is a press of the person\'s are named, and no others', opts, () => {
+	const by = (phase, over = {}, seen = {}) => {
+		const r = whole('DM-7', phase, { owner: { session_id: phase, env: 'WIN', cwd: 'x' }, ...over })
+		return heldSessions(rules, { 'DM-7': { round: { ...r, view: view(r, seen) } } })
+	}
+	// Waiting on the person, or on a press already made that is about to reach them.
+	for (const phase of ['triage-ready', 'replies-ready', 'failed', 'approved', 'sending', 'resolving']) assert.deepEqual(by(phase), [phase])
+	// At work of their own accord: ending a turn there is worth a word.
+	for (const phase of ['triaging', 'fixing']) {
+		assert.deepEqual(by(phase), [])
+		assert.deepEqual(by(phase, {}, { open_questions: ['Q1'] }), [phase])
+	}
+	const offers = { report: { text: 'x', resolve: { offered: true, label: 'x', prs: [], why_not: [] } } }
+	assert.deepEqual([by('sent'), by('sent', offers), by('resolved'), by('dropped')], [[], ['sent'], [], []])
+	assert.deepEqual(by('triage-ready', { handoff: { from: {}, round: 1 } }), [])
+	assert.deepEqual(heldSessions(rules, { 'DM-7': { round: whole('DM-7', 'requested', { owner: null }) }, 'DM-8': { error: 'locked' } }), [])
 })

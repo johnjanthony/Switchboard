@@ -552,3 +552,55 @@ async def test_a_press_from_a_phone_whose_clock_is_ahead_is_refused():
 	logger = await _dispatch(inbox, _command("resolve", -90), _command("resolve", -5))
 	assert [c["id"] for c in inbox.take_commands()] == ["c2"]
 	assert "clock" in logger.results[0][2]
+
+
+def test_a_session_whose_round_waits_on_a_press_is_held():
+	clock = _Clock()
+	inbox = PrInbox(clock=clock)
+	inbox.touch()
+	a = _app(inbox=inbox)
+	assert a.client.post("/pr/snapshot", json=_snapshot(held_sessions=["s1"])).status_code == 200
+	assert inbox.holds("s1") and not inbox.holds("s2")
+	assert "held_sessions" not in json.loads(a.backend.write_pr_inbox.await_args.args[0]["body"])
+	a.client.post("/pr/snapshot", json=_snapshot(held_sessions=None))
+	assert inbox.holds("s1"), "rounds that were not read say nothing new"
+	a.client.post("/pr/snapshot", json=_snapshot())
+	assert inbox.holds("s1"), "nor does a bridge that does not know of it"
+	a.client.post("/pr/snapshot", json=_snapshot(held_sessions=[]))
+	assert not inbox.holds("s1")
+
+
+def test_a_session_is_held_even_while_firebase_is_away():
+	a = _app(write_pr_inbox=AsyncMock(side_effect=RuntimeError("rtdb")))
+	assert a.client.post("/pr/snapshot", json=_snapshot(held_sessions=["s1"])).status_code == 503
+	assert a.inbox.holds("s1")
+
+
+def test_a_bridge_that_went_silent_holds_nobody():
+	clock = _Clock()
+	inbox = PrInbox(clock=clock)
+	inbox.touch()
+	inbox.hold(["s1"])
+	clock.t += BRIDGE_SILENT_SECONDS + 1
+	assert not inbox.holds("s1")
+
+
+@pytest.mark.parametrize("bad", ["s1", [1], {"s1": True}])
+def test_held_sessions_of_a_bad_shape_are_refused(bad):
+	a = _app()
+	assert a.client.post("/pr/snapshot", json=_snapshot(held_sessions=bad)).status_code == 400
+
+
+def test_a_held_session_may_end_its_turn_in_away_mode():
+	"""The mod reads pending_ask at a turn's end: true, and it submits no redirect."""
+	from server.main import _build_inbox_route
+	from server.registry import Registry
+	from server.session_registry import SessionRegistry
+	registry, sessions, inbox = Registry(), SessionRegistry(), PrInbox()
+	registry.global_away_mode = True
+	inbox.hold(["s1"])
+	app = Starlette()
+	app.add_route("/sessions/{sid}/inbox", _build_inbox_route(registry, sessions, pr_inbox=inbox), methods=["GET"])
+	client = TestClient(app)
+	assert client.get("/sessions/s1/inbox").json()["pending_ask"] is True
+	assert client.get("/sessions/s2/inbox").json()["pending_ask"] is False

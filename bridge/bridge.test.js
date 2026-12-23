@@ -713,3 +713,17 @@ test('two saves never overlap, and the last one holds the newest state', opts, a
 	assert.equal(most, 1)
 	assert.deepEqual(Object.keys(w.stored.approved).length, 3)
 })
+
+test('the service is told which sessions wait on a press, and nothing while the rounds are unread', opts, async () => {
+	const w = world({ rounds: { rounds: null, relay: null, error: 'locked' } })
+	await w.step()
+	assert.equal(w.last().held_sessions, null)
+	w.rounds = ready()
+	w.times = 'b'
+	await w.step()
+	assert.deepEqual(w.last().held_sessions, ['owner-1'])
+	w.rounds = { rounds: [round('DM-7', 'fixing')], relay: relay(), error: null }
+	w.times = 'c'
+	await w.step()
+	assert.deepEqual(w.last().held_sessions, [])
+})

@@ -55,6 +55,7 @@ class PrInbox:
 		self._queue: list[dict] = []
 		self._handed: OrderedDict[str, None] = OrderedDict()
 		self._events: OrderedDict[str, None] = OrderedDict()
+		self._held: frozenset[str] = frozenset()
 		# Each round's body as last written, by node; None until this process
 		# has learned what the last one left there.
 		self._rounds: dict[str, str] | None = None
@@ -107,6 +108,18 @@ class PrInbox:
 
 	def settled(self, command_id: str) -> None:
 		self._handed.pop(command_id, None)
+
+	def hold(self, sessions: list[str] | None) -> None:
+		"""Which sessions' rounds go on with a press of John's; None when the
+		bridge could not tell, which leaves them as they were."""
+		if sessions is not None:
+			self._held = frozenset(sessions)
+
+	def holds(self, session_id: str) -> bool:
+		"""Whether the session may end its turn in away mode without asking
+		John anything: its round is the question. Only while a bridge is there
+		to bring his answer."""
+		return session_id in self._held and self.alive()
 
 	async def mirror_rounds(self, rounds: dict[str, dict], backend) -> None:
 		"""Write the rounds that changed and delete those no longer reported."""
@@ -168,7 +181,9 @@ def _node(key: str) -> str:
 	return key.replace(".", ",")
 
 
-def _rounds_problem(rounds, events) -> str | None:
+def _rounds_problem(rounds, events, held) -> str | None:
+	if held is not None and not (isinstance(held, list) and all(isinstance(s, str) for s in held)):
+		return "held_sessions are not a list of ids"
 	if rounds is not None:
 		if not isinstance(rounds, dict):
 			return "rounds are neither an object nor null"
@@ -205,7 +220,7 @@ def snapshot_problem(body) -> str | None:
 		return "announce is not text"
 	if announce and not isinstance(body.get("announce_id"), str):
 		return "an announcement needs an id"
-	return _rounds_problem(body.get("rounds"), body.get("events", []))
+	return _rounds_problem(body.get("rounds"), body.get("events", []), body.get("held_sessions"))
 
 
 def _from_elsewhere(request: Request) -> JSONResponse | None:
@@ -236,6 +251,8 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 			return JSONResponse({"error": problem}, status_code=400)
 		announce, announce_id = body.pop("announce", None), body.pop("announce_id", None)
 		rounds, events = body.pop("rounds", None), body.pop("events", [])
+		# Before the mirror, which can take a while: the session may be ending its turn now.
+		inbox.hold(body.pop("held_sessions", None))
 		try:
 			# First, so a line that opens a round finds it. Null: not read yet,
 			# which says nothing of the ones there.

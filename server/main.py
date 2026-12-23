@@ -101,11 +101,14 @@ def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 	return away_mode
 
 
-def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None):
+def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None, pr_inbox=None):
 	"""GET /sessions/{sid}/inbox - the Claude Code mod's single read route,
 	polled every 2 s, and so the session's liveness heartbeat (note_poll). Pops
 	the session's queued notices and its stop, and reads away mode, the
 	session's live blocking ask and its unconfirmed model or effort pick fresh.
+	pending_ask is true as well for a session whose respond round waits on a
+	press of John's (PrInbox.holds): the round is its question, and one through
+	ask_human would only hold that press up.
 	An unknown session gets no notices, stop or pick, with away still read."""
 	async def inbox(request: Request):
 		session_id = request.path_params["sid"]
@@ -117,6 +120,8 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 		conversation_id = registry.session_to_conversation_id.get(session_id)
 		if conversation_id:
 			pending_ask = registry.live_blocking_pending(conversation_id, session_id) is not None
+		if pr_inbox is not None and pr_inbox.holds(session_id):
+			pending_ask = True
 		return JSONResponse({
 			"notices": notices,
 			"stop": stop,
@@ -1337,7 +1342,7 @@ async def _run(config: Config) -> None:
 	app.add_route("/sessions", _build_sessions_route(session_registry), methods=["GET"])
 	app.add_route(
 		"/sessions/{sid}/inbox",
-		_build_inbox_route(registry, session_registry, backend=backend, logger=logger),
+		_build_inbox_route(registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox),
 		methods=["GET"],
 	)
 	app.add_route(
