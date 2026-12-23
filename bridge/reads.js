@@ -94,7 +94,8 @@ async function readMerges(run, rules, rounds, myWork) {
 	return Object.fromEntries(checked)
 }
 
-async function mergeable(run, rules, prs) {
+/** Whether every pull request of a resolve could merge now: `{ ok }`, or `{ ok: false, why }` for the first that could not. */
+export async function mergeable(run, rules, prs) {
 	if (prs.length === 0) return { ok: false, why: 'the report names no PR' }
 	for (const { pr, target } of prs) {
 		const [project, repo, id] = pr.split('/')
