@@ -37,6 +37,7 @@ from server.gateway.dispatch import (
 	dispatch_message_commands,
 	dispatch_session_control_commands,
 	dispatch_session_stop_commands,
+	dispatch_pr_commands,
 	dispatch_handoff_commands,
 	dispatch_convene_commands,
 	dispatch_force_end_commands,
@@ -60,6 +61,7 @@ from server.rate_limiter import RateLimiter
 from server.firebase import FirebaseBackend
 from server.firebase_supervisor import LoopSupervisor
 from server.rules_audit import audit_rtdb_rules
+from server.pr_inbox import PrInbox, build_pr_commands_route, build_pr_snapshot_route
 from server.quota_store import QuotaStore
 from server.session_commands import parse_commands
 from server.telemetry import parse_telemetry
@@ -1146,6 +1148,7 @@ async def _run(config: Config) -> None:
 	session_registry = SessionRegistry()
 	registry.sessions = session_registry
 	quota_store = QuotaStore()
+	pr_inbox = PrInbox()
 
 	# backend is built below; the writer looks it up at write time.
 	session_registry.set_mirror(SessionMirrorWriter(lambda: backend, logger).submit)
@@ -1243,6 +1246,7 @@ async def _run(config: Config) -> None:
 		"dispatch_session_control_commands": LoopSupervisor("dispatch_session_control_commands", backend, logger.surface_error),
 		"dispatch_handoff_commands": LoopSupervisor("dispatch_handoff_commands", backend, logger.surface_error),
 		"dispatch_session_stop_commands": LoopSupervisor("dispatch_session_stop_commands", backend, logger.surface_error),
+		"dispatch_pr_commands": LoopSupervisor("dispatch_pr_commands", backend, logger.surface_error),
 		"dispatch_convene_commands": LoopSupervisor("dispatch_convene_commands", backend, logger.surface_error),
 		"dispatch_force_end_commands": LoopSupervisor("dispatch_force_end_commands", backend, logger.surface_error),
 		"dispatch_spawn_commands": LoopSupervisor("dispatch_spawn_commands", backend, logger.surface_error),
@@ -1294,6 +1298,7 @@ async def _run(config: Config) -> None:
 			"dispatch_loops": dispatch_loops,
 			"service": service,
 			"mod": session_registry.mod_health(),
+			"pr_bridge": pr_inbox.health(),
 		})
 
 	claude_status_service = ClaudeStatusService(publish=backend.write_widget_status)
@@ -1306,6 +1311,12 @@ async def _run(config: Config) -> None:
 		methods=["GET"],
 	)
 	app.add_route("/document", _build_document_route(backend), methods=["GET"])
+	app.add_route(
+		"/pr/snapshot",
+		_with_route_limit(build_pr_snapshot_route(pr_inbox, registry, backend, logger), route_limiter, "/pr/snapshot", logger),
+		methods=["POST"],
+	)
+	app.add_route("/pr/commands", build_pr_commands_route(pr_inbox, backend, logger), methods=["GET"])
 	app.add_route(
 		"/session_start",
 		_with_route_limit(
@@ -1421,6 +1432,8 @@ async def _run(config: Config) -> None:
 		dispatch_session_stop_commands(session_registry, backend, logger, loop_sups["dispatch_session_stop_commands"])
 	)
 
+	pr_task = asyncio.create_task(dispatch_pr_commands(pr_inbox, backend, logger, loop_sups["dispatch_pr_commands"]))
+
 	convene_task = asyncio.create_task(
 		dispatch_convene_commands(
 			registry, session_registry, backend, logger, loop_sups["dispatch_convene_commands"], spawn_handler,
@@ -1454,6 +1467,7 @@ async def _run(config: Config) -> None:
 			registry=registry, backend=backend,
 			quota_store=quota_store,
 			mod_fingerprint=lambda: mod_fingerprint(source_root.parent / "plugin" / "hooks"),
+			pr_inbox=pr_inbox,
 		)
 	)
 
@@ -1492,6 +1506,7 @@ async def _run(config: Config) -> None:
 		session_control_task.cancel()
 		session_stop_task.cancel()
 		handoff_task.cancel()
+		pr_task.cancel()
 		convene_task.cancel()
 		force_end_task.cancel()
 		spawn_task.cancel()

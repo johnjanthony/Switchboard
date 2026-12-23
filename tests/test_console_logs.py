@@ -78,6 +78,9 @@ def _access(method, path, status):
 	("GET", "/stats", 200, False),
 	("GET", "/widget-status", 200, False),
 	("GET", "/widget-status?x=1", 200, False),
+	("GET", "/pr/commands", 200, False),
+	("GET", "/pr/commands", 403, True),
+	("POST", "/pr/snapshot", 200, True),
 	# A bad WSL token shows on the server only as these.
 	("GET", "/sessions/s1/inbox", 401, True),
 	("GET", "/stats", 500, True),

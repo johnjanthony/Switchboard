@@ -674,6 +674,23 @@ class FirebaseBackend(
 		else:
 			await asyncio.to_thread(lambda: ref.set(quota))
 
+	async def write_pr_inbox(self, node: dict) -> None:
+		"""Publish the pull request lists as the PR bridge read them."""
+		await asyncio.to_thread(lambda: db.reference("pr_inbox").set(node))
+
+	async def write_pr_bridge_alive(self, alive: bool) -> None:
+		await asyncio.to_thread(lambda: db.reference("pr_inbox/bridge_alive").set(alive))
+
+	async def send_pr_push(self, body: str) -> None:
+		"""Tell the phone what newly waits on John; a tap opens the lists. No
+		conversation is involved, so nothing is written but the notification."""
+		data = {
+			"sb_message_type": "pr", "title": "Pull requests", "body": body,
+			"pr_target": "list", "message_id": f"pr-{_uuid.uuid4().hex}",
+		}
+		msg = messaging.Message(topic="notifications", data=data, android=messaging.AndroidConfig(priority="high"))
+		await asyncio.to_thread(lambda: messaging.send(msg))
+
 	async def read_quota(self) -> dict | None:
 		"""The last published plan usage, for the quota store to start from."""
 		value = await asyncio.to_thread(lambda: db.reference("quota").get())
@@ -1177,6 +1194,11 @@ class FirebaseBackend(
 		"""Listen for entries under /stop_commands; dispatch handler(cmd_dict)
 		for each queued or new entry (initial snapshot included; TTL-gated)."""
 		self._start_command_listener("stop_commands", handler)
+
+	async def start_pr_command_listener(self, handler) -> None:
+		"""Listen for entries under /pr_commands. At-most-once: an entry is
+		deleted before it runs, so a restart never repeats one."""
+		self._start_command_listener("pr_commands", handler, delete_before_dispatch=True, stale_notice=False)
 
 	async def start_handoff_command_listener(self, handler) -> None:
 		"""Listen for entries under /handoff_commands; dispatch handler(cmd_dict)

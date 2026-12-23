@@ -4,6 +4,8 @@
 import { buildLists } from './lists.js'
 
 export const READ_EVERY_MS = 5 * 60_000
+// How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
+const RESEND_AFTER_MS = 30_000
 
 /**
  * `d`: `load()` cerebro's code as it is on disk now; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
@@ -25,6 +27,7 @@ export function createBridge(d) {
 	let wanted = false
 	let pending = null // a snapshot the service has not taken yet, and the keys to store once it has
 	let last = null
+	let refusedAt = null
 	let instance = null
 	let down = false
 
@@ -59,9 +62,10 @@ export function createBridge(d) {
 	}
 
 	async function send() {
-		if (pending === null) return
+		if (pending === null || (refusedAt !== null && d.now() - refusedAt < RESEND_AFTER_MS)) return
 		const sent = pending
-		if (!(await d.post(sent.snapshot))) return
+		refusedAt = (await d.post(sent.snapshot)) ? null : d.now()
+		if (refusedAt !== null) return
 		if (sent.keys !== null) {
 			keys = sent.keys
 			await d.state.save(keys)
@@ -112,7 +116,10 @@ export function createBridge(d) {
 			if (!down) d.log('the Switchboard service is not answering')
 			down = true
 		} else {
-			if (down) d.log('the Switchboard service answers again')
+			if (down) {
+				d.log('the Switchboard service answers again')
+				refusedAt = null
+			}
 			down = false
 			// Another process answers than last time: it holds no lists yet, and heard any announcement before it stopped.
 			if (instance !== null && asked.instance !== instance && last !== null && pending === null) {

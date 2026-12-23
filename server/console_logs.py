@@ -13,9 +13,9 @@ from typing import NamedTuple
 # The rotated files only: the live logs carry no timestamp.
 _ROTATED = re.compile(r"nssm-std(out|err)-\d{8}T\d{6}\.\d{3}\.log")
 
-# Polled every few seconds by each session's mod and by Watchtower. Only a poll
+# Polled every few seconds by each session's mod, Watchtower and the PR bridge. Only a poll
 # that worked: a failed one is the server-side sign of a wrong token.
-_POLL = re.compile(r'"GET (/sessions/[^/ ]+/inbox|/stats|/widget-status)(\?\S*)? HTTP/[\d.]+" [23]\d\d')
+_POLL = re.compile(r'"GET (/sessions/[^/ ]+/inbox|/stats|/widget-status|/pr/commands)(\?\S*)? HTTP/[\d.]+" [23]\d\d')
 
 
 class DropPolledAccessLines(logging.Filter):

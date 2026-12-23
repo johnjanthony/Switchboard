@@ -19,7 +19,7 @@ const raw = (over = {}) => ({
 function world(over = {}) {
 	const w = {
 		now: NOW, raw: raw(), rounds: { rounds: [], relay: relay(), error: null }, times: 'a', instance: 's1', commands: [], up: true,
-		keys: null, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1' }, gate: null, ...over,
+		keys: null, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1' }, gate: null, taken: true, tries: 0, ...over,
 	}
 	w.make = () => createBridge({
 		load: async () => { if (w.loaded instanceof Error) throw w.loaded; return w.loaded },
@@ -27,7 +27,11 @@ function world(over = {}) {
 		readRounds: async () => structuredClone(w.rounds),
 		folderTimes: async () => w.times,
 		getCommands: async () => (w.up ? { instance: w.instance, commands: w.commands.splice(0) } : null),
-		post: async s => { if (w.up) w.posted.push(structuredClone(s)); return w.up },
+		post: async s => {
+			w.tries++
+			if (w.up && w.taken) w.posted.push(structuredClone(s))
+			return w.up && w.taken
+		},
 		state: { load: async () => w.keys, save: async keys => { w.keys = keys } },
 		now: () => w.now, log: text => w.logged.push(text),
 	})
@@ -192,6 +196,18 @@ test('a service that restarts right after an announcement does not hear it again
 	w.instance = 's2'
 	await w.step()
 	assert.deepEqual([w.posted.length, w.last().announce], [3, null])
+})
+
+test('lists the service will not take are sent again after half a minute, not every look', opts, async () => {
+	const w = world({ taken: false })
+	await w.step()
+	for (let i = 0; i < 14; i++) await w.step()
+	assert.equal(w.tries, 1)
+	await w.step(4000)
+	assert.equal(w.tries, 2)
+	w.taken = true
+	await w.step(31_000)
+	assert.deepEqual([w.posted.length, w.keys], [1, ['mine:DM/rpdmx/7']])
 })
 
 test('the state file round-trips, and a missing or broken one is a first run', async () => {

@@ -415,6 +415,22 @@ async def dispatch_session_stop_commands(session_registry, backend, logger, supe
 	await backend.start_session_stop_command_listener(_handle)
 
 
+async def dispatch_pr_commands(pr_inbox, backend, logger, supervisor):
+	"""Watch /pr_commands for what the phone's pull request screen asks of the
+	PR bridge.
+
+	command shape: {"action": "refresh", "issued_at"}. It waits in memory for the
+	bridge's next poll."""
+	async def _handle(cmd: dict):
+		if cmd.get("action") == "refresh":
+			pr_inbox.push_refresh()
+		else:
+			await logger.surface_error(f"pr_command_unknown: {cmd}")
+		supervisor.record_success()
+
+	await backend.start_pr_command_listener(_handle)
+
+
 async def dispatch_handoff_commands(registry, session_registry, backend, logger, supervisor):
 	"""Watch /handoff_commands for Hand off pressed on the phone or Operator.
 
@@ -785,7 +801,7 @@ async def _park_lost_sessions_asks(registry, session_registry, logger) -> None:
 
 async def _session_sweep_once(
 	session_registry, *, lost_after_seconds, poll_lost_after_seconds, retention_hours, in_grace=False,
-	now_ts=None, registry=None, backend=None, logger=None, quota_store=None, mod_fingerprint=None,
+	now_ts=None, registry=None, backend=None, logger=None, quota_store=None, mod_fingerprint=None, pr_inbox=None,
 ):
 	"""One tick of the staleness sweep, factored out so tests can drive it
 	directly instead of running the infinite loop. Also parks the live asks of
@@ -858,6 +874,12 @@ async def _session_sweep_once(
 		except Exception as exc:
 			if logger is not None:
 				await logger.surface_error(f"quota_write_error: {exc}")
+	if pr_inbox is not None and backend is not None:
+		try:
+			await pr_inbox.mirror_alive(backend)
+		except Exception as exc:
+			if logger is not None:
+				await logger.surface_error(f"pr_bridge_alive_write_error: {exc}")
 	if registry is not None and backend is not None:
 		await _reoffer_session_titles(session_registry, registry, backend, logger)
 	return pruned
@@ -866,7 +888,7 @@ async def _session_sweep_once(
 async def dispatch_session_sweep(
 	session_registry, logger, supervisor, *,
 	lost_after_seconds, poll_lost_after_seconds, retention_hours, interval: float = 60.0,
-	grace_seconds: float | None = None, registry=None, backend=None, quota_store=None, mod_fingerprint=None,
+	grace_seconds: float | None = None, registry=None, backend=None, quota_store=None, mod_fingerprint=None, pr_inbox=None,
 ):
 	"""Periodic staleness judge for the session roster. Pure rules live in
 	SessionRegistry.sweep; this loop supplies the clock, the grace period after
@@ -887,7 +909,7 @@ async def dispatch_session_sweep(
 				lost_after_seconds=lost_after_seconds, poll_lost_after_seconds=poll_lost_after_seconds,
 				retention_hours=retention_hours, in_grace=grace.tick(now), now_ts=now,
 				registry=registry, backend=backend, logger=logger, quota_store=quota_store,
-				mod_fingerprint=mod_fingerprint,
+				mod_fingerprint=mod_fingerprint, pr_inbox=pr_inbox,
 			)
 			if pruned:
 				await logger.info(f"session_sweep_pruned: {len(pruned)}")
