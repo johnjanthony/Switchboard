@@ -176,3 +176,19 @@ One line for reviews and one for triage. The first of these that applies:
 - **Phone, unit:** taps merged into one change, pending and refused states, controls off when offline.
 - **Live, reading:** the page beside an open pane at the same moment: the same figures, holds and team, and the next review or triage starts no earlier than the page said.
 - **Live, writing:** first on a copy of the file in a scratch folder. Then, with John's go, one limit moved and moved back with a pane open, and each switch turned off and on again. Turning a switch on can start real work, so that waits for his go.
+
+## As built, 2026-12-23
+
+- **The page has a bundle of cerebro's code of its own** (`AUTO_EXPORTS`), so a cerebro change that breaks it leaves the lists and rounds working.
+- **"Next:" stands only before a start.** A limit, a stop or a reason is said without it. A page older than 15 minutes says since when what comes next is not known.
+- **A read that failed promises nothing.** The bridge keeps the last good lists, but the pane starts nothing from a read that failed, so the page says which read it was. The same goes for a Jira that answers for no ticket.
+- **A review that failed in the running pane's queue** is not started again until its Retry there, so it does not count as waiting to start. The bridge reads that session's queue file for it.
+- **Resume names the stop it was shown.** One made since is not cleared, and the phone says why it stopped again. A change made a second time keeps a stop that landed between.
+- **What this copy of cerebro does not know in the settings file is kept,** since a pane may run a newer one.
+- **A switch keeps its old position, with "Sending...", until the file has the change,** about 3 s. A limit shows the tapped value at once.
+- **The lists are written to Firebase only when they changed,** since a snapshot can now bring news of the usage page alone.
+- **Not marked:** a teammate whose pane is behind master's cerebro. The pane learns master's version from its update check, which the bridge does not run.
+
+## Checked live, 2026-12-23
+
+On the emulator, through Firebase, the service and the bridge, on a scratch copy of the settings: three quick taps on a limit went out as one change; a second round of taps showed at once; Review's pair stopped and resumed; Triage and Send turned off and on, Send after its question; a change to the file at the desk showed within 5 s; a tap followed at once by leaving the page still went out. Each change was in the file within 3 s. The real settings file was not touched.
