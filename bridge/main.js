@@ -12,6 +12,7 @@ import { promisify } from 'node:util'
 
 import { readLocal, readShared } from './auto.js'
 import { createAutoFiles } from './auto-files.js'
+import { changeAuto } from './auto-write.js'
 import { createBridge } from './bridge.js'
 import { AUTO_EXPORTS, cerebroRoot, loadRules, runTool } from './cerebro.js'
 import { follow } from './follow.js'
@@ -113,12 +114,14 @@ async function postResult(id, result) {
 const reader = createRoundReader(run)
 const respondOn = async () => (await run('triage-store-tool/triage_store_tool.py', ['respond-switch', '--format', 'json'])).json?.on === true
 // What a press and its follow-up work through.
-const hands = context => ({ ...context, run, now: Date.now, sleep: ms => new Promise(resolve => setTimeout(resolve, ms)), log })
+const sleep = ms => new Promise(resolve => setTimeout(resolve, ms))
+const hands = context => ({ ...context, run, now: Date.now, sleep, log })
 
 const bridge = createBridge({
 	load, folderTimes, getCommands, post, postResult, log, now: Date.now,
 	readAll: (rules, rounds, now) => readAll(run, rules, rounds, now), readRounds: () => readRounds(run),
 	readLocal: auto => readLocal(auto, autoFiles, Date.now()), readShared: before => readShared(run, before, Date.now()), settingsTime: autoFiles.time,
+	changeAuto: (command, auto) => changeAuto(command, { auto, files: autoFiles, now: Date.now, sleep }),
 	readWhole: reader.read, readMerges: (rules, offered) => readMerges(run, rules, offered), respondOn,
 	carryOut: (command, context) => carryOut(command, hands(context)), follow: (input, context) => follow(input, hands(context)),
 	state: { load: () => loadState(statePath, log), save: state => saveState(statePath, state) },

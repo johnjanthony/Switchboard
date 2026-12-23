@@ -52,6 +52,14 @@ const WANTS = {
 	yes: a => isId(a.request_id),
 }
 
+/** Why something asked for at `issuedAt` must not be done now, or null. `press`: it is one that must not land late. */
+export function ageProblem(issuedAt, press, nowMs) {
+	const age = (nowMs - Date.parse(issuedAt)) / 1000
+	if (press && age < -PRESS_TTL_S) return "Your phone's clock is ahead of your PC's by more than a minute, so nothing was done."
+	if (age <= (press ? PRESS_TTL_S : TTL_S)) return null
+	return `It was pressed ${Number.isNaN(age) ? 'at an unknown time' : `${Math.round(age)} s ago`}, so nothing was done. Press again.`
+}
+
 /**
  * Carries out `command` (`{ id, action, args, issued_at }`) and answers `{ state, text }`: `done`, `refused` (nothing was
  * written, and why) or `failed`; `made`, the relay request it left, for the bridge to follow; `covered`, the round whose replies an
@@ -65,13 +73,8 @@ export async function carryOut(command, d) {
 	try {
 		const { action, args } = command
 		if (WANTS[action] === undefined || !isKey(args?.key) || !WANTS[action](args)) return { state: 'failed', text: 'Your PC could not read what the phone asked for, so nothing was done.' }
-		const age = (d.now() - Date.parse(command.issued_at)) / 1000
-		if (PRESSES.has(action) && age < -PRESS_TTL_S) {
-			return { state: 'refused', text: "Your phone's clock is ahead of your PC's by more than a minute, so nothing was done." }
-		}
-		if (!(age <= (PRESSES.has(action) ? PRESS_TTL_S : TTL_S))) {
-			return { state: 'refused', text: `It was pressed ${Number.isNaN(age) ? 'at an unknown time' : `${Math.round(age)} s ago`}, so nothing was done. Press again.` }
-		}
+		const late = ageProblem(command.issued_at, PRESSES.has(action), d.now())
+		if (late !== null) return { state: 'refused', text: late }
 		return { state: 'done', ...await ACTIONS[action](args, helpers(d)) }
 	} catch (err) {
 		return { state: err instanceof Stop ? err.state : 'failed', text: err.message, ...(err.covered === undefined ? {} : { covered: err.covered }), ...(err.untold === undefined ? {} : { untold: err.untold }) }

@@ -56,6 +56,9 @@ test('reviews: nothing waiting', opts, () => {
 	const open = [mine(1, { ...quiet, project: 'IR' }), mine(2, { ...quiet, my_status: 'APPROVED' }), mine(3, { ...quiet, draft: true }), mine(4, quiet)]
 	const bot = answer({ me: BOT, open: [queuePr(4, quiet)] })
 	assert.equal(draw({ settings: { level: 'review' }, raw: { live: answer({ open }), bot } }).reviews.next.kind, 'nothing')
+	// Once the bot has approved it the list offers it to you again, but the mode still leaves it.
+	const approved = answer({ me: BOT, open: [queuePr(4, { ...quiet, my_status: 'APPROVED' })] })
+	assert.equal(draw({ settings: { level: 'review' }, raw: { live: answer({ open: [mine(4, quiet)] }), bot: approved } }).reviews.next.kind, 'nothing')
 })
 
 test('reviews: the review bot\'s pull requests count only while Send is on', opts, () => {

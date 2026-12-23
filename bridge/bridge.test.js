@@ -29,6 +29,7 @@ function world(over = {}) {
 		readAll: async () => { w.reads++; await w.gate; if (w.raw instanceof Error) throw w.raw; return structuredClone(w.raw) },
 		readRounds: async () => structuredClone(w.rounds),
 		readLocal: async () => { w.locals++; return structuredClone(w.local) },
+		changeAuto: async (command, auto) => { w.carried.push([command.id, auto === w.loaded.auto]); return w.carry(command) },
 		readShared: async (_before) => { w.shareds++; await w.sharedGate; return structuredClone(w.shared) },
 		settingsTime: async () => w.settingsTime,
 		readWhole: async wanted => (await w.wholeGate, Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })]))),
@@ -782,4 +783,23 @@ test('cerebro without something the page needs says so there, and the lists go o
 	await w.step()
 	assert.equal(w.last().lists.mine.length, 1)
 	assert.deepEqual([w.last().auto.errors.cerebro, w.last().auto.reviews, w.last().auto.team, w.last().errors.cerebro], ['cerebro no longer has floorEnd', null, null, null])
+})
+
+test('a change from the usage page goes to the settings, not to a round, and the page shows them read again', opts, async () => {
+	const w = world()
+	await w.step()
+	w.carry = async () => { w.local.settings.triage = false; return { state: 'done', text: 'Triage is off.' } }
+	w.commands = [{ id: 'c1', action: 'auto_switch', args: { which: 'triage', on: false }, issued_at: 'now' }]
+	await w.step()
+	assert.deepEqual([w.carried, w.results, w.last().auto.triage.on.triage], [[['c1', true]], [['c1', { state: 'done', text: 'Triage is off.' }]], false])
+})
+
+test('changes from the usage page go one at a time, in the order they were made', opts, async () => {
+	const w = world()
+	await w.step()
+	const order = []
+	w.carry = async c => { order.push(`${c.id} in`); await new Promise(resolve => setTimeout(resolve, 5)); order.push(`${c.id} out`); return { state: 'done', text: '' } }
+	w.commands = ['c1', 'c2'].map(id => ({ id, action: 'auto_limit', args: {}, issued_at: 'now' }))
+	await w.step()
+	assert.deepEqual(order, ['c1 in', 'c1 out', 'c2 in', 'c2 out'])
 })

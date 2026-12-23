@@ -5,6 +5,7 @@
 import { createHash } from 'node:crypto'
 
 import { drawAuto, noAuto } from './auto.js'
+import { AUTO_ACTIONS } from './auto-write.js'
 import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
 import { offeredRounds } from './reads.js'
@@ -23,7 +24,8 @@ const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]
 
 /**
  * `d`: `load()` cerebro's code as it is on disk now, the usage page's part of it (`auto`) null when it did not load, with why
- * (`autoError`); `readLocal(auto)` and `readShared(before)`, what that page shows (auto.js); `settingsTime()`, which changes
+ * (`autoError`); `readLocal(auto)` and `readShared(before)`, what that page shows (auto.js); `changeAuto(command, auto)`, a
+ * change made on it (auto-write.js); `settingsTime()`, which changes
  * when the auto mode's settings do; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
  * `readWhole(wanted)`, those rounds whole; `readMerges(rules, offered)`; `respondOn()`; `folderTimes()`, which changes when a
  * round or a relayed press does; `getCommands()`, null while the service is not answering; `post(snapshot)` and
@@ -323,6 +325,18 @@ export function createBridge(d) {
 		}
 	}
 
+	/** Makes one change from the usage page, and shows the settings as they stand after it. */
+	async function change(command) {
+		code ??= await loadCode().catch(() => null)
+		const result = await d.changeAuto(command, code?.auto ?? null)
+		d.log(`${command.action} ${JSON.stringify(command.args)}: ${result.state}: ${result.text}`)
+		results.push({ id: command.id, state: result.state, text: result.text })
+		// The page first, so that the answer does not find the phone still showing the settings from before.
+		await readSettings()
+		await tellPage()
+		await sendResults()
+	}
+
 	/** Carries out one thing the phone asked for, and shows the round as it stands after it. */
 	async function press(command) {
 		let result
@@ -438,7 +452,7 @@ export function createBridge(d) {
 			if (reading === null && asked.commands.some(c => c.action === 'refresh')) asksRead = true
 			if (asked.commands.some(c => c.action === 'auto_refresh')) paging = refreshPage().catch(err => d.log(`the usage page could not be read: ${err.stack ?? err.message}`))
 			for (const command of asked.commands.filter(c => !REFRESHES.has(c.action))) {
-				presses = presses.then(() => press(command)).catch(err => d.log(`a press failed: ${err.stack ?? err.message}`))
+				presses = presses.then(() => (AUTO_ACTIONS.has(command.action) ? change(command) : press(command))).catch(err => d.log(`a press failed: ${err.stack ?? err.message}`))
 			}
 		}
 		const now = d.now()

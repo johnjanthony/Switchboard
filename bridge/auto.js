@@ -115,9 +115,9 @@ function reviewsNext(auto, rules, c) {
 	const limit = limitHold(auto, c.readings, settings, nowMs)
 	if (limit !== null) return limit
 	if (raw === null || raw.live === null || sharing === null) return next('unknown', { text: 'Your pull requests have not been read yet.' })
-	// Yours unless the review bot is listed too, whose review it then is; and the bot's while Send is on, but for your own.
+	// Yours unless the review bot is listed too, whose review it then is; and the bot's while Send is on. needsReview leaves out your own among those.
 	const yours = rules.withBotStanding(c.joined, c.botRows).filter(r => r.botStanding === undefined)
-	const bots = auto.sendsOn(settings.level) ? c.botRows.filter(r => r.ownPr !== true && r.ownUnknown !== true) : []
+	const bots = auto.sendsOn(settings.level) ? c.botRows : []
 	const rows = [...yours, ...bots]
 	const runner = settings.runner?.claudeSession ?? null
 	const eligible = at => auto.candidates(rows, r => auto.needsReview(r, () => false, at, runner) && auto.keptShared(r, sharing), at)
