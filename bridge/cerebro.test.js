@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { EXPORTS, cerebroRoot, fingerprint, loadRules, runTool } from './cerebro.js'
+import { AUTO_EXPORTS, EXPORTS, cerebroRoot, fingerprint, loadRules, runTool } from './cerebro.js'
 
 const temp = () => mkdtemp(join(tmpdir(), 'pr-bridge-'))
 
@@ -14,8 +14,8 @@ async function stubClone(change = {}) {
 	const root = await temp()
 	const review = join(root, 'hooks', 'mods', 'review')
 	await mkdir(review, { recursive: true })
-	for (const [module, names] of Object.entries(EXPORTS)) {
-		const text = change[module] ?? names.map(n => `export const ${n} = (): string => '${n}'`).join('\n')
+	for (const module of new Set([...Object.keys(EXPORTS), ...Object.keys(change)])) {
+		const text = change[module] ?? EXPORTS[module].map(n => `export const ${n} = (): string => '${n}'`).join('\n')
 		await writeFile(join(review, `${module}.ts`), text)
 	}
 	return root
@@ -150,4 +150,25 @@ test('a bundle made when the bridge asked for less is not used again', async () 
 	const { rules } = await loadRules(root, cache)
 	assert.equal(rules.rowRounds(), 'rowRounds')
 	assert.equal((await readdir(cache)).length, 1)
+})
+
+test('the usage page has a bundle of its own, constants included, beside the lists\'', async () => {
+	const root = await stubClone(Object.fromEntries(Object.entries(AUTO_EXPORTS).map(([m, names]) => [m, [...new Set([...names, ...(EXPORTS[m] ?? [])])].map(n => `export const ${n} = ${n === 'QUIET_MS' ? 5 : `() => '${n}'`}`).join('\n')])))
+	const cache = await temp()
+	await loadRules(root, cache)
+	const { rules } = await loadRules(root, cache, { name: 'auto', exports: AUTO_EXPORTS })
+	assert.deepEqual([rules.QUIET_MS, rules.withSwitch()], [5, 'withSwitch'])
+	assert.deepEqual((await readdir(cache)).map(n => n.split('-')[0]).sort(), ['auto', 'cerebro'])
+})
+
+test('a function only the usage page needs is no reason for the lists not to load', async () => {
+	const root = await stubClone()
+	const { rules } = await loadRules(root, await temp())
+	assert.equal(rules.joinQueue(), 'joinQueue')
+	await assert.rejects(loadRules(root, await temp(), { name: 'auto', exports: AUTO_EXPORTS }))
+})
+
+test('the real clone loads every export of the usage page', { skip: clone === null && 'no cerebro clone here' }, async () => {
+	const { rules } = await loadRules(clone, await temp(), { name: 'auto', exports: AUTO_EXPORTS })
+	for (const name of Object.values(AUTO_EXPORTS).flat()) assert.notEqual(rules[name], undefined, name)
 })

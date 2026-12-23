@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { READ_EVERY_MS, createBridge } from './bridge.js'
 import { BOT, NOW, answer, queuePr, relay, request, round, whole, workPr } from './fixtures.js'
-import { rules, skip } from './real-rules.js'
+import { autoRules, rules, skip } from './real-rules.js'
 import { loadState, saveState } from './state.js'
 
 const opts = { skip }
@@ -19,13 +19,18 @@ const raw = (over = {}) => ({
 function world(over = {}) {
 	const w = {
 		now: NOW, raw: raw(), rounds: { rounds: [], relay: relay(), error: null }, times: 'a', instance: 's1', commands: [], up: true,
-		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1' }, gate: null, taken: true, tries: 0, sent: [],
+		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1', auto: autoRules, autoError: null }, gate: null, taken: true, tries: 0, sent: [],
+		locals: 0, shareds: 0, settingsTime: 1, local: { settings: { ...autoRules?.DEFAULT_AUTO, triage: true }, readings: [], error: null, at: 't1' },
+		shared: { sharing: { on: true, projects: ['DM'] }, people: [], error: null, at: 't1' },
 		whole: {}, carried: [], results: [], resultsTaken: true, checks: [], respond: false, carry: async () => ({ state: 'done', text: 'Recorded.' }), follow: async i => ({ made: i.made, approved: i.approved, refused: {} }), ...over,
 	}
 	w.make = () => createBridge({
 		load: async () => { if (w.loaded instanceof Error) throw w.loaded; return w.loaded },
 		readAll: async () => { w.reads++; await w.gate; if (w.raw instanceof Error) throw w.raw; return structuredClone(w.raw) },
 		readRounds: async () => structuredClone(w.rounds),
+		readLocal: async () => { w.locals++; return structuredClone(w.local) },
+		readShared: async (_before) => { w.shareds++; await w.sharedGate; return structuredClone(w.shared) },
+		settingsTime: async () => w.settingsTime,
 		readWhole: async wanted => (await w.wholeGate, Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })]))),
 		readMerges: async (_rules, rounds) => { w.checks.push(rounds.map(r => r.key)); return Object.fromEntries(rounds.map(r => [`${r.key}#${r.round}#${r.resolve.report_rev}`, { ok: true }])) },
 		respondOn: async () => w.respond,
@@ -726,4 +731,55 @@ test('the service is told which sessions wait on a press, and nothing while the 
 	w.times = 'c'
 	await w.step()
 	assert.deepEqual(w.last().held_sessions, [])
+})
+
+test('the usage page goes out with the lists, and is read again with each cycle', opts, async () => {
+	const w = world()
+	await w.step()
+	assert.deepEqual([w.last().auto.triage.on.triage, w.last().lists.mine.length], [true, 1])
+	await w.step()
+	assert.deepEqual([w.locals, w.shareds], [1, 1])
+	await w.step(READ_EVERY_MS)
+	assert.deepEqual([w.locals, w.shareds], [2, 2])
+})
+
+test('the page asks for its own read, which leaves the lists alone', opts, async () => {
+	const w = world()
+	await w.step()
+	w.local.settings.triage = false
+	w.commands = [{ action: 'auto_refresh' }]
+	await w.step()
+	assert.deepEqual([w.locals, w.shareds, w.reads], [2, 2, 1])
+	assert.equal(w.last().auto.triage.on.triage, false)
+	assert.deepEqual(w.carried, [])
+})
+
+test('a switch changed at the desk is read within a look, without asking for the team', opts, async () => {
+	const w = world()
+	await w.step()
+	w.local.settings.triage = false
+	w.settingsTime = 2
+	await w.step()
+	assert.deepEqual([w.locals, w.shareds, w.reads, w.last().auto.triage.on.triage], [2, 1, 1, false])
+})
+
+test('a slow team holds up neither the lists nor the switches', opts, async () => {
+	const w = world()
+	let open
+	w.sharedGate = new Promise(resolve => { open = resolve })
+	w.now += 2000
+	await w.bridge.tick()
+	await new Promise(resolve => setTimeout(resolve, 50))
+	assert.deepEqual([w.last().lists.mine.length, w.last().auto.triage.on.triage, w.last().auto.team], [1, true, null])
+	open()
+	await w.bridge.settled()
+	assert.deepEqual(w.last().auto.team.rows, [])
+})
+
+test('cerebro without something the page needs says so there, and the lists go on', opts, async () => {
+	const w = world()
+	w.loaded = { ...w.loaded, auto: null, autoError: 'cerebro no longer has floorEnd' }
+	await w.step()
+	assert.equal(w.last().lists.mine.length, 1)
+	assert.deepEqual([w.last().auto.errors.cerebro, w.last().auto.reviews, w.last().auto.team, w.last().errors.cerebro], ['cerebro no longer has floorEnd', null, null, null])
 })

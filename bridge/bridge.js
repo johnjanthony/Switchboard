@@ -4,6 +4,7 @@
 
 import { createHash } from 'node:crypto'
 
+import { drawAuto, noAuto } from './auto.js'
 import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
 import { offeredRounds } from './reads.js'
@@ -15,10 +16,15 @@ const RESEND_AFTER_MS = 30_000
 // How often rounds at work or unread, and presses on their way, are looked at though no folder changed: a stall writes nothing.
 const LOOK_EVERY_MS = 30_000
 
+// What the phone asks for that changes nothing.
+const REFRESHES = new Set(['refresh', 'auto_refresh'])
+
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key))
 
 /**
- * `d`: `load()` cerebro's code as it is on disk now; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
+ * `d`: `load()` cerebro's code as it is on disk now, the usage page's part of it (`auto`) null when it did not load, with why
+ * (`autoError`); `readLocal(auto)` and `readShared(before)`, what that page shows (auto.js); `settingsTime()`, which changes
+ * when the auto mode's settings do; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
  * `readWhole(wanted)`, those rounds whole; `readMerges(rules, offered)`; `respondOn()`; `folderTimes()`, which changes when a
  * round or a relayed press does; `getCommands()`, null while the service is not answering; `post(snapshot)` and
  * `postResult(id, result)`, whether it was taken; `carryOut(command, context)` and `follow(input, context)` (presses.js,
@@ -57,6 +63,11 @@ export function createBridge(d) {
 	let woken = {}
 	let refused = {}
 	let untold = {}
+	let local = null // the auto mode's settings and the usage readings, as last read
+	let shared = null // the team, as last read
+	let settingsAt = null
+	let teaming = null
+	let paging = Promise.resolve()
 	let results = [] // what the service has not taken yet of the presses' outcomes
 	let presses = Promise.resolve()
 	let turn = Promise.resolve()
@@ -204,6 +215,43 @@ export function createBridge(d) {
 	/** Why the last triage asked for here was refused, on the line that offers another. */
 	const withRefusals = items => items?.map(i => (i.triage == null ? i : { ...i, triage: { ...i.triage, last: refused[i.triage.key]?.text ?? null } })) ?? null
 
+	/** The usage page from what is held now; null before its first read. */
+	function drawPage() {
+		if (code === null) return codeError === null ? null : noAuto(codeError)
+		if (code.auto == null) return noAuto(code.autoError ?? 'cerebro has no code for this page')
+		if (local === null) return null
+		try {
+			return drawAuto(code.auto, code.rules, { local, shared }, raw, rounds, seen, d.now(), woken)
+		} catch (err) {
+			d.log(`the usage page could not be drawn: ${err.stack ?? err.message}`)
+			return noAuto(err.message)
+		}
+	}
+
+	async function readSettings() {
+		settingsAt = await d.settingsTime().catch(() => null)
+		if (code?.auto != null) local = await d.readLocal(code.auto)
+	}
+
+	/** Sends the page as it now stands. Before the first read of the lists nothing goes: the first snapshot carries it. */
+	async function tellPage() {
+		if (last === null) return
+		await inTurn(() => publish(false, true))
+		await send()
+	}
+
+	/** Reads the team, which can take a while, and shows it when it lands; a second asker shares the read under way. */
+	function readTeam() {
+		teaming ??= d.readShared(shared)
+			.then(async read => {
+				shared = read
+				await tellPage()
+			})
+			.catch(err => d.log(`the team could not be read: ${err.stack ?? err.message}`))
+			.finally(() => { teaming = null })
+		return teaming
+	}
+
 	/** Makes the snapshot from what is held now. `fresh`: it follows a read, so what newly waits may be announced. */
 	function publish(fresh, quiet = false) {
 		// A post still waiting may hold an announcement nobody has heard: a later snapshot carries it on.
@@ -236,6 +284,7 @@ export function createBridge(d) {
 			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
 			lists: { ...built.lists, mine: withRefusals(built.lists.mine) }, all: { ...built.all, mine: withRefusals(built.all.mine) },
 			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events, held_sessions: now.held,
+			auto: drawPage(),
 		}
 		if (quiet && pending === null && JSON.stringify(snapshot) === JSON.stringify(last)) return
 		last = snapshot
@@ -337,6 +386,7 @@ export function createBridge(d) {
 			publish(false)
 			return
 		}
+		await readSettings()
 		takeRounds(await d.readRounds())
 		const answers = await d.readAll(code.rules, rounds.rounds, d.now()).catch(err => {
 			d.log(`a read failed: ${err.stack ?? err.message}`)
@@ -345,6 +395,13 @@ export function createBridge(d) {
 		keep(answers, new Date(d.now()).toISOString())
 		if (JSON.stringify(raw.errors) !== before) d.log(`read: ${JSON.stringify(raw.errors)}`)
 		await inTurn(() => look({ fresh: true }))
+	}
+
+	/** The usage page's own refresh: the settings first, then the team. */
+	async function refreshPage() {
+		await readSettings()
+		await tellPage()
+		await readTeam()
 	}
 
 	/** One look, every two seconds: the phone's requests, a read when one is due, rounds that changed, and what is unsent. */
@@ -379,7 +436,8 @@ export function createBridge(d) {
 			instance = asked.instance
 			// A read already out answers a request made while it runs.
 			if (reading === null && asked.commands.some(c => c.action === 'refresh')) asksRead = true
-			for (const command of asked.commands.filter(c => c.action !== 'refresh')) {
+			if (asked.commands.some(c => c.action === 'auto_refresh')) paging = refreshPage().catch(err => d.log(`the usage page could not be read: ${err.stack ?? err.message}`))
+			for (const command of asked.commands.filter(c => !REFRESHES.has(c.action))) {
 				presses = presses.then(() => press(command)).catch(err => d.log(`a press failed: ${err.stack ?? err.message}`))
 			}
 		}
@@ -388,6 +446,7 @@ export function createBridge(d) {
 			asksRead = false
 			lastReadStart = now
 			times = await folders()
+			void readTeam()
 			reading = read()
 				.catch(err => d.log(`a read failed: ${err.stack ?? err.message}`))
 				.then(send)
@@ -401,6 +460,11 @@ export function createBridge(d) {
 			times = changed
 			await inTurn(() => look({ quiet: true }))
 		}
+		const settingsNow = await d.settingsTime().catch(() => settingsAt)
+		if (settingsNow !== settingsAt) {
+			await readSettings()
+			await tellPage()
+		}
 		if (down) return
 		await sendResults()
 		await send()
@@ -409,6 +473,8 @@ export function createBridge(d) {
 	/** Once nothing is under way, for the tests. */
 	async function settled() {
 		await reading
+		await paging
+		await teaming
 		await presses
 		await turn
 		await sending

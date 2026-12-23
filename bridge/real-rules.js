@@ -1,11 +1,11 @@
-// For tests: the list code of the cerebro clone on this machine, or null with none.
+// For tests: the code of the cerebro clone on this machine, for the lists and for the usage page, or null with none.
 
 import { readFileSync } from 'node:fs'
 import { mkdtemp } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { cerebroRoot, loadRules } from './cerebro.js'
+import { AUTO_EXPORTS, cerebroRoot, loadRules } from './cerebro.js'
 
 let root = null
 try {
@@ -14,4 +14,6 @@ try {
 
 export const clone = root
 export const skip = root === null && 'no cerebro clone here'
-export const rules = root === null ? null : (await loadRules(root, await mkdtemp(join(tmpdir(), 'pr-rules-')))).rules
+const load = async options => (root === null ? null : (await loadRules(root, await mkdtemp(join(tmpdir(), 'pr-rules-')), options)).rules)
+export const rules = await load()
+export const autoRules = await load({ name: 'auto', exports: AUTO_EXPORTS })

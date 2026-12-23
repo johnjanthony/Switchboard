@@ -10,8 +10,10 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 
+import { readLocal, readShared } from './auto.js'
+import { createAutoFiles } from './auto-files.js'
 import { createBridge } from './bridge.js'
-import { cerebroRoot, loadRules, runTool } from './cerebro.js'
+import { AUTO_EXPORTS, cerebroRoot, loadRules, runTool } from './cerebro.js'
 import { follow } from './follow.js'
 import { carryOut } from './presses.js'
 import { readAll, readMerges, readRounds } from './reads.js'
@@ -46,9 +48,17 @@ const run = (tool, args, options) => runTool(root(), tool, args, options)
 async function load() {
 	const at = root()
 	const { rules, fingerprint } = await loadRules(at, home)
+	// Alone, so that what only the usage page needs cannot take the lists down.
+	const page = await loadRules(at, home, { name: 'auto', exports: AUTO_EXPORTS }).catch(err => ({ rules: null, error: err.message }))
 	const { stdout } = await promisify(execFile)('git', ['-C', at, 'rev-parse', '--short', 'HEAD'], { windowsHide: true })
-	return { rules, fingerprint, commit: stdout.trim() }
+	return { rules, fingerprint, commit: stdout.trim(), auto: page.rules, autoError: page.error ?? null }
 }
+
+const autoFiles = createAutoFiles(async () => {
+	const { json, error } = await run('findings-store-tool/findings_store_tool.py', ['dir', '--format', 'json'])
+	if (typeof json?.dir !== 'string' || json.dir === '') throw new Error(error ?? 'the findings store cannot name its folder')
+	return json.dir
+})
 
 let store = null
 /** The times of the two folders every round and relay write touches; a folder that is not there yet reads as none. */
@@ -108,6 +118,7 @@ const hands = context => ({ ...context, run, now: Date.now, sleep: ms => new Pro
 const bridge = createBridge({
 	load, folderTimes, getCommands, post, postResult, log, now: Date.now,
 	readAll: (rules, rounds, now) => readAll(run, rules, rounds, now), readRounds: () => readRounds(run),
+	readLocal: auto => readLocal(auto, autoFiles, Date.now()), readShared: before => readShared(run, before, Date.now()), settingsTime: autoFiles.time,
 	readWhole: reader.read, readMerges: (rules, offered) => readMerges(run, rules, offered), respondOn,
 	carryOut: (command, context) => carryOut(command, hands(context)), follow: (input, context) => follow(input, hands(context)),
 	state: { load: () => loadState(statePath, log), save: state => saveState(statePath, state) },

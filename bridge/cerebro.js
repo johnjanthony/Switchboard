@@ -26,6 +26,16 @@ export const EXPORTS = {
 	tickets: ['ownTickets', 'readEntry', 'openPrs'],
 }
 
+/** The same for the usage page, in a bundle of its own: a change that breaks it leaves the lists and rounds as they are. */
+export const AUTO_EXPORTS = {
+	auto: ['DEFAULT_AUTO', 'QUIET_MS', 'parseAuto', 'autoText', 'withSwitch', 'withLevel', 'withRounds', 'withCushion', 'switchOn', 'reviewsOn', 'sendsOn', 'runnerOf', 'candidates', 'keptShared'],
+	usage: ['CUSHION_MAX', 'parseUsage', 'neededOf', 'leftOf', 'floorEnd'],
+	'auto-triage': ['triageCandidates', 'roundsHold'],
+	'team-box': ['teamLines', 'teamDetail'],
+	queue: ['needsReview'],
+	tickets: ['jiraFailures', 'ownTickets'],
+}
+
 /** cerebro's clone: the override, else where Claude Code's marketplace list says it is. `read` returns a file's text. */
 export function cerebroRoot(env, read) {
 	if (env.SWITCHBOARD_CEREBRO_ROOT) return env.SWITCHBOARD_CEREBRO_ROOT
@@ -47,15 +57,18 @@ export async function fingerprint(root) {
 	return hash.digest('hex').slice(0, 16)
 }
 
-/** The pane's functions, bundled once into `cacheDir` for each state of its code. Rejects with one line when they cannot be loaded. */
-export async function loadRules(root, cacheDir) {
+/**
+ * The pane's functions, bundled once into `cacheDir` for each state of its code, as `<name>-*.mjs`. Rejects with one line
+ * when they cannot be loaded.
+ */
+export async function loadRules(root, cacheDir, { name = 'cerebro', exports = EXPORTS } = {}) {
 	const print = await fingerprint(root)
 	// Named by what is asked for too: a bundle holds only that, and one made for an older bridge would lack the rest.
-	const asked = createHash('sha256').update(JSON.stringify(EXPORTS)).digest('hex').slice(0, 8)
-	const file = join(cacheDir, `cerebro-${print}-${asked}.mjs`)
+	const asked = createHash('sha256').update(JSON.stringify(exports)).digest('hex').slice(0, 8)
+	const file = join(cacheDir, `${name}-${print}-${asked}.mjs`)
 	const bundled = await access(file).then(() => true, () => false)
 	if (!bundled) {
-		const lines = Object.entries(EXPORTS).map(([module, names]) => `export { ${names.join(', ')} } from './${REVIEW}/${module}'`)
+		const lines = Object.entries(exports).map(([module, names]) => `export { ${names.join(', ')} } from './${REVIEW}/${module}'`)
 		let result
 		try {
 			result = await build({
@@ -69,11 +82,11 @@ export async function loadRules(root, cacheDir) {
 		// Renamed into place, so a bridge killed here leaves no half-written bundle to load for ever.
 		await writeFile(`${file}.tmp`, result.outputFiles[0].contents)
 		await rename(`${file}.tmp`, file)
-		const old = (await readdir(cacheDir)).filter(n => /^cerebro-.*\.mjs$/.test(n) && join(cacheDir, n) !== file)
-		for (const name of old) await rm(join(cacheDir, name), { force: true })
+		const old = (await readdir(cacheDir)).filter(n => n.startsWith(`${name}-`) && n.endsWith('.mjs') && join(cacheDir, n) !== file)
+		for (const one of old) await rm(join(cacheDir, one), { force: true })
 	}
 	const rules = await import(pathToFileURL(file).href)
-	const missing = Object.values(EXPORTS).flat().filter(name => typeof rules[name] !== 'function')
+	const missing = Object.values(exports).flat().filter(wanted => rules[wanted] === undefined)
 	if (missing.length > 0) throw new Error(`cerebro no longer has ${missing.join(', ')}`)
 	return { rules, fingerprint: print }
 }

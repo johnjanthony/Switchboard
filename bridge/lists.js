@@ -33,6 +33,15 @@ function kept(rules, sessions, live, forBot) {
 // One waiting for the review bot first offers its action, but is not the person's to take yet.
 const waitsOnYou = (rules, r) => rules.queueAction(r) !== null && r.botFirst !== true
 
+/** The rows behind the lists: yours from your own queue (`joined`), and the review bot's (`botRows`). Each is empty while its queue is not read. */
+export function joinRows(rules, raw) {
+	const me = raw.live?.me
+	const botRows = raw.bot === null ? [] : rules.joinQueue(kept(rules, raw.botSessions ?? [], raw.bot, true), raw.bot, raw.jira,
+		{ forBot: { person: me?.name ?? null, personDisplay: me?.display_name ?? null } })
+	const joined = raw.live === null ? [] : rules.joinQueue(kept(rules, raw.sessions ?? [], raw.live, false), raw.live, raw.jira)
+	return { joined, botRows }
+}
+
 /** A review list's lines from its rows, with the ones the pane hides until Show when `whole`. */
 function reviewItems(rules, rows, nowMs, whole = false) {
 	const drawn = r => {
@@ -117,10 +126,7 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
  */
 export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 	const beats = roundsRead.relay === null ? seen : rules.noteBeats(seen, roundsRead.relay.beats, nowMs)
-	const me = raw.live?.me
-	const botRows = raw.bot === null ? [] : rules.joinQueue(kept(rules, raw.botSessions ?? [], raw.bot, true), raw.bot, raw.jira,
-		{ forBot: { person: me?.name ?? null, personDisplay: me?.display_name ?? null } })
-	const joined = raw.live === null ? [] : rules.joinQueue(kept(rules, raw.sessions ?? [], raw.live, false), raw.live, raw.jira)
+	const { joined, botRows } = joinRows(rules, raw)
 	const sections = rules.splitSections(joined, botRows)
 	const lists = { mine: null, asked: null, bot: null }
 	const hidden = { mine: 0, asked: 0, bot: 0 }
