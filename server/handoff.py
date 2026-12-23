@@ -54,7 +54,7 @@ def _conversation_of(registry, cli_session_id: str):
 	return max(holding, key=lambda c: c.last_activity_at or 0, default=None)
 
 
-async def succeed(registry, session_registry, backend, logger, *, old: str, new: str) -> dict | None:
+async def succeed(registry, session_registry, backend, logger, *, old: str, new: str, held=None) -> dict | None:
 	"""`new` takes over `old`'s conversation member; None when `old` has none.
 	Repeating it is harmless: the mod retries a report whose answer it lost."""
 	from server.gateway.bg_tasks import _spawn_bg
@@ -95,6 +95,11 @@ async def succeed(registry, session_registry, backend, logger, *, old: str, new:
 	_spawn_bg(backend.set_session_home(new, home), label=f"fb_set_session_home:{new}:{home}")
 	for request_id in moved:
 		_spawn_bg(backend.set_pending_question_session(conv.id, request_id, new), label=f"fb_pending_session:{conv.id}:{request_id}")
+	if held is not None:
+		try:
+			await held.move(old, new)
+		except Exception as exc:
+			await logger.surface_error(f"handoff_held_replies_failed: old={old} new={new} {exc}")
 	await logger.info(f"handoff_succeeded: conversation_id={conv.id} old={old} new={new}")
 	return {"conversation_id": conv.id, "sender": member.sender}
 

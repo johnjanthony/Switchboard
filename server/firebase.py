@@ -723,6 +723,14 @@ class FirebaseBackend(
 	async def delete_pr_results(self, ids) -> None:
 		await asyncio.to_thread(lambda: db.reference("pr_results").update({i: None for i in ids}))
 
+	async def write_held_reply(self, session_id: str, reply_id: str, node: dict) -> None:
+		"""Something John said to a session that is not running (server/held_replies.py)."""
+		await asyncio.to_thread(lambda: db.reference(f"held_replies/{session_id}/{reply_id}").set(node))
+
+	async def delete_held_replies(self, session_id: str, reply_ids: list[str]) -> None:
+		# By id: another may be written for the session while this runs.
+		await asyncio.to_thread(lambda: db.reference(f"held_replies/{session_id}").update({i: None for i in reply_ids}))
+
 	async def send_pr_push(self, body: str, announce_id: str, *, title: str = "Pull requests", target: str = "list") -> None:
 		"""Tell the phone what newly waits on John; a tap opens the lists, or
 		the round `target` names (`round:<key>`). No conversation is involved, so nothing is written but the notification. A

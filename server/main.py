@@ -52,6 +52,7 @@ from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_fa
 from server.http_auth import TokenAuthMiddleware
 from server.console_logs import DropPolledAccessLines
 from server.handoff import succeed as handoff_succeed
+from server.held_replies import HeldReplies
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
 from server.registry import Registry
@@ -101,10 +102,11 @@ def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 	return away_mode
 
 
-def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None, pr_inbox=None):
+def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None, pr_inbox=None, held=None):
 	"""GET /sessions/{sid}/inbox - the Claude Code mod's single read route,
 	polled every 2 s, and so the session's liveness heartbeat (note_poll). Pops
-	the session's queued notices and its stop, and reads away mode, the
+	the session's queued notices, after anything John said to it while it was not
+	running (HeldReplies), and its stop, and reads away mode, the
 	session's live blocking ask and its unconfirmed model or effort pick fresh.
 	pending_ask is true as well for a session whose respond round waits on a
 	press of John's (PrInbox.holds): the round is its question, and one through
@@ -114,7 +116,8 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 		session_id = request.path_params["sid"]
 		session_registry.note_poll(session_id)
 		await revive_member(registry, session_registry, backend, logger, session_id, trigger="poll")
-		notices = session_registry.pop_notices(session_id)
+		notices = await held.take(session_id) if held is not None else []
+		notices += session_registry.pop_notices(session_id)
 		stop = session_registry.take_stop(session_id)
 		pending_ask = False
 		conversation_id = registry.session_to_conversation_id.get(session_id)
@@ -256,7 +259,7 @@ def _build_approvals_settled_route(approvals):
 	return approvals_settled
 
 
-def _build_succeed_route(registry: Registry, session_registry, backend, logger):
+def _build_succeed_route(registry: Registry, session_registry, backend, logger, held=None):
 	"""POST /sessions/{sid}/succeed {"from": <old id>} - the mod of a handed-off
 	session, cleared and going on under {sid}, claims the old id's conversation."""
 	async def succeed(request: Request):
@@ -267,7 +270,7 @@ def _build_succeed_route(registry: Registry, session_registry, backend, logger):
 		old = body.get("from") if isinstance(body, dict) else None
 		if not isinstance(old, str) or not old:
 			return JSONResponse({}, status_code=400)
-		taken = await handoff_succeed(registry, session_registry, backend, logger, old=old, new=request.path_params["sid"])
+		taken = await handoff_succeed(registry, session_registry, backend, logger, old=old, new=request.path_params["sid"], held=held)
 		return JSONResponse(taken or {}, status_code=200 if taken else 404)
 	return succeed
 
@@ -1204,7 +1207,8 @@ async def _run(config: Config) -> None:
 	if callable(mirror_writer_fn):
 		registry.set_pending_mirror(mirror_writer_fn())
 
-	await hydrate_from_firebase(registry, backend, logger, session_registry=session_registry)
+	held = HeldReplies(backend, logger)
+	await hydrate_from_firebase(registry, backend, logger, session_registry=session_registry, held=held)
 	# Start from the last published quota reading, so a restart keeps showing
 	# it and still zeroes it when its reset passes.
 	try:
@@ -1343,12 +1347,12 @@ async def _run(config: Config) -> None:
 	app.add_route("/sessions", _build_sessions_route(session_registry), methods=["GET"])
 	app.add_route(
 		"/sessions/{sid}/inbox",
-		_build_inbox_route(registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox),
+		_build_inbox_route(registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox, held=held),
 		methods=["GET"],
 	)
 	app.add_route(
 		"/sessions/{sid}/succeed",
-		_with_route_limit(_build_succeed_route(registry, session_registry, backend, logger), route_limiter, "/sessions/succeed", logger),
+		_with_route_limit(_build_succeed_route(registry, session_registry, backend, logger, held), route_limiter, "/sessions/succeed", logger),
 		methods=["POST"],
 	)
 	app.add_route(
@@ -1487,6 +1491,7 @@ async def _run(config: Config) -> None:
 			console_log_dir=_Path(config.log_path).parent,
 			console_log_days=config.console_log_retention_days,
 			prune_pr_results=True,
+			held=held,
 		)
 	)
 	presence_task = asyncio.create_task(dispatch_presence(backend, loop_sups["dispatch_presence"]))

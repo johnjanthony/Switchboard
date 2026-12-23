@@ -47,7 +47,7 @@ from server.registry import (
 _LIVE_MESSAGE_TYPES = {"system", "agent_msg", "parting"}
 
 
-async def hydrate_from_firebase(registry: Registry, backend, logger, session_registry=None) -> None:
+async def hydrate_from_firebase(registry: Registry, backend, logger, session_registry=None, held=None) -> None:
 	"""Restore registry state from Firebase. Called once at server startup,
 	BEFORE listeners spawn and BEFORE the FastMCP app starts serving.
 	"""
@@ -58,6 +58,13 @@ async def hydrate_from_firebase(registry: Registry, backend, logger, session_reg
 			registry._global_away = away_mode
 	except Exception as exc:
 		await logger.surface_error(f"hydration_global_away_failed: {exc}")
+
+	# 1b. What John said to sessions that were not running
+	if held is not None:
+		try:
+			held.load(await _read_path("held_replies"))
+		except Exception as exc:
+			await logger.surface_error(f"hydration_held_replies_failed: {exc}")
 
 	# 2. Conversations
 	conversations_data = None

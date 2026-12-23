@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import time
+from datetime import datetime, timezone
 from server.console_logs import prune_rotated_logs
 from server.registry import Registry
 from server.logging_jsonl import JsonlLogger
@@ -1062,13 +1063,13 @@ async def _prune_pr_results_once(backend, *, now_ts=None) -> list[str]:
 async def dispatch_conversation_sweep(
 	registry, backend, logger, supervisor, *,
 	retention_hours, admin_retention_hours, interval: float = 3600.0, idle_end_days: int = 0,
-	console_log_dir=None, console_log_days: int = 0, prune_pr_results: bool = False,
+	console_log_dir=None, console_log_days: int = 0, prune_pr_results: bool = False, held=None,
 ):
 	"""Hourly retention judge: delete ended conversations past their horizon
 	(and their Storage blobs), end Active conversations nobody has been in for
 	idle_end_days (0 disables), then prune admin_notifications,
-	NSSM's rotated console logs and the outcomes of the phone's presses past
-	their own windows. Runs a pass immediately at startup, then hourly. Each pass is
+	NSSM's rotated console logs, the outcomes of the phone's presses and what
+	John said to sessions that never ran again, each past its own window. Runs a pass immediately at startup, then hourly. Each pass is
 	isolated - a failure in one records a crash but does not skip the others.
 	The idle pass runs after the deletion pass so one tick never ends and
 	deletes the same conversation."""
@@ -1118,6 +1119,14 @@ async def dispatch_conversation_sweep(
 		try:
 			if prune_pr_results:
 				await _prune_pr_results_once(backend)
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			ok = False
+			await supervisor.record_crash(exc)
+		try:
+			if held is not None and (dropped := await held.prune(datetime.now(timezone.utc))):
+				await logger.info(f"held_replies_pruned: {dropped}")
 		except asyncio.CancelledError:
 			raise
 		except Exception as exc:

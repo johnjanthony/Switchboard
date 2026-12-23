@@ -123,3 +123,21 @@ def test_the_inbox_is_behind_the_bearer_gate_for_a_non_loopback_peer():
 	with TestClient(app) as client:
 		assert client.get("/sessions/s1/inbox").status_code == 401
 		assert client.get("/sessions/s1/inbox", headers={"Authorization": "Bearer tok"}).status_code == 200
+
+
+def test_held_replies_arrive_with_the_first_poll():
+	from server.held_replies import HeldReplies
+	from server.main import _build_inbox_route
+	from tests.test_held_replies import AT, FakeStore
+	from tests.test_hydration import make_logger
+	held = HeldReplies(FakeStore(), make_logger())
+	held.load({"s1": {"-O1": {"text": "one", "at": AT}}})
+	sessions = _sessions("s1")
+	sessions.queue_notice("s1", "John (from phone): and this")
+	app = Starlette()
+	app.add_route("/sessions/{sid}/inbox", _build_inbox_route(Registry(), sessions, held=held), methods=["GET"])
+	with TestClient(app) as client:
+		first = client.get("/sessions/s1/inbox").json()["notices"]
+		second = client.get("/sessions/s1/inbox").json()["notices"]
+	assert first == ["John (said 2026-12-23 14:05 UTC, held until you ran again): one", "John (from phone): and this"]
+	assert second == []

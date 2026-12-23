@@ -202,6 +202,19 @@ async def test_the_fresh_session_takes_over_the_member():
 
 
 @pytest.mark.asyncio
+async def test_a_thought_held_during_the_switch_goes_to_the_fresh_session():
+	from server.held_replies import HeldReplies
+	from tests.test_held_replies import AT, FakeStore
+	registry, sessions, conv, backend, logger = _world()
+	registry.handoffs["old"] = "next"
+	held = HeldReplies(FakeStore(), logger)
+	await _clear(registry, sessions, backend, logger)
+	await held.add("old", "-O1", "one", AT)
+	await handoff.succeed(registry, sessions, backend, logger, old="old", new="new", held=held)
+	assert [t[-5:] for t in await held.take("new")] == [": one"]
+
+
+@pytest.mark.asyncio
 async def test_a_clear_without_a_handoff_still_ends_the_member():
 	registry, sessions, conv, backend, logger = _world()
 	await _clear(registry, sessions, backend, logger)
