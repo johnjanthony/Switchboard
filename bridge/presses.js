@@ -32,57 +32,64 @@ const refuse = text => { throw new Stop('refused', text) }
 const isId = v => typeof v === 'string' && /^[^\s-][^\s]*$/.test(v)
 const isKey = v => typeof v === 'string' && /^[A-Za-z0-9][A-Za-z0-9._-]*-\d+$/.test(v)
 const isPr = v => typeof v === 'string' && /^[^\s/-][^\s/]*\/[^\s/]+\/\d+$/.test(v)
+const isNumber = v => Number.isInteger(v)
 const isText = v => typeof v === 'string' && v.trim() !== ''
 const isPins = v => typeof v === 'object' && v !== null && !Array.isArray(v) && Object.values(v).every(Number.isInteger)
 const list = (v, is) => Array.isArray(v) && v.length > 0 && v.every(is)
 
 const WANTS = {
 	triage: a => list(a.prs, isPr) && (a.env == null || a.env === 'WIN' || a.env === 'WSL'),
-	rule: a => isId(a.row) && Number.isInteger(a.rev) && isId(a.verdict),
-	answer: a => Number.isInteger(a.round) && isId(a.question) && isText(a.text),
-	recommended: a => Number.isInteger(a.round) && list(a.questions, isId),
-	ask: a => Number.isInteger(a.round) && isId(a.row) && Number.isInteger(a.rev) && isText(a.text),
-	edit: a => isId(a.reply) && Number.isInteger(a.rev) && (a.text === null || isText(a.text)),
-	strike: a => isId(a.target),
-	approve: a => isPins(a.pins), send: a => isPins(a.pins), resolve: a => isPins(a.pins),
-	retry: () => true,
-	drop: a => Number.isInteger(a.round) && Number.isInteger(a.rev),
+	// Each names the round it was drawn on: a later round uses the same ids and revisions again, so no pin tells them apart.
+	rule: a => isNumber(a.round) && isId(a.row) && isNumber(a.rev) && isId(a.verdict),
+	answer: a => isNumber(a.round) && isId(a.question) && isText(a.text),
+	recommended: a => isNumber(a.round) && list(a.questions, isId),
+	ask: a => isNumber(a.round) && isId(a.row) && isNumber(a.rev) && isText(a.text),
+	edit: a => isNumber(a.round) && isId(a.reply) && isNumber(a.rev) && (a.text === null || isText(a.text)),
+	strike: a => isNumber(a.round) && isId(a.target),
+	approve: a => isNumber(a.round) && isPins(a.pins), send: a => isNumber(a.round) && isPins(a.pins), resolve: a => isNumber(a.round) && isPins(a.pins),
+	retry: a => isNumber(a.round) && isNumber(a.rev),
+	drop: a => isNumber(a.round) && isNumber(a.rev),
 	yes: a => isId(a.request_id),
 }
 
 /**
  * Carries out `command` (`{ id, action, args, issued_at }`) and answers `{ state, text }`: `done`, `refused` (nothing was
- * written, and why) or `failed`; `made`, the relay request it left, for the bridge to follow; and `covered`, the round whose replies
- * an approval said may go by themselves, whether or not its session could be told. Never rejects.
+ * written, and why) or `failed`; `made`, the relay request it left, for the bridge to follow; `covered`, the round whose replies an
+ * approval said may go by themselves; and `untold`, what was recorded with its session not told, for Retry. Never rejects.
  *
  * `d`: `run(tool, args, options)`, answering `{ json }` or `{ error, code }`; `rules`, cerebro's functions; `rounds`,
- * `relay` and `seen`, as last read; `myWork`, your open pull requests; `now()`; `sleep(ms)`.
+ * `relay` and `seen`, as last read; `myWork`, your open pull requests; `woken` and `untold`, by key, the session last told
+ * and what a session was not; `now()`; `sleep(ms)`.
  */
 export async function carryOut(command, d) {
 	try {
 		const { action, args } = command
 		if (WANTS[action] === undefined || !isKey(args?.key) || !WANTS[action](args)) return { state: 'failed', text: 'Your PC could not read what the phone asked for, so nothing was done.' }
 		const age = (d.now() - Date.parse(command.issued_at)) / 1000
+		if (PRESSES.has(action) && age < -PRESS_TTL_S) {
+			return { state: 'refused', text: "Your phone's clock is ahead of your PC's by more than a minute, so nothing was done." }
+		}
 		if (!(age <= (PRESSES.has(action) ? PRESS_TTL_S : TTL_S))) {
 			return { state: 'refused', text: `It was pressed ${Number.isNaN(age) ? 'at an unknown time' : `${Math.round(age)} s ago`}, so nothing was done. Press again.` }
 		}
 		return { state: 'done', ...await ACTIONS[action](args, helpers(d)) }
 	} catch (err) {
-		return { state: err instanceof Stop ? err.state : 'failed', text: err.message, ...(err.covered === undefined ? {} : { covered: err.covered }) }
+		return { state: err instanceof Stop ? err.state : 'failed', text: err.message, ...(err.covered === undefined ? {} : { covered: err.covered }), ...(err.untold === undefined ? {} : { untold: err.untold }) }
 	}
 }
 
 /**
  * Sends replies an approval on the phone covered, with nobody pressing: the store takes it only while it finds nothing in
- * them the triage did not show. Answers `{ text }`, and `made` when the session was told. Never rejects.
+ * them the triage did not show. Answers `{ text }`, with `made` or `untold` as carryOut. Never rejects.
  */
-export async function sendCovered(key, pins, d) {
+export async function sendCovered(key, round, pins, d) {
 	const h = helpers(d)
 	try {
-		if (await h.press(key, 'send', pins, ['--by', 'auto']) === null) return { text: 'already sent' }
+		await h.atRound(key, round)
+		if (!(await h.press(key, round, 'send', pins, ['--by', 'auto']))) return { text: 'already sent' }
 		return await h.wake(key, 'send pressed', 'Sent.', { manual: false })
 	} catch (err) {
-		return { text: err.message }
+		return { text: err.message, ...(err.untold === undefined ? {} : { untold: err.untold }) }
 	}
 }
 
@@ -104,6 +111,29 @@ export function helpers(d) {
 		return answer.json
 	}
 	const show = key => store(['show', key])
+	/**
+	 * A write. When the tool gave no usable answer (it timed out, say) the write may have landed all the same: `landed`, asked
+	 * of the round as it now stands, says whether it did, and the round is then the answer. Without it nobody can tell.
+	 */
+	async function write(args, { stdin, landed } = {}) {
+		const answer = await tool(TRIAGE, args, stdin === undefined ? undefined : { stdin })
+		if (answer.error === undefined) return answer.json
+		if (answer.code !== null && answer.code !== 0) throw new Stop(answer.code === NOT_GRANTED ? 'refused' : 'failed', answer.error)
+		const unknown = `${answer.error}. It is not known whether it was recorded: look at the round before pressing again.`
+		if (landed === undefined) throw new Stop('failed', unknown)
+		const round = await show(args[1]).catch(() => { throw new Stop('failed', unknown) })
+		if (!landed(round)) throw new Stop('failed', `${answer.error}, and nothing was recorded.`)
+		return round
+	}
+	/** The round as it now stands, held to the one the phone had drawn, and to its revision when one is given. */
+	async function atRound(key, n, rev) {
+		const round = await show(key)
+		if (round.round !== n) refuse(`${key} is on another round than the one you saw, so nothing was done.`)
+		if (rev !== undefined && round.rev !== rev) refuse(`${key}'s round changed since you saw it, so nothing was done. Look again.`)
+		return round
+	}
+	/** What a session was not told of on this round, or null. */
+	const untoldOn = (key, n) => (d.untold?.[key]?.round === n ? d.untold[key] : null)
 	/** The session recorded for a key, null with none. */
 	async function recordOf(key) {
 		const answer = await tool(TICKET, ['session', key])
@@ -118,6 +148,8 @@ export function helpers(d) {
 		const answer = await tool(TRIAGE, [
 			'relay-put', key, '--env', r.env, '--what', r.what, '--round', String(r.round), '--phase', r.phase, ...flags, ...target, ...r.prs.flatMap(pr => ['--pr', pr]),
 		])
+		// Refused while a press for the other environment is being delivered.
+		if (answer.code === NOT_GRANTED) throw new Error(`another press on ${key} is still being delivered`)
 		if (answer.error !== undefined) throw new Error(answer.error)
 		const { queued, request } = answer.json
 		const line = rules.relayLine(request, d.relay !== null && rules.beatFresh(d.relay.beats, r.env, d.now(), d.seen), r.env)
@@ -125,39 +157,57 @@ export function helpers(d) {
 			line, made: { key, id: (queued === true ? request.next : request)?.id ?? null, env: r.env, what: r.what, round: r.round, target: r.target },
 		}
 	}
+	/** Ends an action whose record stands though nobody could be told of it. */
+	const notTold = (untold, why, said = 'Recorded, but the session was not told') =>
+		Object.assign(new Stop('failed', `${said}: ${why}. Retry tells it.`), { untold })
 	/**
 	 * Tells the session working `key` of a press already recorded, going by the round as it now stands. `said` leads the
-	 * answer. What fails here fails the telling only, and says the press stands.
+	 * answer; `n`, the round pressed on. What fails here fails the telling only, and says the press stands.
 	 */
-	async function wake(key, what, said, { mayResume = false, manual = true } = {}) {
+	async function wake(key, what, said, { mayResume = false, manual = true, n } = {}) {
+		const untold = { key, round: n, what, env: null }
 		try {
 			const round = await show(key)
+			untold.round = round.round
 			const record = await recordOf(key)
 			const target = rules.targetOf(round, record)
 			if (rules.handingOffFor(round, record, target)) return { text: `${said} ${key} is being handed off: the new session acts on it once it has taken over.` }
 			if (target === null) throw new Error('no session is working it')
+			untold.env = target.env
 			const { line, made } = await put(key, { env: target.env, what, round: round.round, phase: round.phase, manual, mayResume, target, prs: round.prs.map(p => p.pr) })
 			return { text: `${said} ${line}`, made }
 		} catch (err) {
-			throw new Stop('failed', `Recorded, but the session was not told: ${err.message}. Retry tells it.`)
+			throw notTold(untold, err.message)
 		}
 	}
-	/** Records one of the round's three presses; null when the round was already past it. */
-	async function press(key, which, pins, flags = []) {
-		const answer = await store(['press', key, which, '--pins-stdin', ...flags], JSON.stringify(pins))
-		return answer?.repeat === true ? null : answer
+	/** Records one of the round's three presses; false when the round was already past it. */
+	async function press(key, n, which, pins, flags = []) {
+		const answer = await write(['press', key, which, '--pins-stdin', ...flags], {
+			stdin: JSON.stringify(pins), landed: r => r.round === n && r.presses?.[which] != null,
+		})
+		return answer?.repeat !== true
 	}
-	return { ...d, tool, store, show, recordOf, put, wake, press }
+	/** What a press the round was already past says. */
+	const already = (key, n, text) => ({ text: untoldOn(key, n) === null ? `${text}.` : `${text}, but its session was not told. Retry tells it.` })
+	return { ...d, tool, store, write, show, atRound, untoldOn, recordOf, put, wake, press, already, notTold }
 }
 
 const resume = args => ({ mayResume: args.may_resume === true })
 const openQuestions = n => `${n} question${n === 1 ? ' is' : 's are'} still open.`
 
 /** What follows an answer: the session goes on once no question is left. */
-async function afterAnswer(key, said, h) {
-	const open = (await h.show(key)).view.open_questions.length
-	return open > 0 ? { text: `${said} ${openQuestions(open)}` } : h.wake(key, 'question answered', said)
+async function afterAnswer(key, n, said, h) {
+	let open
+	try {
+		open = (await h.show(key)).view.open_questions.length
+	} catch (err) {
+		throw h.notTold({ key, round: n, what: 'question answered', env: null }, err.message)
+	}
+	return open > 0 ? { text: `${said} ${openQuestions(open)}` } : h.wake(key, 'question answered', said, { n })
 }
+
+/** Whether each question of `ids` has its answer. */
+const answered = ids => r => ids.every(id => r.questions.find(q => q.id === id)?.answer != null)
 
 const ACTIONS = {
 	async triage(args, h) {
@@ -173,6 +223,8 @@ const ACTIONS = {
 		const target = rules.targetOf(null, record, 'triage')
 		if (rules.handingOffFor(null, record, target)) refuse(`${key} is being handed off to a new session, so nothing was started. Press again once it has taken over.`)
 		if (target === null && rules.isPrKey(key)) refuse('No session has worked this pull request. Start its triage at your desk.')
+		// The phone names an environment only for a ticket it saw no session on.
+		if (target !== null && args.env != null) refuse(`${key} has a session now, so no new one was started. Look at it again.`)
 		const env = target?.env ?? args.env
 		if (env == null) refuse(`No session has worked ${key}. Choose where to start one.`)
 		// In the other environment the session that takes the request checks its own checkouts.
@@ -181,65 +233,71 @@ const ACTIONS = {
 			const branches = prs.map(pr => {
 				const [project, repo, id] = pr.split('/')
 				const mine = (h.myWork ?? []).find(p => p.project === project && p.repo === repo && String(p.id) === id)
-				return { project, repo, id: Number(id), from_branch: mine?.from_branch ?? null }
+				if (mine === undefined) refuse(`${pr} is not among your open pull requests as last read, so nothing was started. Refresh the list.`)
+				return { project, repo, id: Number(id), from_branch: mine.from_branch ?? null }
 			})
 			const why = rules.workspaceRefusal(key, branches, read.json?.workspaces ?? null)
 			if (why !== null) refuse(why)
 		}
-		const asked = await h.store(['request', key, ...prs.flatMap(pr => ['--pr', pr])])
+		const asked = await h.write(['request', key, ...prs.flatMap(pr => ['--pr', pr])], { landed: r => r.phase === 'requested' && r.owner === null })
 		if (asked.repeat === true) refuse(`A round on ${key} is already under way (${asked.phase.replaceAll('-', ' ')}).`)
 		try {
 			const { line, made } = await h.put(key, { env, what: 'triage requested', round: asked.round, phase: 'requested', target, prs, ...resume(args) })
 			return { text: `Triage requested. ${line}`, made }
 		} catch (err) {
-			throw new Stop('failed', `The triage is requested, but no session was told: ${err.message}. Retry tells it.`)
+			throw h.notTold({ key, round: asked.round, what: 'triage requested', env }, err.message, 'The triage is requested, but no session was told')
 		}
 	},
 
-	async rule({ key, row, rev, verdict }, h) {
-		const round = await h.show(key)
+	async rule({ key, round: n, row, rev, verdict }, h) {
+		const round = await h.atRound(key, n)
 		const drawn = round.rows.find(r => r.id === row)
 		// Taking a ruling back is not pinned by the store, so the row is held to what was drawn here.
 		if (drawn === undefined || drawn.rev !== rev) refuse(`${row} changed since you saw it. It is shown as it now stands.`)
 		const clears = round.phase !== 'replies-ready' && verdict === drawn.verdict
-		await h.store(['rule', key, row, ...(clears ? ['--clear'] : ['--verdict', verdict, '--expect-rev', String(rev)])])
+		// A clear counts as a change to the plan even with nothing to clear, and would refuse an Approve drawn before it.
+		if (clears && round.rulings?.[row] === undefined) return { text: 'That is the verdict already.' }
+		await h.write(['rule', key, row, ...(clears ? ['--clear'] : ['--verdict', verdict, '--expect-rev', String(rev)])])
 		return { text: 'Recorded.' }
 	},
 
 	async answer({ key, round, question, text }, h) {
-		await h.store(['answer', key, question, '--stdin', '--expect-round', String(round)], text)
-		return afterAnswer(key, 'Answered.', h)
+		await h.write(['answer', key, question, '--stdin', '--expect-round', String(round)], { stdin: text, landed: answered([question]) })
+		return afterAnswer(key, round, 'Answered.', h)
 	},
 
 	async recommended({ key, round, questions }, h) {
-		await h.store(['answer', key, ...questions, '--recommended', '--expect-round', String(round)])
-		return afterAnswer(key, 'Answered as recommended.', h)
+		await h.write(['answer', key, ...questions, '--recommended', '--expect-round', String(round)], { landed: answered(questions) })
+		return afterAnswer(key, round, 'Answered as recommended.', h)
 	},
 
 	async ask({ key, round, row, rev, text }, h) {
-		await h.store(['query', key, row, '--stdin', '--expect-round', String(round), '--expect-rev', String(rev)], text)
-		return h.wake(key, 'asked about a row', 'Asked.')
+		const landed = r => r.queries.some(q => q.row === row && q.text.trim() === text.trim())
+		await h.write(['query', key, row, '--stdin', '--expect-round', String(round), '--expect-rev', String(rev)], { stdin: text, landed })
+		return h.wake(key, 'asked about a row', 'Asked.', { n: round })
 	},
 
-	async edit({ key, reply, rev, text }, h) {
-		await (text === null ? h.store(['edit', key, reply, '--clear']) : h.store(['edit', key, reply, '--expect-rev', String(rev), '--stdin'], text))
+	async edit({ key, round, reply, rev, text }, h) {
+		await h.atRound(key, round)
+		await (text === null ? h.write(['edit', key, reply, '--clear']) : h.write(['edit', key, reply, '--expect-rev', String(rev), '--stdin'], { stdin: text }))
 		return { text: text === null ? "The session's own reply will post." : 'Saved. Your words post in place of the reply.' }
 	},
 
-	async strike({ key, target, undo }, h) {
-		await h.store(['strike', key, target, ...(undo === true ? ['--undo'] : [])])
+	async strike({ key, round, target, undo }, h) {
+		await h.atRound(key, round)
+		await h.write(['strike', key, target, ...(undo === true ? ['--undo'] : [])])
 		return { text: undo === true ? 'Put back.' : 'Struck.' }
 	},
 
 	async approve(args, h) {
-		const { key, pins } = args
+		const { key, round, pins } = args
+		await h.atRound(key, round)
 		let covers = args.covers_send === true
 		if (covers) covers = (await h.tool(TRIAGE, ['respond-switch'])).json?.on === true
-		if (await h.press(key, 'approve', pins, covers ? ['--covers-send'] : []) === null) return { text: 'It was already approved.' }
-		const round = (h.rounds ?? []).find(r => r.key === key)?.round
-		const covered = covers && round !== undefined ? { covered: { key, round } } : {}
+		if (!(await h.press(key, round, 'approve', pins, covers ? ['--covers-send'] : []))) return h.already(key, round, 'It was already approved')
+		const covered = covers ? { covered: { key, round } } : {}
 		try {
-			const told = await h.wake(key, 'triage approved', 'Approved.', resume(args))
+			const told = await h.wake(key, 'triage approved', 'Approved.', { ...resume(args), n: round })
 			return { ...told, ...covered, text: args.covers_send === true && !covers ? `${told.text} The replies will wait for your Send.` : told.text }
 		} catch (err) {
 			throw Object.assign(err, covered)
@@ -247,42 +305,59 @@ const ACTIONS = {
 	},
 
 	async send(args, h) {
-		if (await h.press(args.key, 'send', args.pins) === null) return { text: 'The replies were already sent.' }
-		return h.wake(args.key, 'send pressed', 'Send pressed.', resume(args))
+		const { key, round, pins } = args
+		await h.atRound(key, round)
+		if (!(await h.press(key, round, 'send', pins))) return h.already(key, round, 'The replies were already sent')
+		return h.wake(key, 'send pressed', 'Send pressed.', { ...resume(args), n: round })
 	},
 
 	async resolve(args, h) {
-		const offered = (await h.show(args.key)).report?.resolve
+		const { key, round, pins } = args
+		const now = await h.atRound(key, round)
+		// Looked at before the merge check, which the pull requests a first press merged would fail.
+		if (['resolving', 'resolved'].includes(now.phase)) return h.already(key, round, 'It was already being resolved')
+		const offered = now.report?.resolve
 		if (offered?.offered !== true) refuse('Resolve waits: the report does not offer it.')
 		const check = await mergeable(h.run, h.rules, offered.prs)
 		if (!check.ok) refuse(`Resolve waits: ${check.why}`)
-		if (await h.press(args.key, 'resolve', args.pins) === null) return { text: 'It was already being resolved.' }
-		return h.wake(args.key, 'resolve pressed', 'Resolve pressed.', resume(args))
+		if (!(await h.press(key, round, 'resolve', pins))) return h.already(key, round, 'It was already being resolved')
+		return h.wake(key, 'resolve pressed', 'Resolve pressed.', { ...resume(args), n: round })
 	},
 
 	async retry(args, h) {
-		const { key } = args
-		const round = await h.show(key)
+		const { key, rev } = args
+		const { rules } = h
+		const round = await h.atRound(key, args.round, rev)
+		const wakes = { ...resume(args), n: round.round }
 		if (round.phase === 'failed') {
-			await h.store(['retry', key])
-			return h.wake(key, 'retry', 'Retried.', resume(args))
+			await h.write(['retry', key], { landed: r => r.phase !== 'failed' })
+			return h.wake(key, 'retry', 'Retried.', wakes)
 		}
-		const held = h.rules.relayOf(await h.store(['relay-list']), key, HERE)
+		const relay = await h.store(['relay-list'])
+		const left = rules.relayOf(relay, key, HERE)
+		const held = left?.round === round.round ? left : null
+		const untold = h.untoldOn(key, round.round)
 		// A press that did not reach its session is sent again as it was: it is recorded already.
-		const unheard = held !== null && held.round === round.round && held.phase === round.phase && ['refused', 'failed'].includes(held.result?.outcome)
-		if (!unheard && round.view.at_work !== true) refuse(`${key}'s round is not stalled: there is nothing to retry.`)
-		// A triage meant for a new session has nobody to tell: a new one is asked for again, where it was.
-		if (round.phase === 'requested' && h.rules.targetOf(round, await h.recordOf(key)) === null) {
-			if (held === null) refuse(`Nobody took up the triage of ${key}. Drop it and start again.`)
-			const { line, made } = await h.put(key, { env: held.env, what: 'triage requested', round: round.round, phase: round.phase, target: null, prs: round.prs.map(p => p.pr), ...resume(args) })
+		const unheard = held !== null && held.phase === round.phase && ['refused', 'failed'].includes(held.result?.outcome)
+		const there = env => rules.liveThere(relay, env, h.now(), h.seen)
+		const stalled = rules.stallOf({ ...round, at_work: round.view.at_work === true }, there(null)[HERE] ?? null, h.now(), HERE, h.woken?.[key] ?? null, there(HERE)) === 'stalled'
+		if (untold === null && !unheard && !stalled) refuse(`${key}'s round is not stalled: there is nothing to retry.`)
+		const open = round.view.open_questions.length
+		if (untold?.what === 'question answered' && open > 0) refuse(`${openQuestions(open)} The session goes on once all are answered.`)
+		// A triage meant for a new session has nobody to tell: a new one is asked for again, where it was. Not while one may
+		// be on its way, since a second request would start a second session.
+		if (round.phase === 'requested' && rules.targetOf(round, await h.recordOf(key)) === null) {
+			const env = untold?.env ?? (unheard ? held.env : null)
+			if (env === null) refuse(`Nobody took up the triage of ${key}. Drop it and start again.`)
+			const { line, made } = await h.put(key, { env, what: 'triage requested', round: round.round, phase: round.phase, target: null, prs: round.prs.map(p => p.pr), ...resume(args) })
 			return { text: `Told again. ${line}`, made }
 		}
-		const what = unheard ? held.what : round.phase === 'requested' ? 'triage requested' : round.phase === 'approved' ? 'triage approved' : 'retry'
-		return h.wake(key, what, 'Told again.', resume(args))
+		const what = untold?.what ?? (unheard ? held.what : round.phase === 'requested' ? 'triage requested' : round.phase === 'approved' ? 'triage approved' : 'retry')
+		return h.wake(key, what, 'Told again.', wakes)
 	},
 
 	async drop({ key, round, rev }, h) {
-		await h.store(['drop', key, '--expect-round', String(round), '--expect-rev', String(rev)])
+		await h.write(['drop', key, '--expect-round', String(round), '--expect-rev', String(rev)], { landed: r => r.phase === 'dropped' })
 		return { text: 'The round was dropped.' }
 	},
 

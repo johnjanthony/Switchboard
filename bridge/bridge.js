@@ -15,6 +15,8 @@ const RESEND_AFTER_MS = 30_000
 // How often rounds at work, and presses on their way, are looked at though no folder changed: a stall writes nothing.
 const LOOK_EVERY_MS = 30_000
 
+const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key))
+
 /**
  * `d`: `load()` cerebro's code as it is on disk now; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
  * `readWhole(wanted)`, those rounds whole; `readMerges(rules, offered)`; `respondOn()`; `folderTimes()`, which changes when a
@@ -54,6 +56,7 @@ export function createBridge(d) {
 	let approved = {}
 	let woken = {}
 	let refused = {}
+	let untold = {}
 	let results = [] // what the service has not taken yet of the presses' outcomes
 	let presses = Promise.resolve()
 	let turn = Promise.resolve()
@@ -95,12 +98,12 @@ export function createBridge(d) {
 	}
 
 	/** What a press and its follow-up are judged by. */
-	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [] })
+	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [], woken, untold })
 
 	async function persist() {
 		// What was announced is known here whether or not the file takes it; only a restart would announce it again.
 		try {
-			await d.state.save({ keys, at: keysAt, shown: built, events: heard, made, approved, woken, refused })
+			await d.state.save({ keys, at: keysAt, shown: built, events: heard, made, approved, woken, refused, untold })
 			saveError = null
 		} catch (err) {
 			if (saveError !== err.message) d.log(`the state could not be saved: ${err.message}`)
@@ -112,7 +115,7 @@ export function createBridge(d) {
 	function drawRounds() {
 		if (code === null || wanted === null) return { drawn: null, events: [], heard }
 		const { rules } = code
-		const c = { relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken }
+		const c = { relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold }
 		const drawn = Object.fromEntries(wanted.map(listed => {
 			const answer = whole[listed.key] ?? { error: 'it was not read' }
 			try {
@@ -161,9 +164,11 @@ export function createBridge(d) {
 		publish(fresh, quiet)
 	}
 
+	const holdUntold = ({ key, round, what, env }) => { untold = { ...untold, [key]: { round, what, env } } }
+
 	/** Follows up the presses made here; whether that may have changed a round. */
 	async function followUp(want) {
-		const before = JSON.stringify([made, approved, woken, refused])
+		const before = JSON.stringify([made, approved, woken, refused, untold])
 		// A press made while this runs adds to these, so what is followed is taken out and what is left of it put back.
 		const following = made
 		const waiting = approved
@@ -173,7 +178,10 @@ export function createBridge(d) {
 		refused = { ...refused, ...left.refused }
 		// Once a round has an owner, that is who works it.
 		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => want.some(r => r.key === key && r.owner == null)))
-		if (JSON.stringify([made, approved, woken, refused]) !== before) await persist()
+		for (const one of left.untold ?? []) holdUntold(one)
+		// It is about one round: over with it, or with the next.
+		untold = Object.fromEntries(Object.entries(untold).filter(([key, u]) => want.some(r => r.key === key && r.round === u.round)))
+		if (JSON.stringify([made, approved, woken, refused, untold]) !== before) await persist()
 		return left.wrote === true
 	}
 
@@ -256,10 +264,13 @@ export function createBridge(d) {
 		result ??= await d.carryOut(command, context())
 		d.log(`${command.action} ${command.args?.key ?? ''}: ${result.state}: ${result.text}`)
 		const { made: request, covered } = result
+		if (result.untold !== undefined) holdUntold(result.untold)
 		if (request !== undefined) {
+			// Whatever this session was not told of before, it now looks at its round.
+			untold = without(untold, request.key)
 			made = [...made, request]
 			if (request.target !== null) woken = { ...woken, [request.key]: { sessionId: request.target.sessionId, env: request.target.env } }
-			if (request.what === 'triage requested') refused = Object.fromEntries(Object.entries(refused).filter(([key]) => key !== request.key))
+			if (request.what === 'triage requested') refused = without(refused, request.key)
 		}
 		if (covered !== undefined) approved = { ...approved, [`${covered.key}#${covered.round}`]: { left: null } }
 		results.push({ id: command.id, state: result.state, text: result.text })
@@ -322,6 +333,7 @@ export function createBridge(d) {
 			approved = state?.approved ?? {}
 			woken = state?.woken ?? {}
 			refused = state?.refused ?? {}
+			untold = state?.untold ?? {}
 		}
 		const asked = await d.getCommands()
 		if (asked === null) {

@@ -9,13 +9,15 @@ const HERE = 'WIN'
 /**
  * One look, after the rounds and the relay were read. `made`: the bridge's own requests; `approved`: the rounds approved on
  * the phone whose replies may go by themselves, by `<key>#<round>`, each with the batch `left` for the person. Answers both
- * as they now stand; `refused`, why each refused triage was, by key; and `wrote`, whether a round may have changed, so what
+ * as they now stand; `refused`, why each refused triage was, by key; `untold`, what was sent
+ * with its session not told; and `wrote`, whether a round may have changed, so what
  * was read of it is old. `d` as for carryOut, and `log(text)`.
  */
 export async function follow({ read, relay, made, approved }, d) {
 	const h = helpers(d)
 	const kept = []
 	const refused = {}
+	const untold = []
 	let wrote = false
 	for (const m of made) {
 		const req = d.rules.relayOf(relay, m.key, HERE)
@@ -58,11 +60,12 @@ export async function follow({ read, relay, made, approved }, d) {
 			continue
 		}
 		wrote = true
-		const sent = await sendCovered(key, r.view.pins.send, d)
+		const sent = await sendCovered(key, r.round, r.view.pins.send, d)
 		d.log(`${key}'s replies: ${sent.text}`)
 		if (sent.made !== undefined) kept.push(sent.made)
+		if (sent.untold !== undefined) untold.push(sent.untold)
 	}
-	return { made: kept, approved: waiting, refused, wrote }
+	return { made: kept, approved: waiting, refused, untold, wrote }
 }
 
 /** Why replies the approval covered do not go by themselves now; null when they may. */

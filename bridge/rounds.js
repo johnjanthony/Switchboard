@@ -101,7 +101,8 @@ function drawPress(rules, r, merges, respondOn) {
 /**
  * One round for the phone, from `answer` (`{ round }` or `{ error }`). `c`: `listed`, its line in the store's list;
  * `relay` and `seen`, the relay listing and its beats as first seen; `merges`, the merge checks by resolve key;
- * `respondOn`, whether an approval sends the replies too; `woken`, the session the bridge last woke for each key.
+ * `respondOn`, whether an approval sends the replies too; `woken`, the session the bridge last woke for each key; `untold`,
+ * what a session could not be told of, by key.
  */
 export function drawRound(rules, answer, c) {
 	const { listed, relay, seen, nowMs } = c
@@ -124,7 +125,9 @@ export function drawRound(rules, answer, c) {
 	const stalled = () => rules.stallOf(listed, there[HERE] ?? null, nowMs, HERE, c.woken[r.key] ?? null, rules.liveThere(relay, HERE, nowMs, seen)) === 'stalled'
 	const unheard = req !== null && req.phase === r.phase && ['refused', 'failed'].includes(req.result?.outcome)
 	const stuck = r.phase === 'failed' ? 'failed'
-		: handoff !== null || rules.isOver(r.phase) || r.view.open_questions.length > 0 ? null
+		: handoff !== null || rules.isOver(r.phase) ? null
+		: c.untold?.[r.key]?.round === r.round ? 'stalled'
+		: r.view.open_questions.length > 0 ? null
 		: unheard || stalled() ? 'stalled' : null
 	return {
 		...head,

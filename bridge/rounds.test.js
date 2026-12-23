@@ -198,3 +198,9 @@ test('a 20 KB comment with code, emoji and < is unchanged', opts, () => {
 	r.rows[0].comment = comment
 	assert.equal(JSON.parse(JSON.stringify(draw(r))).rows[0].comment, comment)
 })
+
+test('a round whose session was not told of a press is stuck, whatever its phase', opts, () => {
+	const untold = { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } }
+	assert.equal(draw(whole('DM-7'), { untold }).stuck, 'stalled')
+	assert.equal(draw(whole('DM-7', 'triage-ready', { round: 2 }), { untold }).stuck, null)
+})

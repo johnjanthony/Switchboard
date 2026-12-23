@@ -590,3 +590,19 @@ test('replies that just went by themselves are shown as sent, not announced as w
 	await w.step()
 	assert.deepEqual([w.last().rounds['DM-7'].phase, w.last().events], ['sending', []])
 })
+
+test('a session that was not told is remembered, across a restart, until a press reaches it', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	w.carry = async () => ({ state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, what: 'question answered', env: 'WSL' } })
+	w.commands = [command('c1', 'answer')]
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].stuck, 'stalled')
+	w.bridge = w.make()
+	await w.step()
+	w.carry = async () => ({ state: 'done', text: 'x', made: { key: 'DM-7', id: 'r', env: 'WSL', what: 'question answered', round: 1, target: null } })
+	w.commands = [command('c2', 'retry')]
+	await w.step()
+	assert.deepEqual(w.carried.at(-1)[1].untold, { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } })
+	assert.equal(w.last().rounds['DM-7'].stuck, null)
+})

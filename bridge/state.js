@@ -1,7 +1,7 @@
 // What the bridge remembers across its own restarts: `keys`, what was already waiting on the person; `at`, when that was
 // last announced or found unchanged; `shown`, the last lists it made, for a start that cannot read; `events`, what was said of
 // the rounds; and of the presses made here: `made`, their relay requests; `approved`, the approvals that cover the send;
-// `woken`, the session each round was last sent to; `refused`, why a triage was.
+// `woken`, the session each round was last sent to; `untold`, what one could not be told of; `refused`, why a triage was.
 
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
 import { dirname } from 'node:path'
