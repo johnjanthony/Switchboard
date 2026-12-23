@@ -26,10 +26,13 @@ data class PrQuestion(val id: String, val row: String?, val text: String, val re
 /** Something asked about a row; [note] is the session's answer, null until there is one. */
 data class PrQuery(val text: String, val note: String?)
 
-/** A reviewer's point as the session judged it. [effective] is John's ruling while one stands, else [verdict]. */
+/**
+ * A reviewer's point as the session judged it. [effective] is John's ruling while one stands, else [verdict]; [rulingStale]
+ * once the session wrote the row again after his ruling, which then counts no more.
+ */
 data class PrRow(
 	val id: String, val rev: Int, val pr: String, val ask: String, val reviewer: String?, val comment: String?, val reasoning: String?, val plan: String?,
-	val verdict: String, val effective: String, val overruled: Boolean, val needsVerdict: Boolean, val rulable: Boolean, val gone: Boolean, val defer: String?,
+	val verdict: String, val effective: String, val overruled: Boolean, val rulingStale: Boolean, val needsVerdict: Boolean, val rulable: Boolean, val gone: Boolean, val defer: String?,
 	val queries: List<PrQuery>, val notes: List<String>,
 )
 
@@ -56,6 +59,13 @@ data class PrRound(
 	val receiver: Boolean,
 ) {
 	val openQuestions: List<PrQuestion> get() = questions.filter { it.answer == null }
+
+	/** Whether its questions can still be answered: until it is over, a failed one included. */
+	val takesAnswers: Boolean get() = phase !in OVER
+
+	/** The round with nothing left to press, for one that went while its screen was open. */
+	fun toReadOnly(): PrRound =
+		copy(phase = GONE, press = null, stuck = null, relay = relay?.copy(yes = null), rows = rows.map { it.copy(rulable = false) })
 }
 
 /** The open round's screen: [round] is null before it arrived, and [gone] once it is not listed any more. */
@@ -79,6 +89,9 @@ sealed interface PrPress {
 	/** [state] is `done`, `refused` or `failed`. */
 	data class Ended(val state: String, val text: String) : PrPress
 }
+
+private const val GONE = "over"
+private val OVER = setOf("sent", "resolved", "done", "dropped", GONE)
 
 private const val NO_ANSWER_AFTER_MS = 90_000L
 
@@ -137,7 +150,8 @@ private fun row(o: JSONObject): PrRow {
 	val defer = o.optJSONObject("defer")
 	return PrRow(
 		o.getString("id"), o.getInt("rev"), o.getString("pr"), o.getString("ask"), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
-		o.getString("verdict"), o.getString("effective"), o.optBoolean("overruled"), o.optBoolean("needs_verdict"), o.optBoolean("rulable"), o.optBoolean("gone"),
+		o.getString("verdict"), o.getString("effective"), o.optBoolean("overruled"), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"),
+		o.optBoolean("rulable"), o.optBoolean("gone"),
 		defer?.let { it.text("ticket") ?: "new in ${it.optString("project")}" }, o.each("queries") { PrQuery(it.getString("text"), it.text("note")) }, o.strings("notes"),
 	)
 }

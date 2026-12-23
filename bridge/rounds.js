@@ -73,7 +73,7 @@ function drawRow(rules, r, row) {
 	return {
 		id: row.id, rev: row.rev, pr: row.pr, ask: row.ask, reviewer: row.reviewer ?? null, comment: row.comment ?? null,
 		reasoning: row.reasoning ?? null, plan: row.plan ?? null, verdict: row.verdict, effective: seen?.effective ?? row.verdict,
-		overruled: seen?.overruled === true, needs_verdict: seen?.needs_verdict === true, rulable: rules.verdictLive(r, row), gone: row.gone === true,
+		overruled: seen?.overruled === true, ruling_stale: seen?.ruling_stale === true, needs_verdict: seen?.needs_verdict === true, rulable: rules.verdictLive(r, row), gone: row.gone === true,
 		defer: row.defer == null ? null : { ticket: row.defer.ticket ?? null, project: row.defer.project },
 		queries: r.queries.filter(q => q.row === row.id).map(q => ({ id: q.id, text: q.text, note: noteOf(q.id) })),
 		notes: r.notes.filter(n => n.row === row.id && n.query == null).map(n => n.text),

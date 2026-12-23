@@ -101,6 +101,9 @@ test('a row carries the store\'s verdict, whether it takes a ruling, and its que
 	assert.deepEqual([row.verdict, row.effective, row.overruled, row.rulable, row.rev], ['fix', 'push-back', true, true, 2])
 	assert.deepEqual([row.queries, row.notes], [[{ id: 'A1', text: 'Why?', note: 'Because.' }, { id: 'A2', text: 'And?', note: null }], ['Seen it.']])
 	assert.equal(draw({ ...r, phase: 'fixing' }).rows[0].rulable, false)
+	assert.equal(row.ruling_stale, false)
+	const lapsed = { ...r, view: view(r, { rows: [{ id: 'T1', effective: 'fix', overruled: false, ruling_stale: true, needs_verdict: false }] }) }
+	assert.equal(draw(lapsed).rows[0].ruling_stale, true)
 })
 
 test('the replies carry the person\'s edit, their tasks, commits and tests', opts, () => {

@@ -14,6 +14,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -42,29 +43,38 @@ import io.github.johnjanthony.switchboard.PrInboxState
 import io.github.johnjanthony.switchboard.PrItem
 import io.github.johnjanthony.switchboard.PrLine
 import io.github.johnjanthony.switchboard.PrList
+import io.github.johnjanthony.switchboard.PrSent
+import io.github.johnjanthony.switchboard.PrTriage
 import io.github.johnjanthony.switchboard.prAge
 import io.github.johnjanthony.switchboard.prHiddenLabel
 import io.github.johnjanthony.switchboard.prInboxNotice
 import io.github.johnjanthony.switchboard.prSectionNotes
+import io.github.johnjanthony.switchboard.prTriageArgs
+import io.github.johnjanthony.switchboard.prTriageConfirm
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import io.github.johnjanthony.switchboard.widgetStale
 import kotlinx.coroutines.delay
+import org.json.JSONObject
 
 private const val REFRESH_GIVES_UP_MS = 30_000L
 
 /**
- * The findings pane's three lists. Rows do nothing when tapped: Bitbucket cannot be reached from the phone, so there is
- * nothing to open.
+ * The findings pane's three lists. A row of yours opens its respond round, or offers to start one; the two review lists do
+ * nothing when tapped, since Bitbucket cannot be reached from the phone.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: () -> Unit, onBack: () -> Unit) {
+fun PullRequestsScreen(
+	state: PrInboxState, serverSeenAt: String?, sent: Map<String, PrSent>, onRefresh: () -> Unit, onOpenRound: (key: String) -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject) -> Unit, onForget: (place: String) -> Unit, onBack: () -> Unit,
+) {
 	// Ages and the "these lists are old" line move with the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
-	LaunchedEffect(state, serverSeenAt) {
+	val waiting = sent.values.any { it.result == null }
+	LaunchedEffect(state, serverSeenAt, sent) {
 		while (true) {
 			nowMs = System.currentTimeMillis()
-			delay(30_000L)
+			delay(if (waiting) 2_000L else 30_000L)
 		}
 	}
 	val inbox = state.inbox
@@ -82,6 +92,16 @@ fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: ()
 	var mineWhole by rememberSaveable { mutableStateOf(false) }
 	var askedWhole by rememberSaveable { mutableStateOf(false) }
 	var botWhole by rememberSaveable { mutableStateOf(false) }
+	// The triage about to be started, as it was drawn, and where, once that is chosen.
+	var starting by remember { mutableStateOf<PrTriage?>(null) }
+	var startIn by remember { mutableStateOf<String?>(null) }
+	val rows = PrRowActions(
+		ask = { key -> PrAsk(key, sent, nowMs, onAsk, onForget) }, open = onOpenRound,
+		start = {
+			starting = it
+			startIn = it.offer.singleOrNull()
+		},
+	)
 
 	Scaffold(
 		topBar = {
@@ -115,7 +135,7 @@ fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: ()
 					}
 				}
 				if (inbox != null) {
-					section("Your pull requests", inbox.mine, nowMs, mineWhole, onShowHidden = { mineWhole = it })
+					section("Your pull requests", inbox.mine, nowMs, mineWhole, onShowHidden = { mineWhole = it }, actions = rows)
 					section("Asked of you", inbox.asked, nowMs, askedWhole, onShowHidden = { askedWhole = it })
 					section(
 						"Review bot", inbox.bot, nowMs, botWhole, onShowHidden = { botWhole = it },
@@ -125,12 +145,44 @@ fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: ()
 			}
 		}
 	}
+
+	starting?.let { triage ->
+		StartTriage(
+			triage, startIn, onEnv = { startIn = it }, onDismiss = { starting = null },
+			onStart = { args ->
+				starting = null
+				onAsk("${triage.key}:triage", "triage", args)
+			},
+		)
+	}
+}
+
+/** Starting a triage: for a ticket no session has worked, first where a new one should start; then the yes. */
+@Composable
+private fun StartTriage(triage: PrTriage, env: String?, onEnv: (String) -> Unit, onStart: (JSONObject) -> Unit, onDismiss: () -> Unit) {
+	if (triage.target == null && env == null) {
+		AlertDialog(
+			onDismissRequest = onDismiss,
+			title = { Text("Where should a session for ${triage.key} start?") },
+			text = {
+				Column {
+					for (offered in triage.offer) TextButton(onClick = { onEnv(offered) }) { Text(if (offered == "WIN") "On Windows" else "In WSL") }
+				}
+			},
+			confirmButton = {},
+			dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+		)
+		return
+	}
+	val chosen = env.takeIf { triage.target == null }
+	val confirm = prTriageConfirm(triage, chosen)
+	PrConfirmDialog(confirm, onConfirm = { onStart(prTriageArgs(triage, chosen, confirm.mayResume)) }, onDismiss = onDismiss)
 }
 
 /** One list: its title and count, the button for its hidden rows, its small lines, then its rows unless it is collapsed. */
 private fun LazyListScope.section(
 	title: String, list: PrList, nowMs: Long, showHidden: Boolean, onShowHidden: (Boolean) -> Unit,
-	open: Boolean = true, onToggle: (() -> Unit)? = null,
+	open: Boolean = true, onToggle: (() -> Unit)? = null, actions: PrRowActions? = null,
 ) {
 	val rows = list.shown(showHidden)
 	item(key = title) {
@@ -170,17 +222,21 @@ private fun LazyListScope.section(
 	if (open) {
 		// Led by the position: cerebro can draw one PR twice (its stored session unreadable, say), and a repeated key crashes.
 		itemsIndexed(rows.orEmpty(), key = { i, it -> "$title $i ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { _, item ->
-			PrItemRow(item, nowMs)
+			PrItemRow(item, nowMs, actions)
 			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 		}
 	}
 }
 
+/** What the rows of your own pull requests do. */
+private class PrRowActions(val ask: (key: String) -> PrAsk, val open: (key: String) -> Unit, val start: (PrTriage) -> Unit)
+
 @Composable
-private fun PrItemRow(item: PrItem, nowMs: Long) {
+private fun PrItemRow(item: PrItem, nowMs: Long, actions: PrRowActions?) {
 	val weight = if (item.yours) FontWeight.SemiBold else FontWeight.Normal
+	val round = item.roundKey?.takeIf { item.roundOpen && actions != null }
 	Column(
-		modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+		modifier = Modifier.fillMaxWidth().then(if (round == null) Modifier else Modifier.clickable { actions?.open?.invoke(round) }).padding(horizontal = 16.dp, vertical = 10.dp),
 		verticalArrangement = Arrangement.spacedBy(6.dp),
 	) {
 		if (item.kind == "ticket") {
@@ -190,6 +246,15 @@ private fun PrItemRow(item: PrItem, nowMs: Long) {
 		} else {
 			for (pr in item.prs) PrLineRow(pr, weight, item.yours, nowMs)
 		}
+		val triage = item.triage
+		if (triage != null && actions != null) {
+			val ask = actions.ask(triage.key)
+			triage.last?.let { StatusText("The last triage was not started: $it", "warn", false) }
+			triage.why?.let { StatusText(it, null, false) }
+			if (triage.why == null) TextButton(onClick = { actions.start(triage) }, enabled = !ask.busy("triage")) { Text("Triage") }
+		}
+		// Shown whether or not the row still offers one: once it is requested, it does not.
+		item.roundKey?.let { if (actions != null) PrOutcome(actions.ask(it), "triage") }
 	}
 }
 

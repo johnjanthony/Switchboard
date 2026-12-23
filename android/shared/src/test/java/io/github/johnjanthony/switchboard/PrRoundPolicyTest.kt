@@ -16,7 +16,7 @@ class PrRoundPolicyTest {
 		"pushes":["bugfix/DM-7"],"failure":null,
 		"questions":[{"id":"Q1","row":null,"text":"Also 10.1.3?","recommendation":"Yes.","answer":null},{"id":"Q2","row":"T1","text":"Which?","recommendation":null,"answer":"This."}],
 		"rows":[{"id":"T1","rev":3,"pr":"DM/rpdmx/7","ask":"null check","reviewer":"alee","comment":null,"reasoning":"It can.","plan":"Check.","verdict":"fix","effective":"push-back",
-			"overruled":true,"needs_verdict":false,"rulable":true,"gone":false,"defer":{"ticket":null,"project":"DM"},"queries":[{"id":"A1","text":"Why?","note":null}],"notes":["Seen."]}],
+			"overruled":true,"ruling_stale":true,"needs_verdict":false,"rulable":true,"gone":false,"defer":{"ticket":null,"project":"DM"},"queries":[{"id":"A1","text":"Why?","note":null}],"notes":["Seen."]}],
 		"replies":[{"id":"B1","rev":4,"pr":"DM/rpdmx/7","rows":["T1"],"reply":"Fixed.","edit":"Fixed, thanks.","edit_stale":true,"tasks":[{"task":20215,"action":"resolve"}],"commits":[{"sha":"abc","subject":"Check"}],"tests":"12 pass"}],
 		"resets":[{"id":"R1","pr":"DM/rpdmx/7","reviewer":"alee","reason":null,"struck":true}],"tickets":[{"id":"K1","action":"file","project":"DM","summary":"Later","key":null}],
 		"top_comment":{"pr":"DM/rpdmx/7","text":"All answered."},"report":{"text":"Done.","why_not":["a task is open"]},
@@ -38,6 +38,7 @@ class PrRoundPolicyTest {
 		assertEquals(comment, row.comment)
 		assertEquals(listOf("fix", "push-back", true, true, "new in DM"), listOf(row.verdict, row.effective, row.overruled, row.rulable, row.defer))
 		assertEquals(listOf(PrQuery("Why?", null)), row.queries)
+		assertTrue(row.rulingStale)
 		val reply = r.replies.single()
 		assertEquals(listOf("Fixed.", "Fixed, thanks.", true, 4), listOf(reply.reply, reply.edit, reply.editStale, reply.rev))
 		assertEquals(listOf("resolves a task", "Check", "12 pass"), listOf(reply.tasks.single(), reply.commits.single(), reply.tests))
@@ -136,6 +137,17 @@ class PrRoundPolicyTest {
 	@Test fun `the phase and the verdicts are worded`() {
 		assertEquals(listOf("triage ready", "fixing", "in chat"), listOf("triage-ready", "fixing", "chat").map(::prPhaseWords))
 		assertEquals(listOf("push back", "no reply", "fix"), listOf("push-back", "no-reply", "fix").map(::prVerdictWords))
+	}
+
+	@Test fun `a round that is gone is only to be read`() {
+		val r = round { getJSONArray("rows").getJSONObject(0).put("rulable", true) }
+		assertTrue(r.takesAnswers)
+		val gone = r.toReadOnly()
+		assertEquals(listOf(null, null, null, null), listOf(gone.press, gone.stuck, gone.relay?.yes, gone.rows.find { it.rulable }))
+		assertFalse(gone.takesAnswers)
+		assertEquals(r.rows.single().comment, gone.rows.single().comment)
+		assertFalse(round { put("phase", "sent") }.takesAnswers)
+		assertTrue(round { put("phase", "failed") }.takesAnswers)
 	}
 
 	@Test fun `a round's node holds no dot`() = assertEquals("DM-my,repo-7", prRoundNode("DM-my.repo-7"))

@@ -1028,6 +1028,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		database.getReference("pr_rounds/${prRoundNode(key)}").addValueEventListener(listener)
 	}
 
+	/** Stop listening when the screen of [key] goes away; one opened since for another round keeps its own. */
+	fun releasePrRound(key: String) {
+		if (_prRound.value.key == key) watchPrRound(null)
+	}
+
 	/**
 	 * Ask something of a round through the PR bridge. [place] names where on the screen it was asked, so its outcome shows
 	 * there. Nothing is written while offline: the write would go out by itself later, when John no longer expects it.

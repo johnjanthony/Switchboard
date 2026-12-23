@@ -62,6 +62,7 @@ import io.github.johnjanthony.switchboard.ui.CombineDialog
 import io.github.johnjanthony.switchboard.ui.MarkdownViewerScreen
 import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
+import io.github.johnjanthony.switchboard.ui.PrRoundScreen
 import io.github.johnjanthony.switchboard.ui.PullRequestsScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
 import io.github.johnjanthony.switchboard.ui.SessionControlSheet
@@ -155,6 +156,8 @@ private fun SwitchboardNavHost(
 	val widgetStatus by viewModel.widgetStatus.collectAsState()
 	val serverSeenAt by viewModel.serverSeenAt.collectAsState()
 	val prInbox by viewModel.prInbox.collectAsState()
+	val prRound by viewModel.prRound.collectAsState()
+	val prSent by viewModel.prSent.collectAsState()
 	val registrySessions by viewModel.registrySessions.collectAsState()
 	val sessionAcks by viewModel.sessionAcks.collectAsState()
 	var showHidden by remember { mutableStateOf(false) }
@@ -212,10 +215,11 @@ private fun SwitchboardNavHost(
 	}
 
 	LaunchedEffect(deepLinkPrTarget.value) {
-		if (deepLinkPrTarget.value != null) {
-			deepLinkPrTarget.value = null
-			navController.navigate("pull_requests") { launchSingleTop = true }
-		}
+		val target = deepLinkPrTarget.value ?: return@LaunchedEffect
+		deepLinkPrTarget.value = null
+		// The lists under the round, so going back from it lands on them.
+		navController.navigate("pull_requests") { popUpTo("list"); launchSingleTop = true }
+		prTargetRound(target)?.let { navController.navigate("pr_round/$it") { launchSingleTop = true } }
 	}
 
 	LaunchedEffect(markdownViewerContent) {
@@ -386,7 +390,26 @@ private fun SwitchboardNavHost(
 			PullRequestsScreen(
 				state = prInbox,
 				serverSeenAt = serverSeenAt,
+				sent = prSent,
 				onRefresh = { viewModel.requestPrRefresh() },
+				onOpenRound = { navController.navigate("pr_round/$it") { launchSingleTop = true } },
+				onAsk = viewModel::sendPrCommand,
+				onForget = viewModel::clearPrSent,
+				onBack = { navController.popBackStack() },
+			)
+		}
+		composable("pr_round/{key}") { entry ->
+			val key = entry.arguments?.getString("key").orEmpty()
+			DisposableEffect(key) {
+				viewModel.watchPrRound(key)
+				onDispose { viewModel.releasePrRound(key) }
+			}
+			PrRoundScreen(
+				state = if (prRound.key == key) prRound else PrRoundState(key),
+				sent = prSent,
+				notice = prInboxNotice(prInbox.inbox, prInbox.bridgeAlive, widgetStale(System.currentTimeMillis(), serverSeenAt), System.currentTimeMillis()),
+				onAsk = viewModel::sendPrCommand,
+				onForget = viewModel::clearPrSent,
 				onBack = { navController.popBackStack() },
 			)
 		}
