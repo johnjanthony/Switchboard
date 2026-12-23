@@ -33,6 +33,7 @@ import io.github.johnjanthony.switchboard.network.ConversationRow
 fun AdminNotificationsScreen(row: ConversationRow?, onBack: () -> Unit) {
 	val messages = row?.messages.orEmpty()
 	val listState = rememberLazyListState()
+	val speaker = rememberMessageSpeaker(Unit)
 	LaunchedEffect(messages.size) {
 		if (messages.isNotEmpty()) listState.scrollToItem(messages.size - 1)
 	}
@@ -65,7 +66,12 @@ fun AdminNotificationsScreen(row: ConversationRow?, onBack: () -> Unit) {
 					contentPadding = PaddingValues(8.dp),
 				) {
 					items(messages.size, key = { idx -> messages[idx].first }) { idx ->
-						MessageBubble(message = messages[idx].second)
+						val (id, msg) = messages[idx]
+						MessageBubble(
+							message = msg,
+							isSpeaking = speaker.speakingId == id,
+							onSpeak = { speaker.toggle(id, msg.text, msg.format) },
+						)
 					}
 				}
 			}

@@ -19,6 +19,17 @@ fun isSyntheticConversation(conversationId: String): Boolean =
 	conversationId == ADMIN_CONVERSATION_ID
 
 /**
+ * The question the reply bar answers, out of the [open] ones: the one just [opened] from
+ * its notification, else the one already [selected], else the only one there is. Null when
+ * several are open and none is chosen, so the user has to tap one.
+ */
+fun questionToAnswer(selected: String?, opened: String?, open: Set<String>): String? = when {
+	opened != null && opened in open -> opened
+	selected != null && selected in open -> selected
+	else -> open.singleOrNull()
+}
+
+/**
  * One-line preview of the newest message in [messages] (display order, newest
  * last). Real rows get meta/preview from the server; the synthetic _admin row
  * has no meta node, so its preview is derived here.

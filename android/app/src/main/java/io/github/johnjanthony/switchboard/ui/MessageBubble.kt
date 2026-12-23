@@ -5,6 +5,8 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -18,18 +20,27 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.onClick
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
@@ -54,6 +65,8 @@ fun MessageBubble(
 	timestampOpacity: Float = 0f,
 	isSelected: Boolean = false,
 	fontScale: Float = 1f,
+	isSpeaking: Boolean = false,
+	onSpeak: (() -> Unit)? = null,
 	onClick: () -> Unit = {},
 	onDownloadClick: (url: String, filename: String) -> Unit = { _, _ -> },
 	onDownloadLongClick: (url: String, filename: String) -> Unit = { _, _ -> },
@@ -105,6 +118,23 @@ fun MessageBubble(
 				isRejected -> StateTag("REJECTED", scheme.error)
 				isCancelled -> StateTag("WITHDRAWN", scheme.onSurfaceVariant)
 			}
+			if (onSpeak != null) {
+				Icon(
+					imageVector = if (isSpeaking) Icons.Default.Stop else Icons.AutoMirrored.Filled.VolumeUp,
+					contentDescription = if (isSpeaking) "Stop reading" else "Read aloud",
+					tint = if (isSpeaking) scheme.primary else scheme.onSurfaceVariant,
+					modifier = Modifier
+						// Reading starts on a long press, so a stray tap stays silent; a tap stops it.
+						.combinedClickable(
+							role = Role.Button,
+							onLongClickLabel = if (isSpeaking) "Stop reading" else "Read aloud",
+							onLongClick = onSpeak,
+							onClick = { if (isSpeaking) onSpeak() },
+						)
+						.padding(horizontal = 14.dp, vertical = 6.dp)
+						.size(18.dp),
+				)
+			}
 		}
 
 		// Bubble: soft-bordered card, clipped top-left, state rail on the left edge.
@@ -113,7 +143,7 @@ fun MessageBubble(
 			.clip(shape)
 			.background(bubbleBg)
 			.border(1.dp, outline, shape)
-			.let { if (isPending) it.combinedClickable(onClick = onClick) else it }
+			.let { if (isPending) it.selectableTextTap(onClick) else it }
 
 		Row(modifier = bubbleModifier.height(IntrinsicSize.Min)) {
 			if (railColor != null) {
@@ -129,7 +159,6 @@ fun MessageBubble(
 					content = message.text,
 					format = message.format,
 					color = scheme.onSurface,
-					isSelectable = !isPending,
 					fontScale = fontScale,
 				)
 				if (!message.url.isNullOrBlank() && !message.filename.isNullOrBlank()) {
@@ -139,6 +168,32 @@ fun MessageBubble(
 			}
 		}
 	}
+}
+
+/**
+ * Reports a tap without consuming it. A clickable here would miss taps on markdown, whose
+ * TextView consumes them for its links, and would take the long press that starts a text
+ * selection in a plain message.
+ */
+@Composable
+private fun Modifier.selectableTextTap(onTap: () -> Unit): Modifier {
+	val currentTap by rememberUpdatedState(onTap)
+	return this
+		.semantics { onClick { currentTap(); true } }
+		.pointerInput(Unit) {
+			awaitEachGesture {
+				val down = awaitFirstDown(requireUnconsumed = false)
+				val up = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+					var change: PointerInputChange?
+					do {
+						change = awaitPointerEvent().changes.singleOrNull()
+							?.takeIf { (it.position - down.position).getDistance() <= viewConfiguration.touchSlop }
+					} while (change?.pressed == true)
+					change
+				}
+				if (up != null) currentTap()
+			}
+		}
 }
 
 @Composable

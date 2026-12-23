@@ -172,4 +172,29 @@ class ConversationPolicyTest {
 		assertEquals(listOf("-a", "-b"), row.messages.map { it.first })
 		assertEquals("second", row.preview)
 	}
+
+	@Test fun `the only open question is selected`() {
+		assertEquals("a", questionToAnswer(selected = null, opened = null, open = setOf("a")))
+	}
+
+	@Test fun `a question that replaced the selected one is selected`() {
+		assertEquals("b", questionToAnswer(selected = "a", opened = null, open = setOf("b")))
+	}
+
+	@Test fun `a second question does not take the selection from the first`() {
+		assertEquals("a", questionToAnswer(selected = "a", opened = null, open = setOf("a", "b")))
+	}
+
+	@Test fun `several open questions and none selected wait for a tap`() {
+		assertEquals(null, questionToAnswer(selected = "gone", opened = null, open = setOf("a", "b")))
+	}
+
+	@Test fun `the question opened from its notification is selected among several`() {
+		assertEquals("b", questionToAnswer(selected = "a", opened = "b", open = setOf("a", "b")))
+	}
+
+	@Test fun `an opened question that has ended does not hold the selection`() {
+		assertEquals("a", questionToAnswer(selected = null, opened = "gone", open = setOf("a")))
+		assertEquals(null, questionToAnswer(selected = "a", opened = "a", open = emptySet()))
+	}
 }

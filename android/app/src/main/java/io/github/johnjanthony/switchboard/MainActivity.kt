@@ -756,19 +756,18 @@ fun MarkdownText(
 						}
 					}
 				}.apply {
+					// Without an id a TextView leaves other apps' text actions, "Read aloud"
+					// among them, out of its selection menu (TextView.canProcessText).
+					id = android.view.View.generateViewId()
 					setTextIsSelectable(isSelectable)
 					// Important: setTextIsSelectable(true) overwrites movementMethod with
 					// ArrowKeyMovementMethod. We must (re)apply LinkMovementMethod AFTER
 					// setting selectability to ensure links remain interceptable.
 					movementMethod = android.text.method.LinkMovementMethod.getInstance()
 
-					// setMovementMethod(...) auto-flips isClickable/isLongClickable to true
-					// (Android-internal fixFocusableAndClickableSettings). That makes the
-					// TextView consume every touch and prevents clicks from propagating out
-					// to the outer Compose Surface's combinedClickable, breaking the
-					// question-bubble click-to-select. Reset to false here — link taps still
-					// work because LinkMovementMethod handles them via onTouchEvent
-					// regardless of isClickable.
+					// setMovementMethod(...) auto-flips these to true (Android-internal
+					// fixFocusableAndClickableSettings). Link taps work regardless, because
+					// LinkMovementMethod handles them via onTouchEvent.
 					isClickable = isSelectable
 					isLongClickable = isSelectable
 				}

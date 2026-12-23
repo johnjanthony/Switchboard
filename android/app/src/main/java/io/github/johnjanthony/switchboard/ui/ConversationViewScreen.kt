@@ -58,6 +58,7 @@ import io.github.johnjanthony.switchboard.SlashCommand
 import io.github.johnjanthony.switchboard.SlashCommandPolicy
 import io.github.johnjanthony.switchboard.network.ConversationRow
 import io.github.johnjanthony.switchboard.network.Pending
+import io.github.johnjanthony.switchboard.questionToAnswer
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,8 +91,11 @@ fun ConversationViewScreen(
 	val currentPending = row.pendingQuestions
 	val agentStatus = row.agentStatus
 	val listState = rememberLazyListState()
+	val speaker = rememberMessageSpeaker(row.id)
 	val activePending = currentPending.filterValues { !it.cancelled }
 	var selectedRequestId by remember(row.id) { mutableStateOf<String?>(null) }
+	// The question a tapped notification was for, until its pending entry arrives.
+	var openedRequestId by remember(row.id) { mutableStateOf<String?>(null) }
 	// Survives the bottomBar's branch swaps (see MessageInputBar).
 	var messageDraft by rememberSaveable(row.id) { mutableStateOf("") }
 
@@ -115,13 +119,13 @@ fun ConversationViewScreen(
 	val deliveredIds = remember(messages) { PendingSendPolicy.commandIdsIn(messages) }
 	val pendingSends = PendingSendPolicy.derive(row.id, queuedCommands, deliveredIds, seenSends, nowMs, firebaseConnected)
 
-	// Auto-select if there is exactly one pending question
-	androidx.compose.runtime.LaunchedEffect(activePending.size) {
-		if (activePending.size == 1) {
-			selectedRequestId = activePending.keys.first()
-		} else if (activePending.isEmpty()) {
-			selectedRequestId = null
-		}
+	// Keyed on the conversation and the questions themselves, not their number: a tapped
+	// notification reuses this screen for another conversation, and one question can replace
+	// another while the app is in the background.
+	val openQuestions = activePending.keys.toSet()
+	LaunchedEffect(row.id, openQuestions, openedRequestId) {
+		selectedRequestId = questionToAnswer(selectedRequestId, openedRequestId, openQuestions)
+		if (openedRequestId in openQuestions) openedRequestId = null
 	}
 
 	val commandSession = SlashCommandPolicy.sessionFor(activePending[selectedRequestId], row.members)
@@ -130,11 +134,12 @@ fun ConversationViewScreen(
 	LaunchedEffect(commandSession) { onCommandSession(commandOwner, commandSession) }
 	DisposableEffect(Unit) { onDispose { onReleaseCommands(commandOwner) } }
 
-	androidx.compose.runtime.LaunchedEffect(scrollToMessageId, messages.size, pendingSends.size) {
+	androidx.compose.runtime.LaunchedEffect(row.id, scrollToMessageId, messages.size, pendingSends.size) {
 		val targetId = scrollToMessageId
 		if (targetId != null) {
 			val idx = messages.indexOfFirst { it.first == targetId }
 			if (idx >= 0) {
+				openedRequestId = messages[idx].second.request_id
 				listState.scrollToItem(idx)
 				onScrollConsumed()
 			}
@@ -290,6 +295,8 @@ fun ConversationViewScreen(
 							isAnswered = msgId in answeredSet,
 							isSelected = msg.request_id != null && msg.request_id == selectedRequestId,
 							fontScale = feedFontScale,
+							isSpeaking = speaker.speakingId == msgId,
+							onSpeak = { speaker.toggle(msgId, msg.text, msg.format) },
 							onClick = {
 								if (msg.request_id != null && activePending.containsKey(msg.request_id)) {
 									selectedRequestId = msg.request_id
