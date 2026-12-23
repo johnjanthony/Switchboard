@@ -60,9 +60,9 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 	override fun onMessageReceived(remoteMessage: RemoteMessage) {
 		// A question that ended, however it ended: cancel its notification. Wear OS
 		// bridging clears the watch's copy.
-		val dismissId = dismissalNotificationId(remoteMessage.data)
-		if (dismissId != null) {
-			(getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).cancel(dismissId)
+		val dismissed = dismissedMessageId(remoteMessage.data)
+		if (dismissed != null) {
+			MessageNotifier.clear(this, dismissed)
 			return
 		}
 		// Server sends data-only messages so this runs in foreground, background,

@@ -13,13 +13,16 @@ private const val REQUEST_ID = "request_id"
 private const val SESSION_ID = "session_id"
 private const val SENDER = "sender"
 private const val DOCUMENT = "document"
+private const val SHOWN_ID = "shown_id"
 
-/** What a notification's button sends to [ReplyService]. */
-fun replyIntent(context: Context, action: String, to: ReplyTo): Intent =
+/** What a button of the notification [shownId] sends to [ReplyService]. */
+fun replyIntent(context: Context, action: String, to: ReplyTo, shownId: String): Intent =
 	Intent(context, ReplyService::class.java).setAction(action)
 		.putExtra(CONV_ID, to.convId).putExtra(MESSAGE_ID, to.messageId).putExtra(TYPE, to.type)
 		.putExtra(REQUEST_ID, to.requestId).putExtra(SESSION_ID, to.sessionId)
-		.putExtra(SENDER, to.sender).putExtra(DOCUMENT, to.document)
+		.putExtra(SENDER, to.sender).putExtra(DOCUMENT, to.document).putExtra(SHOWN_ID, shownId)
+
+fun shownIdOf(intent: Intent): String? = intent.getStringExtra(SHOWN_ID)
 
 fun replyToOf(intent: Intent): ReplyTo? {
 	return ReplyTo(

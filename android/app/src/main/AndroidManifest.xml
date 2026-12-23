@@ -49,6 +49,10 @@
             android:name=".reply.ReplyService"
             android:exported="false" />
 
+        <receiver
+            android:name=".reply.LateReplyReceiver"
+            android:exported="false" />
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"

@@ -1,17 +1,59 @@
 package io.github.johnjanthony.switchboard.reply
 
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.os.IBinder
 import android.util.Log
+import androidx.core.app.RemoteInput
+import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import kotlin.concurrent.thread
 
 /** Takes the Reply and Mark as read buttons of a message notification. */
 class ReplyService : Service() {
 	override fun onBind(intent: Intent?): IBinder? = null
 
 	override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-		Log.i("Switchboard", "notification action ${intent?.action} for ${intent?.let(::replyToOf)?.messageId}")
-		stopSelf(startId)
-		return START_NOT_STICKY
+		val spokenAtMs = System.currentTimeMillis()
+		// Storing the reply and asking about the car both block.
+		thread(name = "reply") {
+			try {
+				if (intent != null) handle(intent, spokenAtMs, again = flags and START_FLAG_REDELIVERY != 0)
+			} finally {
+				stopSelf(startId)
+			}
+		}
+		// A reply cut short by the process's end is handed over again.
+		return START_REDELIVER_INTENT
+	}
+
+	private fun handle(intent: Intent, spokenAtMs: Long, again: Boolean) {
+		val to = replyToOf(intent) ?: return
+		val shownId = shownIdOf(intent) ?: to.messageId
+		when (intent.action) {
+			// A question's notification is its only sign on the phone, so it stays.
+			ACTION_MARK_READ -> if (to.type != "question") MessageNotifier.cancel(this, shownId)
+			ACTION_REPLY -> {
+				val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.REPLY_KEY)?.toString().orEmpty().trim()
+				// The process may have died after storing it.
+				val stored = again && ReplyOutbox.of(this).all().any { it.to == to && it.text == text }
+				if (!stored) reply(this, to, text, spokenAtMs, shownId)
+			}
+		}
+	}
+
+	private fun reply(context: Context, to: ReplyTo, text: String, spokenAtMs: Long, shownId: String) {
+		if (text.isEmpty()) {
+			MessageNotifier.postNotice(context, to.messageId, to, "I did not catch that. Nothing was sent.")
+			return
+		}
+		try {
+			enqueueReply(context, to, text, replyNote(to, isCarConnected(context)), spokenAtMs, shownId)
+		} catch (e: Exception) {
+			Log.e("Switchboard", "A reply could not be stored", e)
+			MessageNotifier.postNotice(context, to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
+			return
+		}
+		MessageNotifier.cancel(context, shownId)
 	}
 }
