@@ -117,17 +117,7 @@ foreach ($f in $pendingFiles) {
 			Start-Sleep -Milliseconds 500
 		}
 	} else {
-		# Legacy single-agent spawn (no 'agents' array): backward-compat path.
-		# The new flow always writes an 'agents' array; this branch handles pending
-		# files written by the pre-Task-25 code during the transition period.
-		$escapedPath   = $params.project_path.Replace("'", "''")
-		$escapedPrompt = $params.prompt.Replace("'", "''").Replace('"', '\"')
-
-		$cli = "claude '$escapedPrompt' --dangerously-skip-permissions"
-
-		$command = "Set-Location '$escapedPath'; $cli"
-		$encoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($command))
-		Start-Process -FilePath "wt" -ArgumentList "new-tab", "--", "powershell.exe", "-EncodedCommand", $encoded
+		Write-LauncherLog "$($f.Name) has no 'agents' array; nothing launched"
 	}
 
 	Remove-Item $claimedPath -Force -ErrorAction SilentlyContinue

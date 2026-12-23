@@ -43,7 +43,7 @@ class RateLimiter:
 		return math.ceil(60 / self._rate) if self._rate > 0 else 0
 
 	def _sweep_idle(self, now: float) -> None:
-		"""Drop entries whose tokens are at the cap and last-refilled long ago.
+		"""Drop entries last used long ago whose tokens are back at the cap by now.
 		Such entries behave identically to a fresh bucket on the next consume,
 		so retaining them in the dict is pure memory churn."""
 		if now - self._last_sweep < _BUCKET_SWEEP_INTERVAL_SECONDS:
@@ -52,10 +52,13 @@ class RateLimiter:
 		cap = float(self._rate)
 		stale = [
 			k for k, (tokens, last_refill) in self._buckets.items()
-			if tokens >= cap and (now - last_refill) >= _BUCKET_IDLE_TTL_SECONDS
+			if (now - last_refill) >= _BUCKET_IDLE_TTL_SECONDS and self._refilled(tokens, last_refill, now) >= cap
 		]
 		for k in stale:
 			self._buckets.pop(k, None)
+
+	def _refilled(self, tokens: float, last_refill: float, now: float) -> float:
+		return min(float(self._rate), tokens + (now - last_refill) * (self._rate / 60.0))
 
 	def consume(self, key: str) -> bool:
 		"""Attempt to consume one token for key.
@@ -71,9 +74,7 @@ class RateLimiter:
 		now = time.monotonic()
 		self._sweep_idle(now)
 		tokens, last_refill = self._buckets.get(key, (float(self._rate), now))
-
-		elapsed = now - last_refill
-		tokens = min(float(self._rate), tokens + elapsed * (self._rate / 60.0))
+		tokens = self._refilled(tokens, last_refill, now)
 
 		if tokens >= 1.0:
 			self._buckets[key] = (tokens - 1.0, now)

@@ -577,7 +577,12 @@ test('sessionModChip flags a session running an older mod', () => {
 	});
 });
 
-test('sessionModChip is null for a current or unknown mod', () => {
+test('sessionModChip stays on a lost session, which may be alive', () => {
+	assert.equal(derive.sessionModChip({ mod_stale: true, state: 'lost' })?.text, 'old mod');
+});
+
+test('sessionModChip is null for a current or unknown mod, and for an ended session', () => {
+	assert.equal(derive.sessionModChip({ mod_stale: true, state: 'ended' }), null);
 	assert.equal(derive.sessionModChip({ mod_stale: false }), null);
 	assert.equal(derive.sessionModChip({ mod_stale: null }), null);
 	assert.equal(derive.sessionModChip({}), null);

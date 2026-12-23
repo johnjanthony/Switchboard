@@ -70,3 +70,23 @@ def test_depleted_channel_does_not_affect_other_channel():
 	limiter.consume("chan-1")           # deplete chan-1
 	assert limiter.consume("chan-1") is False  # chan-1 exhausted
 	assert limiter.consume("chan-2") is True   # chan-2 unaffected
+
+
+def test_a_bucket_idle_long_enough_to_refill_is_dropped(monkeypatch):
+	now = 1000.0
+	monkeypatch.setattr("server.rate_limiter.time.monotonic", lambda: now)
+	limiter = RateLimiter(rate_per_minute=30)
+	limiter.consume("idle")
+	now += 700.0
+	limiter.consume("other")
+	assert set(limiter._buckets) == {"other"}
+
+
+def test_a_bucket_still_refilling_is_kept(monkeypatch):
+	now = 1000.0
+	monkeypatch.setattr("server.rate_limiter.time.monotonic", lambda: now)
+	limiter = RateLimiter(rate_per_minute=1)
+	limiter._buckets["slow"] = (-20.0, now)
+	now += 700.0
+	limiter.consume("other")
+	assert set(limiter._buckets) == {"slow", "other"}

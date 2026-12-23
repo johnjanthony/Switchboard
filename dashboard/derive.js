@@ -253,7 +253,7 @@ export function canStop(record) {
 }
 
 export function sessionModChip(record) {
-	if (!record || record.mod_stale !== true) {
+	if (!record || record.mod_stale !== true || record.state === 'ended') {
 		return null;
 	}
 	return {
