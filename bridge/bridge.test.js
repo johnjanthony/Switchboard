@@ -20,7 +20,7 @@ function world(over = {}) {
 	const w = {
 		now: NOW, raw: raw(), rounds: { rounds: [], relay: relay(), error: null }, times: 'a', instance: 's1', commands: [], up: true,
 		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1', auto: autoRules, autoError: null }, gate: null, taken: true, tries: 0, sent: [],
-		locals: 0, shareds: 0, settingsTime: 1, local: { settings: { ...autoRules?.DEFAULT_AUTO, triage: true }, readings: [], error: null, at: 't1' },
+		locals: 0, shareds: 0, settingsTime: 1, local: { settings: { ...autoRules?.DEFAULT_AUTO, triage: true }, readings: [], queue: null, error: null, at: 't1' },
 		shared: { sharing: { on: true, projects: ['DM'] }, people: [], error: null, at: 't1' },
 		whole: {}, carried: [], results: [], resultsTaken: true, checks: [], respond: false, carry: async () => ({ state: 'done', text: 'Recorded.' }), follow: async i => ({ made: i.made, approved: i.approved, refused: {} }), ...over,
 	}
@@ -37,11 +37,13 @@ function world(over = {}) {
 		respondOn: async () => w.respond,
 		carryOut: async (command, context) => { w.carried.push([command.id, context]); return w.carry(command) },
 		follow: async (input, context) => w.follow(input, context),
-		postResult: async (id, result) => { await w.resultGate; if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
+		postResult: async (id, result) => { await w.resultGate; w.onResult?.(id); if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
 		folderTimes: async () => { if (w.times instanceof Error) throw w.times; return w.times },
 		getCommands: async () => (w.up ? { instance: w.instance, commands: w.commands.splice(0) } : null),
 		post: async s => {
 			w.tries++
+			await w.postGate
+			w.onPost?.(s)
 			w.sent.push(structuredClone(s))
 			if (w.up && w.taken) w.posted.push(structuredClone(s))
 			return w.up && w.taken
@@ -802,4 +804,53 @@ test('changes from the usage page go one at a time, in the order they were made'
 	w.commands = ['c1', 'c2'].map(id => ({ id, action: 'auto_limit', args: {}, issued_at: 'now' }))
 	await w.step()
 	assert.deepEqual(order, ['c1 in', 'c1 out', 'c2 in', 'c2 out'])
+})
+
+test('a team that reads as before is not posted again', opts, async () => {
+	const w = world()
+	await w.step()
+	const posts = w.posted.length
+	w.shared.at = 't2'
+	w.commands = [{ action: 'auto_refresh' }]
+	await w.step()
+	assert.equal(w.posted.length, posts)
+})
+
+test('the page is on its way before a change is said to be done, though an earlier post is still out', opts, async () => {
+	const w = world()
+	await w.step()
+	let open
+	const order = []
+	w.postGate = new Promise(resolve => { open = resolve })
+	w.onPost = s => order.push(`page ${s.auto.triage.on.triage}`)
+	w.onResult = id => order.push(id)
+	w.carry = async () => { w.local.settings.triage = false; return { state: 'done', text: '' } }
+	w.local.readings = [{ kind: 'five_hour', percentUsed: 50, resetsAt: null, at: NOW }]
+	w.commands = [{ action: 'auto_refresh' }, { id: 'c1', action: 'auto_switch', args: { which: 'triage', on: false }, issued_at: 'now' }]
+	setTimeout(open, 100)
+	await w.step()
+	assert.equal(order.at(-1), 'c1')
+	assert.equal(order.at(-2), 'page false')
+})
+
+test('a Respond switched anywhere changes what an Approve on screen covers', opts, async () => {
+	const w = world({ rounds: { rounds: [round('DM-7', 'triage-ready')], relay: relay(), error: null } })
+	await w.step()
+	const before = JSON.stringify(w.last().rounds)
+	w.respond = true
+	w.settingsTime = 2
+	await w.step()
+	assert.notEqual(JSON.stringify(w.last().rounds), before)
+})
+
+test('a Jira read that failed whole holds what waits, though the last answers are kept for the lists', opts, async () => {
+	const w = world()
+	w.local.settings = { ...w.local.settings, level: 'review' }
+	w.local.readings = [{ kind: 'five_hour', hours: 1 }, { kind: 'seven_day', hours: 24 }].map(({ kind, hours }) => ({ kind, percentUsed: 0, resetsAt: new Date(NOW + hours * 3_600_000).toISOString(), at: NOW }))
+	w.raw = raw({ live: answer({ open: [queuePr(1, { activity_at: NOW - 30 * 60_000 })] }) })
+	await w.step()
+	assert.equal(w.last().auto.reviews.next.kind, 'ready')
+	w.raw = { ...w.raw, errors: { mine: null, bot: null, jira: 'HTTP 401' } }
+	await w.step(READ_EVERY_MS)
+	assert.equal(w.last().auto.reviews.next.kind, 'blocked')
 })

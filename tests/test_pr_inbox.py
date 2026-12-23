@@ -658,3 +658,29 @@ async def test_a_change_from_the_page_is_handed_out_once_with_what_it_asks():
 	(command,) = inbox.take_commands()
 	assert (command["id"], command["action"], command["args"]) == ("c1", "auto_limit", {"set": "review", "window": "five_hour", "cushion": 10})
 	assert inbox.take_commands() == []
+
+
+def test_a_change_of_the_usage_page_alone_does_not_send_the_lists_again():
+	a = _app()
+	a.client.get("/pr/commands")
+	for auto in (AUTO, {**AUTO, "pane_open": False}):
+		assert a.client.post("/pr/snapshot", json=_snapshot(auto=auto)).status_code == 200
+	assert (a.backend.write_pr_auto.await_count, a.backend.write_pr_inbox.await_count) == (2, 1)
+	assert a.client.post("/pr/snapshot", json=_snapshot(auto=AUTO, waiting=3)).status_code == 200
+	assert a.backend.write_pr_inbox.await_count == 2
+
+
+def test_the_same_lists_are_written_again_after_the_bridge_was_called_gone():
+	clock = _Clock()
+	a = _app(inbox=PrInbox(clock=clock))
+	a.client.post("/pr/snapshot", json=_snapshot())
+	a.inbox._mirrored_alive = False
+	a.client.post("/pr/snapshot", json=_snapshot())
+	assert a.backend.write_pr_inbox.await_count == 2
+	assert a.backend.write_pr_inbox.await_args.args[0]["bridge_alive"] is True
+
+
+def test_lists_that_were_not_mirrored_are_written_again():
+	a = _app(write_pr_inbox=AsyncMock(side_effect=[RuntimeError("away"), None]))
+	assert [a.client.post("/pr/snapshot", json=_snapshot()).status_code for _ in range(2)] == [503, 200]
+	assert a.backend.write_pr_inbox.await_count == 2

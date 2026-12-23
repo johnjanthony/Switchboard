@@ -31,8 +31,8 @@ const sharing = { on: true, projects: ['DM'] }
 
 const raw = (over = {}) => ({ sessions: [], botSessions: [], live: answer(), bot: answer({ me: BOT }), jira: {}, merges: {}, records: {}, errors: { mine: null, bot: null, jira: null }, ...over })
 const draw = (over = {}, { rounds = [], listing = relay() } = {}) => drawAuto(autoRules, rules, {
-	local: { settings: settings(over.settings), readings: over.readings ?? readings(), error: null, at: iso(NOW) },
-	shared: { sharing: over.sharing ?? sharing, people: over.people ?? [me()], error: over.peopleError ?? null, at: iso(NOW) },
+	local: { settings: settings(over.settings), readings: over.readings ?? readings(), queue: over.queue ?? null, error: null, at: iso(NOW) },
+	shared: { sharing: over.sharing === undefined ? sharing : over.sharing, people: over.people ?? [me()], error: over.peopleError ?? null, at: iso(over.peopleAt ?? NOW) },
 }, raw(over.raw), { rounds, relay: listing, error: null }, {}, NOW, {})
 
 const mine = (id, over) => queuePr(id, { reviewer: true, ...over })
@@ -104,6 +104,7 @@ test('a stop shows while either switch of its pair is on, and is not the other p
 	const send = draw({ settings: { level: 'send', stopped: why } })
 	assert.deepEqual([send.reviews.next.kind, send.reviews.next.text, send.reviews.stopped], ['stopped', 'a review failed', 'a review failed'])
 	assert.equal(send.triage.stopped, null)
+	assert.deepEqual([send.reviews.stopped_at, send.triage.stopped_at], [why.at, null])
 	const respond = draw({ settings: { triage: false, roundsStopped: why } })
 	assert.deepEqual([respond.triage.next.kind, respond.reviews.stopped], ['stopped', null])
 	const off = draw({ settings: { level: 'off', stopped: why } })
@@ -256,4 +257,63 @@ test('the team and the shared store are read by cerebro\'s tool, each failing al
 	assert.deepEqual(unready.sharing, { on: false, projects: ['DM'], notReady: { reason: 'no az' } })
 	const nothing = await readShared(run({ dir: { error: 'broken' }, people: { error: 'broken' } }), good, NOW)
 	assert.deepEqual([nothing.sharing, nothing.error], [good.sharing, 'broken'])
+})
+
+test('a queue that could not be read promises no start from the rows of before', opts, () => {
+	const live = answer({ my_work: [workPr(7)], open: [mine(1, quiet)] })
+	const d = draw({ raw: { ...waits(7), live, errors: { mine: 'VPN down', bot: null, jira: null } } })
+	for (const part of [d.reviews, d.triage]) {
+		assert.equal(part.next.kind, 'unknown')
+		assert.match(part.next.text, /could not be read.*VPN down/)
+	}
+})
+
+test('the review bot\'s rows of before are left out while its queue cannot be read', opts, () => {
+	const errors = { mine: null, bot: 'no login', jira: null }
+	const bot = answer({ me: BOT, open: [queuePr(4, quiet)] })
+	const only = draw({ raw: { bot, errors } }).reviews.next
+	assert.equal(only.kind, 'unknown')
+	assert.match(only.text, /review bot.*no login/)
+	assert.equal(draw({ raw: { bot, errors, live: answer({ open: [mine(1, quiet)] }) } }).reviews.next.kind, 'ready')
+	assert.equal(draw({ settings: { level: 'review' }, raw: { bot, errors } }).reviews.next.kind, 'nothing')
+})
+
+test('a Jira that answers nothing at all holds every ticket of yours', opts, () => {
+	const live = answer({ open: [mine(1, quiet)] })
+	const { next } = draw({ raw: { live, jiraLost: true, errors: { mine: null, bot: null, jira: 'HTTP 401' } } }).reviews
+	assert.equal(next.kind, 'blocked')
+	assert.match(next.text, /Jira/)
+})
+
+const failed = id => ({ version: 1, claudeSession: 'pane-1', paused: false, running: null, waiting: [], held: [], busy: [], failed: [{ session: `DM-rpdmx-${id}`, pr: { project: 'DM', repo: 'rpdmx', id }, kind: 'review', queuedAt: ago(20), reason: 'ended', failedAt: ago(10) }] })
+
+test('a review that failed in the running pane\'s queue starts nothing until its Retry', opts, () => {
+	const over = { settings: { runner: { claudeSession: 'pane-1', beatAt: ago(1) } }, queue: failed(1) }
+	const { next } = draw({ ...over, raw: { live: answer({ open: [mine(1, quiet)] }) } }).reviews
+	assert.equal(next.kind, 'blocked')
+	assert.match(next.text, /failed.*Retry/)
+	assert.equal(draw({ ...over, raw: { live: answer({ open: [mine(1, quiet), mine(2, quiet)] }) } }).reviews.next.kind, 'ready')
+})
+
+test('your own state is not believed once it is a quarter of an hour old', opts, () => {
+	const over = { people: [me({ state: 'busy' })], peopleError: 'VPN down', raw: { live: answer({ open: [mine(1, quiet)] }) } }
+	assert.equal(draw({ ...over, peopleAt: ago(14) }).reviews.next.kind, 'held')
+	const old = draw({ ...over, peopleAt: ago(16) })
+	assert.deepEqual([old.reviews.next.kind, old.pane_open], ['ready', null])
+})
+
+test('a store not read yet is not said to be your pull requests', opts, () => {
+	const { next } = draw({ sharing: null, people: [], raw: { live: answer({ open: [mine(1, quiet)] }) } }).reviews
+	assert.equal(next.kind, 'unknown')
+	assert.match(next.text, /shared findings store/)
+})
+
+test('the running session\'s queue is read beside the settings, and one that cannot be is none', opts, async () => {
+	const auto = file(settings({ runner: { claudeSession: 'pane-1', beatAt: NOW } }))
+	const asked = []
+	const with_ = queue => ({ ...files({ auto }), queue: async id => { asked.push(id); return queue() } })
+	assert.equal((await readLocal(autoRules, with_(() => JSON.stringify(failed(1))), NOW)).queue.failed.length, 1)
+	assert.equal((await readLocal(autoRules, with_(() => { throw new Error('EBUSY') }), NOW)).queue, null)
+	assert.equal((await readLocal(autoRules, with_(() => '{'), NOW)).queue, null)
+	assert.deepEqual(asked, ['pane-1', 'pane-1', 'pane-1'])
 })

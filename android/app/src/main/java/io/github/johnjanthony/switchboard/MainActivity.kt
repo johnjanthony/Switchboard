@@ -419,7 +419,7 @@ private fun SwitchboardNavHost(
 				onRefresh = viewModel::requestAutoRefresh,
 				onAsk = viewModel::sendPrCommand,
 				onForget = viewModel::clearPrSent,
-				onStep = viewModel.cushionDrafts::tap,
+				onStep = viewModel::stepAutoLimit,
 				onBack = { navController.popBackStack() },
 			)
 		}

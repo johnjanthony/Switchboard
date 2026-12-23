@@ -20,6 +20,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -129,8 +130,8 @@ fun UsageScreen(
 						color = Amber, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 16.dp),
 					)
 				}
-				page?.reviews?.let { Half("Reviews", "review", "reviews", REVIEW_SWITCHES, it, page.paneOpen, nowMs, ask, drafts, blocked == null, onStep) }
-				page?.triage?.let { Half("Triage", "triage", "triage", TRIAGE_SWITCHES, it, page.paneOpen, nowMs, ask, drafts, blocked == null, onStep) }
+				page?.reviews?.let { Half("Reviews", "review", "reviews", REVIEW_SWITCHES, it, page, nowMs, ask, drafts, blocked == null, onStep) }
+				page?.triage?.let { Half("Triage", "triage", "triage", TRIAGE_SWITCHES, it, page, nowMs, ask, drafts, blocked == null, onStep) }
 				page?.team?.let { Team(it) }
 				page?.readAt?.let { Dim("Auto mode ${formatAsOf(nowMs, it)}", modifier = Modifier.padding(top = 20.dp)) }
 			}
@@ -163,22 +164,23 @@ private fun Windows(quota: WidgetQuota?, nowMs: Long) {
 /** Reviews or triage: its switches, what comes next, and its limits. [set] names its limits to the bridge, [pair] its stop. */
 @Composable
 private fun Half(
-	title: String, set: String, pair: String, switches: List<AutoSwitch>, part: AutoPart, paneOpen: Boolean?, nowMs: Long, ask: PrAsk,
+	title: String, set: String, pair: String, switches: List<AutoSwitch>, part: AutoPart, page: AutoPage, nowMs: Long, ask: PrAsk,
 	drafts: Map<String, Int>, enabled: Boolean, onStep: (set: String, window: String, held: Int, up: Boolean) -> Unit,
 ) {
 	PrHeading(title)
 	Row(modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
 		Text(
-			"Next: ${autoNextText(part.next, paneOpen, nowMs)}", modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium,
+			autoNextText(part.next, page.paneOpen, page.readAt, nowMs), modifier = Modifier.weight(1f), fontWeight = FontWeight.Medium,
 			color = if (part.stopped != null) Amber else MaterialTheme.colorScheme.onSurface,
 		)
 		if (part.stopped != null) {
 			val place = "resume-$pair"
-			OutlinedButton(enabled = enabled && !ask.busy(place), onClick = { ask.ask(place, "auto_resume", JSONObject().put("which", pair)) }) { Text("Resume") }
+			OutlinedButton(enabled = enabled && !ask.busy(place), onClick = { ask.ask(place, "auto_resume", JSONObject().put("which", pair).put("at", part.stoppedAt)) }) { Text("Resume") }
 		}
 	}
 	PrOutcome(ask, "resume-$pair", unknown = NO_ANSWER)
 	for (switch in switches) SwitchRow(switch, part.on[switch.which] == true, ask, enabled)
+	Dim("What must be left of each window before one starts. Raise it to keep more for yourself.", modifier = Modifier.padding(top = 8.dp, bottom = 4.dp))
 	for (limit in part.limits) LimitRow(set, limit, ask, drafts[autoLimitPlace(set, limit.window)], enabled, onStep)
 	HorizontalDivider(modifier = Modifier.padding(top = 12.dp))
 }
@@ -197,6 +199,7 @@ private fun SwitchRow(switch: AutoSwitch, on: Boolean, ask: PrAsk, enabled: Bool
 			PrOutcome(ask, place, unknown = NO_ANSWER)
 		}
 		Switch(
+			colors = SwitchDefaults.colors(uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant, uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant),
 			checked = on, enabled = enabled && !ask.busy(place), modifier = Modifier.semantics { contentDescription = switch.name },
 			onCheckedChange = { to -> if (autoConfirm(switch.which, to) != null) asking = true else set(to) },
 		)

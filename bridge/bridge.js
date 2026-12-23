@@ -233,6 +233,8 @@ export function createBridge(d) {
 	async function readSettings() {
 		settingsAt = await d.settingsTime().catch(() => null)
 		if (code?.auto != null) local = await d.readLocal(code.auto)
+		// Whether an Approve covers the send is one of these settings, and is said on its button.
+		if (wanted?.some(r => r.phase === 'triage-ready')) respondOn = await d.respondOn()
 	}
 
 	/** Sends the page as it now stands. Before the first read of the lists nothing goes: the first snapshot carries it. */
@@ -240,6 +242,8 @@ export function createBridge(d) {
 		if (last === null) return
 		await inTurn(() => publish(false, true))
 		await send()
+		// The send under way may have been an earlier snapshot's.
+		if (pending !== null) await send()
 	}
 
 	/** Reads the team, which can take a while, and shows it when it lands; a second asker shares the read under way. */
@@ -330,10 +334,11 @@ export function createBridge(d) {
 		code ??= await loadCode().catch(() => null)
 		const result = await d.changeAuto(command, code?.auto ?? null)
 		d.log(`${command.action} ${JSON.stringify(command.args)}: ${result.state}: ${result.text}`)
-		results.push({ id: command.id, state: result.state, text: result.text })
-		// The page first, so that the answer does not find the phone still showing the settings from before.
+		// The page first, so that the answer does not find the phone still showing the settings from before: once it is among
+		// the results, any look may send it.
 		await readSettings()
 		await tellPage()
+		results.push({ id: command.id, state: result.state, text: result.text })
 		await sendResults()
 	}
 
@@ -379,7 +384,7 @@ export function createBridge(d) {
 		const jiraLost = now.errors.jira !== null && Object.keys(now.jira).length === 0
 		raw = {
 			sessions: from(mine, 'sessions'), live: from(mine, 'live'), merges: from(mine, 'merges') ?? {}, records: from(mine, 'records') ?? {},
-			jira: (mine && !jiraLost ? now.jira : raw?.jira) ?? {},
+			jira: (mine && !jiraLost ? now.jira : raw?.jira) ?? {}, jiraLost,
 			botSessions: from(bot, 'botSessions'), bot: from(bot, 'bot'), errors: now.errors,
 		}
 		readAt = { mine: mine ? at : readAt.mine, bot: bot ? at : readAt.bot }

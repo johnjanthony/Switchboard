@@ -21,14 +21,14 @@ class AutoPolicyTest {
 	private val minute = 60_000L
 
 	private fun part(next: String = """{"kind":"nothing","at":null,"window":null,"text":null}""", stopped: String = "null", on: String = """{"review":true,"send":false}""") =
-		"""{"on":$on,"stopped":$stopped,"limits":[{"window":"five_hour","needs":62,"cushion":0,"under":true},{"window":"seven_day","needs":null,"cushion":-5,"under":true}],"next":$next}"""
+		"""{"on":$on,"stopped":$stopped,"stopped_at":${if (stopped == "null") "null" else "77"},"limits":[{"window":"five_hour","needs":62,"cushion":0,"under":true},{"window":"seven_day","needs":null,"cushion":-5,"under":true}],"next":$next}"""
 
 	private fun body(v: Int = 1, reviews: String = part(), triage: String = part(on = """{"triage":true,"replies":false}"""), pane: String = "true", errors: String = """{"settings":null,"cerebro":null}""", team: String = "null") =
 		"""{"v":$v,"read_at":"2026-12-23T18:05:00.000Z","errors":$errors,"pane_open":$pane,"team":$team,"reviews":$reviews,"triage":$triage}"""
 
 	private fun page(b: String = body()) = parseAutoPage(b)!!
-	private fun text(kind: String, atMs: Long? = null, window: String? = null, text: String? = null, pane: Boolean? = true) =
-		autoNextText(AutoNext(kind, atMs, window, text), pane, now, zone)
+	private fun text(kind: String, atMs: Long? = null, window: String? = null, text: String? = null, pane: Boolean? = true, readAt: String? = "2026-12-23T18:05:00.000Z") =
+		autoNextText(AutoNext(kind, atMs, window, text), pane, readAt, now, zone)
 
 	@Test fun `a full page is read`() {
 		val got = page(body(team = """{"next":"Next available: Bo at 8:03pm","note":null,"error":null,"read_at":"x","rows":[{"name":"Bo","status":"held","tone":"warn","warn":true,"detail":["cerebro 7","5-hour 9% left"]}]}"""))
@@ -49,25 +49,25 @@ class AutoPolicyTest {
 	}
 
 	@Test fun `next is a time only where a clock is waited for`() {
-		assertEquals("6:20 PM at the earliest", text("quiet", now + 10 * minute))
+		assertEquals("Next: 6:20 PM at the earliest", text("quiet", now + 10 * minute))
 		assertEquals("Held until 7:10 PM (5-hour limit)", text("floor", now + 60 * minute, "five_hour"))
 		assertEquals("Held until Dec 25, 6:10 PM (7-day limit)", text("floor", now + 48 * 60 * minute, "seven_day"))
 		assertEquals("Held: no reading yet", text("floor", null, "seven_day", "no reading yet"))
-		assertEquals("Nothing waiting", text("nothing"))
+		assertEquals("Next: nothing waiting", text("nothing"))
 		assertEquals("Off", text("off"))
 		assertEquals("Stopped: a review failed", text("stopped", text = "a review failed"))
 		for (kind in listOf("held", "blocked", "unknown")) assertEquals("why", text(kind, text = "why"))
 	}
 
 	@Test fun `what is ready waits for the pane's look, or for a pane`() {
-		assertEquals("At the pane's next look, within 5 minutes", text("ready"))
-		assertEquals("At the pane's next look, within 5 minutes", text("ready", pane = null))
-		assertEquals("Once a pane is open", text("ready", pane = false))
+		assertEquals("Next: at the pane's next look, within 5 minutes", text("ready"))
+		assertEquals("Next: at the pane's next look, within 5 minutes", text("ready", pane = null))
+		assertEquals("Next: once a pane is open", text("ready", pane = false))
 	}
 
 	@Test fun `a time that has passed since the page was read is not shown as coming`() {
-		assertEquals("At the pane's next look, within 5 minutes", text("quiet", now - minute))
-		assertEquals("Once a pane is open", text("quiet", now - minute, pane = false))
+		assertEquals("Next: at the pane's next look, within 5 minutes", text("quiet", now - minute))
+		assertEquals("Next: once a pane is open", text("quiet", now - minute, pane = false))
 		assertEquals("The limit freed at 6:09 PM. Pull down to see what is next.", text("floor", now - minute, "five_hour"))
 	}
 
@@ -104,6 +104,21 @@ class AutoPolicyTest {
 		assertEquals(-50, stepCushion(-48, up = false))
 		assertEquals(50, stepCushion(50, up = true))
 		assertEquals(listOf("+5", "0", "-5"), listOf(5, 0, -5).map(::cushionLabel))
+	}
+
+	@Test fun `what comes next is not said from a page of long ago`() {
+		assertEquals("What comes next is not known since 5:50 PM.", text("ready", readAt = "2026-12-23T17:50:00.000Z"))
+		assertEquals("Next: once a pane is open", text("ready", pane = false, readAt = "2026-12-23T17:56:00.000Z"))
+		assertEquals("Off", text("off", readAt = "2026-12-23T17:50:00.000Z"))
+	}
+
+	@Test fun `a stop carries when it was made, for Resume to name`() {
+		assertEquals(77L, page(body(reviews = part(stopped = "\"x\""))).reviews!!.stoppedAt)
+		assertNull(page().reviews!!.stoppedAt)
+	}
+
+	@Test fun `a second round of taps shows, whatever became of the first`() {
+		for (before in listOf(PrPress.Idle, PrPress.Sending, PrPress.Ended("done", "x"), PrPress.Ended("refused", "x"))) assertEquals(15, shownCushion(0, 15, before))
 	}
 
 	private class Sent(val scope: CoroutineScope, takes: Boolean = true) {
@@ -157,7 +172,6 @@ class AutoPolicyTest {
 		assertEquals(15, shownCushion(0, 15, PrPress.Idle))
 		assertEquals(15, shownCushion(0, 15, PrPress.Sending))
 		assertEquals(0, shownCushion(0, 15, PrPress.Unknown))
-		assertEquals(0, shownCushion(0, 15, PrPress.Ended("failed", "x")))
 		assertEquals(0, shownCushion(0, null, PrPress.Idle))
 		assertNotNull(page())
 	}

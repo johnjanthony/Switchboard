@@ -20,7 +20,7 @@ const named = (names, v) => typeof v === 'string' && Object.hasOwn(names, v)
 
 /**
  * What a command asks: `apply(settings)`, cerebro's change; `held(settings)`, whether the settings now have it; and `text`,
- * what was done. Null when it is not one this page makes. `first`: the settings as they were before anything was written.
+ * what was done; `refused`, why it must not be, if so. Null when it is not one this page makes. `first`: the settings as they were before anything was written.
  */
 function changeOf(auto, { action, args }, first) {
 	// In the running session's own name and at its last beat, so that it goes on running the mode and is not taken for
@@ -35,15 +35,29 @@ function changeOf(auto, { action, args }, first) {
 		const now = s => (set === 'triage' ? s.triageLimits : s).cushions[window]
 		return { apply: s => auto.withCushion(s, window, cushion - now(s), set), held: s => now(s) === cushion, text: `The ${WINDOWS[window]} limit for ${SETS[set]} is saved.` }
 	}
-	if (action === 'auto_resume' && named(PAIRS, args?.which)) {
+	if (action === 'auto_resume' && named(PAIRS, args?.which) && Number.isInteger(args.at)) {
 		const field = args.which === 'reviews' ? 'stopped' : 'roundsStopped'
+		const now = first[field]
 		return {
+			// John answers the stop he was shown, not one he has not seen.
+			refused: now !== null && now.at !== args.at ? `They stopped again since, so nothing was resumed: ${now.why}` : null,
 			apply: s => (args.which === 'reviews' ? auto.withLevel(s, s.level, ...as(s)) : auto.withRounds(s, ...as(s))),
 			// A later stop is news of its own, not this change lost.
 			held: s => s[field] === null || s[field].at !== first[field]?.at, text: `${PAIRS[args.which]} go on.`,
 		}
 	}
 	return null
+}
+
+/** `next` with each stop that came since `first` kept: a change made again must not clear what stopped the mode meanwhile. */
+function newerStops(next, now, first) {
+	const kept = ['stopped', 'roundsStopped'].filter(f => now[f] !== null && now[f].at !== first[f]?.at)
+	return { ...next, ...Object.fromEntries(kept.map(f => [f, now[f]])) }
+}
+
+/** The file's text with `settings` in it. What this copy of cerebro does not know stays: a pane may run a newer one. */
+function textWith(auto, before, settings) {
+	return JSON.stringify({ ...(before === null ? {} : JSON.parse(before)), ...JSON.parse(auto.autoText(settings)) })
 }
 
 /**
@@ -56,18 +70,19 @@ export async function changeAuto(command, d) {
 		if (d.auto === null) return failed("cerebro's code for this page could not be read, so nothing was changed.")
 		const late = ageProblem(command.issued_at, true, d.now())
 		if (late !== null) return { state: 'refused', text: late }
-		const read = async () => {
-			const settings = parseSettings(d.auto, await d.files.read('auto'))
-			if (settings === null) throw new Error("The auto mode's settings are not ones cerebro can read, so nothing was changed.")
-			return settings
-		}
-		let settings = await read()
-		const change = changeOf(d.auto, command, settings)
+		let text = await d.files.read('auto')
+		let settings = parseSettings(d.auto, text)
+		if (settings === null) return failed("The auto mode's settings are not ones cerebro can read, so nothing was changed.")
+		const first = settings
+		const change = changeOf(d.auto, command, first)
 		if (change === null) return failed('Your PC could not read what the phone asked for, so nothing was done.')
+		if (change.refused != null) return { state: 'refused', text: change.refused }
 		for (let time = 0; time < TIMES && !change.held(settings); time++) {
-			await d.files.write(d.auto.autoText(change.apply(settings)))
+			await d.files.write(textWith(d.auto, text, newerStops(change.apply(settings), settings, first)))
 			await d.sleep(SETTLE_MS)
-			settings = await read()
+			text = await d.files.read('auto').catch(() => '')
+			settings = parseSettings(d.auto, text)
+			if (settings === null) return failed('The change was written, but the settings cannot be read any more, so whether it held is not known.')
 		}
 		return change.held(settings) ? { state: 'done', text: change.text } : failed('The change did not hold: a findings pane wrote over it twice. Try again.')
 	} catch (err) {

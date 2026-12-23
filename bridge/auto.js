@@ -15,9 +15,9 @@ const PLATFORM_ENVS = { win32: 'WIN', linux: 'WSL' }
 const next = (kind, over = {}) => ({ kind, at: null, window: null, text: null, ...over })
 
 /**
- * The files on this machine: the auto mode's settings, null when they cannot be used, with why in `error`, and the usage
- * readings, none when they cannot. No settings file is the mode as it is until somebody sets it. `files.read(name)`
- * answers the text of `auto` or `usage`, null when there is no such file.
+ * The files on this machine (auto-files.js): the auto mode's settings, null when they cannot be used, with why in `error`;
+ * the usage readings, none when they cannot; and the review `queue` of the session that runs the mode, null with none. No
+ * settings file is the mode as it is until somebody sets it.
  */
 export async function readLocal(auto, files, nowMs) {
 	const [text, usage] = await Promise.all([
@@ -26,9 +26,11 @@ export async function readLocal(auto, files, nowMs) {
 	])
 	const readings = usage === null ? [] : auto.parseUsage(usage).readings
 	const at = new Date(nowMs).toISOString()
-	if (text.error !== undefined) return { settings: null, readings, error: text.error, at }
+	if (text.error !== undefined) return { settings: null, readings, queue: null, error: text.error, at }
 	const settings = parseSettings(auto, text.value)
-	return { settings, readings, error: settings === null ? "What the auto mode's settings file holds is not settings cerebro can read." : null, at }
+	const runner = settings?.runner?.claudeSession ?? null
+	const queued = runner === null ? null : await files.queue(runner).catch(() => null)
+	return { settings, readings, queue: queued === null ? null : auto.parseRunner(queued), error: settings === null ? "What the auto mode's settings file holds is not settings cerebro can read." : null, at }
 }
 
 /** The settings a file's text holds, the defaults for no file (null); null for text that holds none, which cerebro answers with the defaults themselves. */
@@ -58,6 +60,15 @@ function sharingOf(dir) {
 	const projects = dir.shared_projects ?? []
 	if (!dir.shared) return { on: false, projects }
 	return dir.shared_ready === false ? { on: false, projects, notReady: { reason: dir.shared_reason ?? null } } : { on: true, projects }
+}
+
+// As old as cerebro lets a status get before it takes its pane for closed.
+const STATUS_LIVE_MS = 15 * 60_000
+
+/** The person's own row of the team, whose state is their pane's; null with none, or one kept from a read too long ago to say what their pane does now. */
+function ownRow(shared, nowMs) {
+	if (shared === null || (shared.error !== null && !(nowMs - Date.parse(shared.at) <= STATUS_LIVE_MS))) return null
+	return shared.people.find(p => p.mine === true) ?? null
 }
 
 /** Whether a pane of the person's is open: one published lately, or beats as the session that runs the mode; null when nothing can say. */
@@ -107,30 +118,48 @@ function firstTime(times, nowMs, startable) {
 const atTime = (at, nowMs) => (at <= nowMs ? next('ready') : next('quiet', { at }))
 
 function reviewsNext(auto, rules, c) {
-	const { settings, own, sharing, raw, nowMs } = c
+	const { settings, own, sharing, raw, nowMs, queue } = c
 	if (settings.level !== 'off' && settings.stopped !== null) return next('stopped', { text: settings.stopped.why })
 	if (!auto.reviewsOn(settings.level)) return next('off')
 	const held = paneHold(own) ?? (sharing !== null && !sharing.on ? UNSHARED : null)
 	if (held !== null) return next('held', { text: held })
 	const limit = limitHold(auto, c.readings, settings, nowMs)
 	if (limit !== null) return limit
-	if (raw === null || raw.live === null || sharing === null) return next('unknown', { text: 'Your pull requests have not been read yet.' })
+	const unread = queueUnread(raw)
+	if (unread !== null) return unread
+	if (sharing === null) return next('unknown', { text: 'The shared findings store has not been read yet.' })
 	// Yours unless the review bot is listed too, whose review it then is; and the bot's while Send is on. needsReview leaves out your own among those.
 	const yours = rules.withBotStanding(c.joined, c.botRows).filter(r => r.botStanding === undefined)
-	const bots = auto.sendsOn(settings.level) ? c.botRows : []
+	// The pane takes the bot's only from an answer of its own last read.
+	const botsLost = auto.sendsOn(settings.level) && raw.errors.bot !== null
+	const bots = auto.sendsOn(settings.level) && !botsLost ? c.botRows : []
 	const rows = [...yours, ...bots]
 	const runner = settings.runner?.claudeSession ?? null
 	const eligible = at => auto.candidates(rows, r => auto.needsReview(r, () => false, at, runner) && auto.keptShared(r, sharing), at)
-	const unread = jiraHeld(auto, raw)
+	// In the running session's queue already: one that failed there stays, and is not started again until its Retry.
+	const queued = r => queue !== null && auto.rowState({ file: queue, foreign: [] }, auto.rowRef(r), auto.rowBare(r)).kind !== 'none'
+	const noJira = jiraHeld(auto, raw)
 	const times = rows.map(r => r.activityAt + auto.QUIET_MS)
-	const at = firstTime(times, nowMs, t => eligible(t).some(r => !unread(r)))
+	const at = firstTime(times, nowMs, t => eligible(t).some(r => !queued(r) && !noJira(r)))
 	if (at !== null) return atTime(at, nowMs)
-	return eligible(Math.max(nowMs, ...times.filter(Number.isFinite))).length > 0 ? next('blocked', { text: 'Jira could not read the ticket of what waits.' }) : next('nothing')
+	const left = eligible(Math.max(nowMs, ...times.filter(Number.isFinite)))
+	if (left.some(r => !queued(r))) return next('blocked', { text: 'Jira could not read the ticket of what waits.' })
+	if (left.length > 0) return next('blocked', { text: 'A review of what waits failed, and starts again only with its Retry in the pane.' })
+	return botsLost ? next('unknown', { text: `The review bot's pull requests could not be read: ${raw.errors.bot}` }) : next('nothing')
 }
 
-/** Whether Jira could not be read for a ticket the row's PR carries itself: the pane starts no review of it until it can. */
+/** What to say when the person's own queue has not been read, or not lately: the pane starts nothing by a read that failed. Null when it was. */
+function queueUnread(raw) {
+	if (raw === null || (raw.live === null && raw.errors.mine === null)) return next('unknown', { text: 'Your pull requests have not been read yet.' })
+	return raw.errors.mine === null ? null : next('unknown', { text: `Your pull requests could not be read: ${raw.errors.mine}` })
+}
+
+/**
+ * Whether Jira could not be read for a ticket the row's PR carries itself: the pane starts no review of it until it can.
+ * `raw.jiraLost`: Jira answered for none of the tickets asked about, which are the ones of the PRs that are not yours.
+ */
 function jiraHeld(auto, raw) {
-	const failed = auto.jiraFailures(raw.jira ?? {})
+	const failed = raw.jiraLost === true ? new Set(raw.live.open.filter(p => p.role !== 'author').flatMap(p => auto.ownTickets(p))) : auto.jiraFailures(raw.jira ?? {})
 	const id = p => `${p.project}/${p.repo}/${p.id}`
 	const tickets = new Map([...raw.live.open, ...(raw.bot?.open ?? [])].map(p => [id(p), auto.ownTickets(p)]))
 	return r => (tickets.get(id(r.pr)) ?? []).some(k => failed.has(k))
@@ -152,7 +181,9 @@ function triageNext(auto, rules, c) {
 	}
 	const limit = limitHold(auto, c.readings, settings.triageLimits, nowMs)
 	if (limit !== null) return limit
-	if (raw === null || raw.live === null || listed === null) return next('unknown', { text: 'Your pull requests have not been read yet.' })
+	const unread = queueUnread(raw)
+	if (unread !== null) return unread
+	if (listed === null) return next('unknown', { text: 'The rounds have not been read yet.' })
 	const work = raw.live.my_work ?? []
 	const rows = rules.myWorkRows(work, false, rules.roundKept(work, listed, running, nowMs, HERE, there))
 	const open = rules.openRoundKeys(listed, running, nowMs, HERE, there)
@@ -193,7 +224,7 @@ function teamOf(auto, shared, nowMs) {
 	const off = shared.sharing !== null && !shared.sharing.on
 	const view = off ? { kind: 'off', reason: shared.sharing.notReady?.reason ?? null } : { kind: 'rows', rows, at: nowMs, error: shared.error }
 	const said = auto.teamLines(view, nowMs)
-	return { ...said, read_at: shared.at, rows: said.rows.map((r, i) => ({ ...r, detail: auto.teamDetail(rows[i], nowMs) })) }
+	return { ...said, rows: said.rows.map((r, i) => ({ ...r, detail: auto.teamDetail(rows[i], nowMs) })) }
 }
 
 /**
@@ -205,24 +236,25 @@ function teamOf(auto, shared, nowMs) {
  */
 export function drawAuto(auto, rules, { local, shared }, raw, roundsRead, seen, nowMs, woken) {
 	const { settings, readings } = local
-	const own = shared?.people.find(p => p.mine === true) ?? null
+	const own = ownRow(shared, nowMs)
 	const errors = { settings: local.error, cerebro: null }
 	const base = { v: 1, read_at: local.at, errors, pane_open: paneOpen(auto, settings, shared, own, nowMs), team: shared === null ? null : teamOf(auto, shared, nowMs) }
 	if (settings === null) return { ...base, reviews: null, triage: null }
 	const { joined, botRows } = raw === null ? { joined: [], botRows: [] } : joinRows(rules, raw)
 	const c = {
-		settings, readings, own, sharing: shared?.sharing ?? null, raw, joined, botRows, rounds: roundsRead.rounds, relay: roundsRead.relay, seen, nowMs, woken,
+		settings, readings, own, queue: local.queue, sharing: shared?.sharing ?? null, raw, joined, botRows, rounds: roundsRead.rounds, relay: roundsRead.relay, seen, nowMs, woken,
 		env: paneEnv(settings, own, roundsRead.relay),
 	}
 	const is = which => auto.switchOn(settings, which)
+	const stopOf = (on, stop) => ({ stopped: on ? stop?.why ?? null : null, stopped_at: on ? stop?.at ?? null : null })
 	return {
 		...base,
 		reviews: {
-			on: { review: is('review'), send: is('send') }, stopped: settings.level === 'off' ? null : settings.stopped?.why ?? null,
+			on: { review: is('review'), send: is('send') }, ...stopOf(settings.level !== 'off', settings.stopped),
 			limits: limitsOf(auto, readings, settings, nowMs), next: reviewsNext(auto, rules, c),
 		},
 		triage: {
-			on: { triage: is('triage'), replies: is('replies') }, stopped: settings.triage || settings.replies ? settings.roundsStopped?.why ?? null : null,
+			on: { triage: is('triage'), replies: is('replies') }, ...stopOf(settings.triage || settings.replies, settings.roundsStopped),
 			limits: limitsOf(auto, readings, settings.triageLimits, nowMs), next: triageNext(auto, rules, c),
 		},
 	}

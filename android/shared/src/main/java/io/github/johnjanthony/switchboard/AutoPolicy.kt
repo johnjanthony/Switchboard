@@ -24,8 +24,8 @@ data class AutoNext(val kind: String, val atMs: Long?, val window: String?, val 
 /** What one usage window must have left ([needs], null when nobody can say), how far John moved that, and whether it has less. */
 data class AutoLimit(val window: String, val needs: Int?, val cushion: Int, val under: Boolean)
 
-/** One half of the auto mode: its two switches by name, why it [stopped] itself, its limits, and what comes next. */
-data class AutoPart(val on: Map<String, Boolean>, val stopped: String?, val limits: List<AutoLimit>, val next: AutoNext)
+/** One half of the auto mode: its two switches by name, why it [stopped] itself and when ([stoppedAt]), its limits, and what comes next. */
+data class AutoPart(val on: Map<String, Boolean>, val stopped: String?, val stoppedAt: Long?, val limits: List<AutoLimit>, val next: AutoNext)
 
 data class TeamMate(val name: String, val status: String, val tone: String?, val warn: Boolean, val detail: List<String>)
 
@@ -56,7 +56,7 @@ private fun part(o: JSONObject): AutoPart {
 	val on = o.getJSONObject("on")
 	val next = o.getJSONObject("next")
 	return AutoPart(
-		on.keys().asSequence().associateWith { on.getBoolean(it) }, o.text("stopped"),
+		on.keys().asSequence().associateWith { on.getBoolean(it) }, o.text("stopped"), if (o.isNull("stopped_at")) null else o.getLong("stopped_at"),
 		o.getJSONArray("limits").objects().map { AutoLimit(it.getString("window"), if (it.isNull("needs")) null else it.getInt("needs"), it.getInt("cushion"), it.optBoolean("under")) },
 		AutoNext(next.getString("kind"), if (next.isNull("at")) null else next.getLong("at"), next.text("window"), next.text("text")),
 	)
@@ -72,15 +72,23 @@ private fun team(o: JSONObject) = AutoTeam(
 
 fun windowName(window: String?): String = if (window == "seven_day") "7-day" else "5-hour"
 
-/** What follows "Next:". A moment that has passed since the page was read is not said as if it were to come. */
-fun autoNextText(next: AutoNext, paneOpen: Boolean?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
-	val ready = if (paneOpen == false) "Once a pane is open" else "At the pane's next look, within 5 minutes"
+// The bridge reads the page every 5 minutes, so one this old has missed several reads.
+private const val PAGE_OLD_MS = 15L * 60_000L
+
+/**
+ * When the next one would start, or why none will. A moment that has passed since the page was read is not said as if it
+ * were to come, and nothing is said of what comes next from a page of long ago ([readAt]).
+ */
+fun autoNextText(next: AutoNext, paneOpen: Boolean?, readAt: String?, nowMs: Long, zone: ZoneId = ZoneId.systemDefault()): String {
+	val ready = if (paneOpen == false) "Next: once a pane is open" else "Next: at the pane's next look, within 5 minutes"
 	val at = next.atMs
+	val old = parseIsoMs(readAt)?.takeIf { nowMs - it > PAGE_OLD_MS }
+	if (old != null && next.kind !in setOf("off", "stopped")) return "What comes next is not known since ${clockAt(old, nowMs, zone)}."
 	return when (next.kind) {
 		"off" -> "Off"
-		"nothing" -> "Nothing waiting"
+		"nothing" -> "Next: nothing waiting"
 		"ready" -> ready
-		"quiet" -> if (at == null || at <= nowMs) ready else "${clockAt(at, nowMs, zone)} at the earliest"
+		"quiet" -> if (at == null || at <= nowMs) ready else "Next: ${clockAt(at, nowMs, zone)} at the earliest"
 		"floor" -> when {
 			at == null -> "Held: ${next.text ?: "no reading"}"
 			at <= nowMs -> "The limit freed at ${clockAt(at, nowMs, zone)}. Pull down to see what is next."
@@ -146,8 +154,8 @@ const val AUTO_PLACES = "usage"
 
 fun autoLimitPlace(set: String, window: String): String = prPlace(AUTO_PLACES, null, "limit-$set-$window")
 
-/** The cushion to draw: the one tapped ([draft]) while it waits or is on its way, else what the file holds. */
-fun shownCushion(held: Int, draft: Int?, press: PrPress): Int = if (draft != null && (press == PrPress.Idle || press == PrPress.Sending)) draft else held
+/** The cushion to draw: the one tapped ([draft]) until its outcome is in, which settles it, else what the file holds. One that was never answered says nothing of the file. */
+fun shownCushion(held: Int, draft: Int?, press: PrPress): Int = if (draft != null && press != PrPress.Unknown) draft else held
 
 /**
  * The limits John is moving. Taps in a row go out as one change, [settleMs] after the last, wherever he has gone meanwhile:

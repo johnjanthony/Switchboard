@@ -61,8 +61,9 @@ class PrInbox:
 		# Each round's body as last written, by node; None until this process
 		# has learned what the last one left there.
 		self._rounds: dict[str, str] | None = None
-		# The usage page as last written.
+		# The usage page and the lists as last written.
 		self._auto: str | None = None
+		self._lists: str | None = None
 		self.rounds_lock = asyncio.Lock()
 
 	def touch(self) -> None:
@@ -149,6 +150,16 @@ class PrInbox:
 			return
 		await backend.write_pr_auto({"body": body})
 		self._auto = body
+
+	async def mirror_lists(self, body: dict, backend) -> None:
+		"""Write the lists, unless they are there already with the bridge shown as
+		running: every phone listens to them, and a snapshot can bring news of the
+		usage page or a round alone."""
+		text = json.dumps(body, ensure_ascii=False)
+		if text == self._lists and self._mirrored_alive:
+			return
+		await backend.write_pr_inbox({"body": text, "waiting": body["waiting"], "published_at": now_iso(), "bridge_alive": True})
+		self._lists = text
 
 	def took(self, snapshot: dict) -> None:
 		"""A snapshot was mirrored, with bridge_alive true in it."""
@@ -278,10 +289,7 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 				await inbox.mirror_rounds(rounds, backend)
 			if auto is not None:
 				await inbox.mirror_auto(auto, backend)
-			await backend.write_pr_inbox({
-				"body": json.dumps(body, ensure_ascii=False), "waiting": body["waiting"],
-				"published_at": now_iso(), "bridge_alive": True,
-			})
+			await inbox.mirror_lists(body, backend)
 		except Exception as exc:
 			await logger.surface_error(f"pr_inbox_write_error: {exc}")
 			return JSONResponse({"error": "not mirrored"}, status_code=503)

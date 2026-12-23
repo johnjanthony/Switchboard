@@ -77,10 +77,10 @@ test('a limit is set to the value asked for, one set and window at a time', opts
 test('resume clears its own stop and nothing else', opts, async () => {
 	const both = { ...start, level: 'send', triage: true, stopped: stop, roundsStopped: stop, runner }
 	const reviews = await world(both)
-	await reviews.change('auto_resume', { which: 'reviews' })
+	await reviews.change('auto_resume', { which: 'reviews', at: stop.at })
 	assert.deepEqual(await reviews.read(), { ...both, stopped: null })
 	const rounds = await world(both)
-	await rounds.change('auto_resume', { which: 'triage' })
+	await rounds.change('auto_resume', { which: 'triage', at: stop.at })
 	assert.deepEqual(await rounds.read(), { ...both, roundsStopped: null })
 })
 
@@ -101,7 +101,7 @@ test('a change lost twice is said not to have held', opts, async () => {
 
 test('a pane stopping the mode after the change does not read as the change lost', opts, async () => {
 	const w = await world({ ...start, level: 'review', stopped: stop }, async (_n, at) => at.put({ level: 'review', stopped: { at: NOW, why: 'again' } }))
-	const r = await w.change('auto_resume', { which: 'reviews' })
+	const r = await w.change('auto_resume', { which: 'reviews', at: stop.at })
 	assert.equal(r.state, 'done')
 	assert.equal((await w.read()).stopped.why, 'again')
 })
@@ -132,7 +132,7 @@ test('what is over a minute old, or not a change this page makes, writes nothing
 	for (const [action, args] of [
 		['auto_switch', { which: 'everything', on: true }], ['auto_switch', { which: 'triage', on: 'yes' }], ['auto_limit', { set: 'review', window: 'five_hour', cushion: 55 }],
 		['auto_limit', { set: 'review', window: 'five_hour', cushion: 2.5 }], ['auto_limit', { set: 'x', window: 'five_hour', cushion: 5 }], ['auto_limit', { set: 'review', window: 'constructor', cushion: 5 }],
-		['auto_resume', { which: 'send' }], ['auto_resume', undefined],
+		['auto_resume', { which: 'send', at: 1 }], ['auto_resume', { which: 'reviews' }], ['auto_resume', undefined],
 	]) assert.equal((await w.change(action, args)).state, 'failed', JSON.stringify([action, args]))
 	assert.deepEqual(await w.read(), start)
 })
@@ -140,4 +140,33 @@ test('what is over a minute old, or not a change this page makes, writes nothing
 test('a page whose cerebro code did not load changes nothing', async () => {
 	const r = await changeAuto({ id: 'c1', action: 'auto_switch', args: { which: 'triage', on: true }, issued_at: new Date(NOW).toISOString() }, { auto: null, files: null, now: () => NOW, sleep: null })
 	assert.equal(r.state, 'failed')
+})
+
+test('resume clears only the stop that was on the phone', opts, async () => {
+	const w = await world({ ...start, level: 'review', stopped: { at: NOW, why: 'something newer' } })
+	const r = await w.change('auto_resume', { which: 'reviews', at: stop.at })
+	assert.equal(r.state, 'refused')
+	assert.match(r.text, /something newer/)
+	assert.equal((await w.read()).stopped.why, 'something newer')
+})
+
+test('a stop that lands while a switch is being made again stays', opts, async () => {
+	const w = await world({ ...start, level: 'send' }, async (n, at) => { if (n === 1) await at.put({ level: 'send', stopped: stop }) })
+	assert.equal((await w.change('auto_switch', { which: 'review', on: true })).state, 'done')
+	const now = await w.read()
+	assert.deepEqual([now.level, now.stopped], ['review-send', stop])
+})
+
+test('settings that go unreadable after the write are not said to be unchanged', opts, async () => {
+	const w = await world(start, async (_n, at) => writeFile(at.path, '{ half'))
+	const r = await w.change('auto_switch', { which: 'triage', on: true })
+	assert.equal(r.state, 'failed')
+	assert.doesNotMatch(r.text, /nothing was changed/)
+	assert.match(r.text, /not known/)
+})
+
+test('a setting a newer cerebro added is kept', opts, async () => {
+	const w = await world({ ...start, brandNew: { x: 1 } })
+	await w.change('auto_switch', { which: 'triage', on: true })
+	assert.deepEqual(await w.read(), { ...start, brandNew: { x: 1 }, triage: true })
 })

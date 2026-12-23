@@ -31,7 +31,7 @@ server/
   session_control.py   Pure: why a phone model/effort pick or a stop for a running session is refused (the pick lives in the SessionRecord control_* fields, the stop in SessionRegistry memory)
   session_commands.py  Validation of the slash commands the mod posts to POST /sessions/{sid}/commands, written to RTDB session_commands/<sid> for the phone's reply box
   quota_store.py       QuotaStore: the account's plan usage (5-hour and 7-day windows) as the mods last reported it; mirrored to RTDB quota, zeroed when a window's reset passes
-  pr_inbox.py          PrInbox: the pull request lists and respond rounds the PR bridge posts, mirrored to RTDB pr_inbox and pr_rounds/<key>, pushed in away mode when something newly waits; the phone's presses for the bridge, each handed out once, and their outcomes (pr_results/<id>)
+  pr_inbox.py          PrInbox: the pull request lists and respond rounds the PR bridge posts, mirrored to RTDB pr_inbox and pr_rounds/<key>, pushed in away mode when something newly waits; the usage page (pr_auto); the phone's presses for the bridge, each handed out once, and their outcomes (pr_results/<id>)
   model_label.py       Session model chip text: friendly model names + observed-else-spawn-pick resolution, published on sessions/ records as model_label / model_source
   messenger.py         Backend lifecycle base + 3 trait ABCs (MessageWriter, ResponsePoller, AwayModeMirror) + ConversationStore protocol + IncomingResponse
   firebase.py          FirebaseBackend (implements every messenger surface); Firebase admin logic (FCM, Realtime DB)
@@ -108,6 +108,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     SessionHandoffPolicy.kt  Pure rules for Hand off (when it shows, when it is under way)
     SessionStopPolicy.kt     Pure rules for the Stop button (when it shows, what its dialog says)
     PrInboxPolicy.kt         Pure: parse the pull request lists and word what is wrong with them
+    AutoPolicy.kt            Pure: the usage page's parsing, what "Next" says, why nothing can be changed, taps on a limit merged into one change
     PrRoundPolicy.kt         Pure: parse a respond round, the confirmation before each press, the command it writes, what became of it
     SlashCommandPolicy.kt    Pure slash-command rules (matching, the picked command, whose commands to offer)
     ConversationPolicy.kt    Pure conversation derivations (context rings, admin row, unread zeroing, picker targets)
@@ -150,6 +151,9 @@ bridge/                     The PR bridge: a Node program that runs as John, rea
   lists.js                 The three lists for the phone, from cerebro's functions, and what starting a triage on a row takes
   rounds.js                Which respond rounds the phone gets, and one round as it draws it
   presses.js               Carries out one press: checks it, records it with cerebro's store tool, wakes the work session with a relay request
+  auto.js                  The usage page: when the next automatic review or triage would start, the limits, the team
+  auto-write.js            A change made on the usage page, in the findings pane's settings file
+  auto-files.js            Reads and replaces the pane's settings and usage files
   follow.js                After a press: clears delivered requests, drops the round of a refused triage, sends replies an approval covered
   events.js                Pure: what newly needs John in the rounds
   state.js                 What is remembered across restarts: what was announced, the last lists, and the presses still being followed (%LOCALAPPDATA%\Switchboard\pr-bridge\state.json)
@@ -376,6 +380,10 @@ The phone's **Pull requests** screen (conversation list menu) shows the three li
 - **Away mode lets a work session stop while its round waits on a press.** The bridge names such sessions (`held_sessions` in the snapshot, never mirrored to Firebase), and the inbox answers `pending_ask` true for them, so the turn-end check submits no redirect. Without it the session asks through `ask_human`, and the press waits behind that question for up to two minutes.
 - **cerebro's guard** refuses the person's commands (`request`, `press`, `relay-put` and the like) from a session's own shell. Do not run them on a real round from an agent; test with `TRIAGE_STORE_DIR` set to a scratch folder, which no session watches.
 - **Notifications** go out only in away mode, once per event, for the lists and for what a round needs (a triage or replies ready, a question, ready to resolve, a failure, a press that did not reach its session): the bridge keeps what it has announced in its state file and stores it once the service has answered 200. A rebuild after a round change announces only what a round needs, never a move in the lists, since the pull request data is then older than the round.
+- **The Usage page** opens from the usage bar above the conversation list and from the Pull requests screen (design: [`docs/superpowers/specs/2026-12-23-phone-usage-page-design.md`](docs/superpowers/specs/2026-12-23-phone-usage-page-design.md)). Its top figures are Switchboard's own `quota`, as the bar's are, so they show with the bridge down. The rest is the findings pane's auto mode, posted as the snapshot's `auto` and mirrored to `pr_auto`, which only an open page listens to.
+  - **The settings are the pane's own file,** `~/.cache/findings-store-auto.json`, shared by every pane in Windows and WSL. It has no lock: the bridge applies cerebro's function in the running session's name, renames the file into place, looks again after 1 s and tries once more. It never writes over a file it cannot read. Test changes with `FINDINGS_STORE_DIR` set to a scratch folder, never on the real file: a switch turned on starts real reviews and triages in any open pane.
+  - **Which rows count as waiting is repeated from the pane** (`autoLook` in cerebro's `source.ts`, `autoTriageLook` in `register.tsx`), since that code cannot be called from outside it. Everything else is cerebro's functions, in a bundle of its own (`AUTO_EXPORTS`), so a cerebro change that breaks this page leaves the lists working.
+  - With no pane open nothing starts, whatever the switches say, and the page says so.
 - **After a change** to `bridge/*.js` run `scripts/register-pr-bridge-task.ps1 -Restart`; to `bridge/package.json`, run it with no switch. `/healthz` `pr_bridge` says when the bridge last polled and which cerebro commit the lists come from.
 
 ## List-based UI

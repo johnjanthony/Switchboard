@@ -1099,6 +1099,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		_prSent.value -= place
 	}
 
+	/** One tap on a usage limit's + or -. What became of the change before it goes: the number now shows this one. */
+	fun stepAutoLimit(set: String, window: String, held: Int, up: Boolean) {
+		clearPrSent(autoLimitPlace(set, window))
+		cushionDrafts.tap(set, window, held, up)
+	}
+
 	/** Listen to the usage page for the screen [owner], and ask the PR bridge to read it now. */
 	fun watchAuto(owner: Any) {
 		if (!autoWatch.claim(owner, "usage")) return

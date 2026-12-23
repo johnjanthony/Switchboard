@@ -33,6 +33,8 @@ export const AUTO_EXPORTS = {
 	'auto-triage': ['triageCandidates', 'roundsHold'],
 	'team-box': ['teamLines', 'teamDetail'],
 	queue: ['needsReview'],
+	runner: ['parseRunner', 'rowState'],
+	'ticket-review': ['rowRef', 'rowBare'],
 	tickets: ['jiraFailures', 'ownTickets'],
 }
 
