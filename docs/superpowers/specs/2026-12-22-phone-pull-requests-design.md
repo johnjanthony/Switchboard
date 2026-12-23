@@ -262,8 +262,23 @@ What stage A's work found out about cerebro, as of that commit. Check the names 
 - **What to imitate**, in `hooks/mods/register.tsx`: `pressTriage` (start a triage), `pressRound` (Approve, Send, Resolve), `afterAnswer` (wake only once no question is open), `retryTriage` (failed against stalled), `putRelay` and `relayResume` (a relay request, and one again with a yes), `markUnwoken`. The store's contract is `tools/triage-store-tool/TOOL.md`.
 - **A relay request** is `relay-put <KEY> --env WIN|WSL --what "<wake>" --round N --phase P --manual`, with `--session` and `--cwd` for a known target, `--pr` for each pull request, `--may-resume` when John has said yes to starting a closed session, and `--allow-edits <checkout>` for that question. For a triage request the phase is `requested`. The wakes are `triage requested`, `triage approved`, `send pressed`, `resolve pressed`, `question answered`, `asked about a row` and `retry`.
 - **The receiver works out the target again** from the round's owner, else the ticket's recorded session. With no target it starts a new session in the ticket's lead workspace, and refuses when there is no checkout there. It refuses a request whose round has moved on.
-- **For the spike to settle**, since it was only read in the code: a request made for the same environment it was made in, and one with no `--by-session`. A pane also reads the relay folder and draws a request made in its own environment as its own, so look at what an open pane does with one of ours.
+- **Settled by the wake test below**, until then only read in the code: a request made for the same environment it was made in, and one with no `--by-session`. A pane also reads the relay folder and draws a request made in its own environment as its own, so look at what an open pane does with one of ours.
 - **Clearing.** The presser clears a `delivered` result with `relay-clear --expect-id`. A `refused` triage request leaves its round `requested`; the presser drops it, pinned to the round it read.
 - **The automatic send** in the pane (`autoSendReplies`) also leaves a batch for John once he has touched it or Respond was off when it landed, and does not look at it again until the session writes another.
 - **Two things stage A left ready:** each item in the snapshot carries `round_key`, and the bridge already keeps merge checks for sent rounds that offer Resolve (`merges` in `bridge/reads.js`). `GET /pr/commands` answers `refresh` only, and there is no result route yet.
 - **A round without John's data:** with `TRIAGE_STORE_DIR` set to a scratch folder, the store tool and a second bridge work on rounds of their own. No session watches that folder, so it tests everything but the wake.
+
+## Wake test, 2026-12-23
+
+A Python script with no Claude session behind it, run on Windows, requested a triage and made one relay request for each environment, on two throwaway pull requests in `DM/scratch` (75 and 76, since declined, their branches deleted). cerebro was at `5dc46b56` on Windows and at `6c057efe` (CER-150) in WSL.
+
+| Work session | Claimed | Delivered | Round taken up |
+|---|---|---|---|
+| Windows | 1.9 s | 3.9 s | 12.2 s |
+| WSL | 2.6 s | 2.9 s | 7.9 s |
+
+- **Both sessions woke,** each told by another open cerebro session. A request for the environment it was made in works, and so does one with no `--by-session`.
+- **Both rounds ran to `sent` by themselves,** since neither pull request had feedback. Nothing was posted or pushed.
+- **What an open pane does with our requests** (read in the code, not watched): it says nothing about them, clears one whose round is over, and drops the round of a refused triage request. The bridge has to clear its own delivered ones.
+- **A round keyed by a pull request needs a recorded session.** With no ticket and no session recorded, the receiver refuses and asks for a pane, so the phone cannot start one there.
+- **Not tested:** a work session that is closed, one in the other permission mode, and any press but Start triage. Stage B's live checks cover them.
