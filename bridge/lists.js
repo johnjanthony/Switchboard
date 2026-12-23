@@ -27,6 +27,9 @@ function kept(rules, sessions, live, forBot) {
 	return sessions.filter(s => s.hidden !== true && !gone.has(rules.sessionRef(s)))
 }
 
+// One waiting for the review bot first offers its action, but is not the person's to take yet.
+const waitsOnYou = (rules, r) => rules.queueAction(r) !== null && r.botFirst !== true
+
 /** A review list's lines from its rows. */
 function reviewItems(rules, rows, nowMs) {
 	const drawn = r => {
@@ -35,7 +38,7 @@ function reviewItems(rules, rows, nowMs) {
 		return {
 			status: [action === null ? '' : ACTIONS[action], spelled(shown.text)].filter(t => t !== '').join(' · '),
 			tone: shown.color === 'warning' ? 'warn' : shown.dim === true ? 'dim' : null,
-			yours: action !== null && r.botFirst !== true,
+			yours: waitsOnYou(rules, r),
 		}
 	}
 	return rules.groupRows(rules.queueRows(rows, false, nowMs)).map(item => {
@@ -103,6 +106,8 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs) {
 	const work = raw.live.my_work ?? []
 	const underWay = new Set(work.filter(p => own.open.has(rules.roundKeyOf(p, work, own.open))).map(p => `mine:${rules.myWorkKey(p)}`))
 	const moves = rules.actionable(rules.withBotStanding(joined, botRows), raw.live).filter(m => !underWay.has(m.key))
-	const waiting = moves.filter(m => !m.key.startsWith('mine:')).length + lists.mine.filter(i => i.yours).length
+	// What the lists mark as yours, as the pane's own titles count it: a PR reviewed unasked is announced but not counted.
+	const asked = rules.queueRows(sections.asked, false, nowMs).filter(r => waitsOnYou(rules, r)).length
+	const waiting = asked + lists.mine.filter(i => i.yours).length
 	return { lists, hidden, waiting, moves, seen: beats }
 }

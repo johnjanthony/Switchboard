@@ -90,6 +90,16 @@ test('findings and tasks are spelled out', opts, () => {
 	assert.doesNotMatch(lists.asked[0].status, /\d\/\d/)
 })
 
+test('a PR you reviewed unasked shows in the bot list, is announced, and is not counted as waiting on you', opts, () => {
+	const pr = queuePr(20, { role: 'other', reviewer: false, author_moved: true, author_at: NOW })
+	const { lists, moves, waiting: count } = build({
+		live: answer({ open: [pr, queuePr(1)] }), sessions: [session(20)], bot: answer({ me: BOT, open: [queuePr(20)] }),
+	})
+	assert.deepEqual([lists.asked.map(i => i.prs[0].id), lists.bot.map(i => i.prs[0].id)], [[1], [20]])
+	assert.deepEqual(moves.map(m => m.key).sort(), ['review:DM/rpdmx/1', 'review:DM/rpdmx/20'])
+	assert.equal(count, 1)
+})
+
 test('drafts and claimed rows are counted, not listed', opts, () => {
 	const live = answer({ open: [queuePr(1, { draft: true }), queuePr(2, { claimed_by: ['Bo Ray'] }), queuePr(3)], my_work: [workPr(7, { draft: true })] })
 	const { lists, hidden } = build({ live })
