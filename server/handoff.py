@@ -1,4 +1,4 @@
-"""A session handing its conversation to a fresh one in the same terminal.
+"""A session handing its conversation to a fresh one in the same window.
 
 John asks for it on the phone, or the agent does when he asks in words. The agent
 runs its own handoff routine and calls hand_off with a summary and the next step.
@@ -25,7 +25,7 @@ REQUEST_TEXT = (
 	"routine (/handoff, if you have it). Wait for your background agents or stop them, and name in the summary any "
 	"command you leave running. Do not start a successor any other way: if the routine offers to, such as cerebro's "
 	"start_successor, decline. End by calling the switchboard hand_off tool with the summary and the next-session "
-	"prompt; a fresh session then takes over this terminal and this conversation."
+	"prompt; a fresh session then takes over this window and this conversation."
 )
 
 
@@ -35,7 +35,7 @@ def refusal(sessions, cli_session_id: str) -> str | None:
 	if rec is None or rec.state in TERMINAL_STATES:
 		return "Cannot hand off: that session is no longer running."
 	if not rec.can_hand_off:
-		return "That session cannot be handed off: it is not in a terminal, or it runs an older Switchboard mod. Restarting it or running /reload-plugins in it updates the mod."
+		return "That session cannot be handed off: it is not in a terminal or the desktop app, or it runs an older Switchboard mod. Restarting it or running /reload-plugins in it updates the mod."
 	return None
 
 

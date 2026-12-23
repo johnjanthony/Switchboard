@@ -1,4 +1,4 @@
-"""A session handing its conversation to a fresh one in the same terminal (server/handoff.py)."""
+"""A session handing its conversation to a fresh one in the same window (server/handoff.py)."""
 
 import asyncio
 import json

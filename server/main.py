@@ -988,7 +988,7 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		cli_session_id: str | None = None,
 		cwd: str | None = None,
 	) -> str:
-		"""Hand this session to a fresh one in the same terminal and the same
+		"""Hand this session to a fresh one in the same window and the same
 		conversation. Call it LAST, after your handoff routine, and only when John
 		asked for the handoff from his phone or asked you to start the successor
 		here. Then end your turn: this session is cleared, and the fresh one knows

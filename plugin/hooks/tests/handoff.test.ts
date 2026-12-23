@@ -162,19 +162,41 @@ test('a server that knows no such conversation does not hold the switch up', asy
 	expect(w.prompts[0]?.text).toContain('join_conversation with ref "conv-1"')
 })
 
-test('only a terminal session says it can hand off', async ($, on) => {
+const offers = (w: World): unknown[] =>
+	w.sent.filter(s => s.url.endsWith('/telemetry')).flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))
+
+test('a terminal session says it can hand off', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await poll(w)
-	expect(postsTo(w, '/sessions/S1/telemetry').flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))).toEqual([true])
+	expect(offers(w)).toEqual([true])
 })
 
-test('a desktop session does not', async ($, on) => {
+test('so does a desktop session, once the app attaches', async ($, on) => {
 	const w = world(on)
 	await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
-	await $.session.attach({ clientId: 'c1' } as Parameters<typeof $.session.attach>[0])
+	await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
 	await poll(w)
-	expect(postsTo(w, '/sessions/S1/telemetry').flatMap(s => (s.body?.can_hand_off === undefined ? [] : [s.body.can_hand_off]))).toEqual([false])
+	expect(offers(w)).toEqual([true])
+})
+
+test('and one whose mod reloaded after the app attached', async ($, on) => {
+	const w = world(on)
+	w.surfaces = ['desktop']
+	await $.session.start({ cwd: 'C:/Work/X', surface: 'desktop', isInteractive: false })
+	await poll(w)
+	expect(offers(w)).toEqual([true])
+})
+
+test('any other surface does not, until the desktop app attaches as well', async ($, on) => {
+	const w = world(on)
+	await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
+	await $.session.attach({ surface: 'vscode', clientId: 'v1' })
+	await poll(w)
+	expect(offers(w)).toEqual([false])
+	await $.session.attach({ surface: 'desktop', clientId: 'desktop-2' })
+	await poll(w)
+	expect(offers(w)).toEqual([false, true])
 })
 
 test('Stop pressed as the turn ends cancels the handoff', async ($, on) => {

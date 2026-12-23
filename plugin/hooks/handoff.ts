@@ -1,5 +1,5 @@
 // A session John handed off: what the agent's hand_off call said, and what the
-// fresh session in the same terminal is told. The fresh session knows nothing else.
+// fresh session in the same window is told. The fresh session knows nothing else.
 
 export const HAND_OFF_TOOL = 'mcp__switchboard__hand_off'
 
@@ -47,7 +47,7 @@ export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boo
 		: `John has not approved this yet. Read what you need, but change nothing: tell him in one line that you have taken over, and ask him ${ask} whether to go ahead.`
 	const thread = `You are in the same switchboard conversation, under the same name: pass sender "${h.sender}" to the switchboard tools.`
 	return [
-		'You are taking over from an earlier session in this terminal, which John asked to hand off. All you know of it is written here.',
+		'You are taking over from an earlier session in this window, which John asked to hand off. All you know of it is written here.',
 		at.isLinked ? thread : `${thread} Call join_conversation with ref "${h.conversationId}" first, since the server could not link you to it.`,
 		`Its summary:\n\n${h.summary}`,
 		...(at.lateTurns.length > 0 ? [`After writing that summary, the old session also got and answered this, which the summary leaves out:\n\n${at.lateTurns.join('\n\n')}`] : []),

@@ -72,7 +72,8 @@ Claude Win   I've taken over. Carrying on with <next step>.
 - The mod keeps the summary and the next step itself, so a service restart in the middle loses nothing; the server keeps only the next step, for its notice.
 - A phone message that arrives with the `hand_off` call goes to the fresh session, not the one being cleared.
 - In the conversation's info popover the agent's name, its model and the buttons now have a line each.
-- **Live, 2026-12-22, away mode on:** Windows sessions and one in WSL, approved and not approved, one with a phone message sent during the switch, which the fresh session acted on, and one through the phone app's own button on the emulator while a question was open. The fresh session took over 5 to 11 s after the request. Not checked: the desktop app, and a real ticket handoff through cerebro.
+- **Live, 2026-12-22, away mode on:** Windows sessions and one in WSL, approved and not approved, one with a phone message sent during the switch, which the fresh session acted on, and one through the phone app's own button on the emulator while a question was open. The fresh session took over 5 to 11 s after the request. Not checked: a real ticket handoff through cerebro.
+- **Desktop app, checked 2026-12-22 (T-313), so the button shows there too.** The clear worked in place: the window shows it and then the fresh session, the app's own record moved to the new session id, and a later phone message reached it. Other surfaces, such as VS Code, are untested and get no button.
 
 ## Approaches considered
 

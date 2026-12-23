@@ -136,6 +136,7 @@ type Telemetry = {
 	controlReported?: boolean
 	// The number of running subagents the server last accepted.
 	agentsReported?: number
+	canClearReported?: boolean
 }
 
 let telemetry: Telemetry | undefined
@@ -497,10 +498,13 @@ async function endTask($: EngineInterface, id: string): Promise<void> {
 async function reportAgents($: EngineInterface): Promise<void> {
 	const t = await telemetryFor($)
 	const count = (await workingAgents($)).length
-	if (t.agentsReported === count) return
+	const canHandOff = canClear
+	if (t.agentsReported === count && t.canClearReported === canHandOff) return
 	// What the phone may offer for this session: Stop, and Hand off.
-	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count, can_hand_off: canClear })
-	if (res.ok) t.agentsReported = count
+	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count, can_hand_off: canHandOff })
+	if (!res.ok) return
+	t.agentsReported = count
+	t.canClearReported = canHandOff
 }
 
 async function leaveStopNote($: EngineInterface): Promise<void> {
@@ -880,7 +884,8 @@ export const register: Register = on => {
 			// permission dialog was verified to draw at once and race the PermissionRequest
 			// hook; a -p or SDK run, a desktop or VS Code session reports false.
 			const interactive = e.isInteractive && e.surface === 'terminal'
-			canClear = interactive
+			// The two surfaces where the clear was seen to work, with the app following it.
+			canClear = interactive || (await $.session.surfaces()).includes('desktop')
 			// The event cannot tell a reload from a new process; $.state can, since it
 			// survives a reload and a new process starts without it. The server keeps
 			// a reloaded session's revive window open.
@@ -900,6 +905,7 @@ export const register: Register = on => {
 
 	// The desktop app attaches as a surface after its session starts.
 	on('session.attach', async ($, e, next) => {
+		if (e.surface === 'desktop') canClear = true
 		startPoller($)
 		return next(e)
 	})
