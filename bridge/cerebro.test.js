@@ -69,7 +69,9 @@ test('only the newest bundle is kept', async () => {
 	await loadRules(root, cache)
 	await writeFile(join(root, 'hooks/mods/review/extra.ts'), 'export const x = 1')
 	const { fingerprint: now } = await loadRules(root, cache)
-	assert.deepEqual((await readdir(cache)).sort(), [`cerebro-${now}.mjs`, 'state.json'])
+	const kept = (await readdir(cache)).sort()
+	assert.equal(kept.length, 2)
+	assert.ok(kept[0].startsWith(`cerebro-${now}-`) && kept[1] === 'state.json', kept.join(' '))
 })
 
 test('a missing export rejects naming it', async () => {
@@ -138,4 +140,14 @@ test('a tool never sees the Claude session the bridge may have been started from
 test('a tool that ends without reading its input is judged by its exit', async () => {
 	const root = await stubTool('import sys\nsys.stderr.write("refused\\n")\nsys.exit(4)\n')
 	assert.deepEqual(await runTool(root, 'tool.py', [], { stdin: 'x'.repeat(200_000) }), { error: 'refused', code: 4 })
+})
+
+test('a bundle made when the bridge asked for less is not used again', async () => {
+	const root = await stubClone()
+	const cache = await temp()
+	// As a bridge from before some export was wanted left it, under the name it gave the same cerebro code.
+	await writeFile(join(cache, `cerebro-${await fingerprint(root)}.mjs`), 'export const joinQueue = () => 1')
+	const { rules } = await loadRules(root, cache)
+	assert.equal(rules.rowRounds(), 'rowRounds')
+	assert.equal((await readdir(cache)).length, 1)
 })

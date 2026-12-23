@@ -62,6 +62,7 @@ export function createBridge(d) {
 	let turn = Promise.resolve()
 	let loading = null
 	let sending = null
+	let telling = null
 
 	/** The folders' times, or the ones last seen when they cannot be looked at: the next read says what is wrong. */
 	const folders = () => d.folderTimes().catch(() => times)
@@ -246,8 +247,13 @@ export function createBridge(d) {
 		await persist()
 	}
 
-	/** Hands over what became of the presses, each until the service has it. */
-	async function sendResults() {
+	/** Hands over what became of the presses, each until the service has it; a second caller shares the round under way. */
+	function sendResults() {
+		telling ??= tellResults().finally(() => { telling = null })
+		return telling
+	}
+
+	async function tellResults() {
 		for (const result of [...results]) {
 			if (await d.postResult(result.id, { state: result.state, text: result.text })) results = results.filter(r => r !== result)
 		}

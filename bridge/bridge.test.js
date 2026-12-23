@@ -31,7 +31,7 @@ function world(over = {}) {
 		respondOn: async () => w.respond,
 		carryOut: async (command, context) => { w.carried.push([command.id, context]); return w.carry(command) },
 		follow: async (input, context) => w.follow(input, context),
-		postResult: async (id, result) => { if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
+		postResult: async (id, result) => { await w.resultGate; if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
 		folderTimes: async () => { if (w.times instanceof Error) throw w.times; return w.times },
 		getCommands: async () => (w.up ? { instance: w.instance, commands: w.commands.splice(0) } : null),
 		post: async s => {
@@ -605,4 +605,20 @@ test('a session that was not told is remembered, across a restart, until a press
 	await w.step()
 	assert.deepEqual(w.carried.at(-1)[1].untold, { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } })
 	assert.equal(w.last().rounds['DM-7'].stuck, null)
+})
+
+test('a result is handed over once, though a look comes by while it is being sent', opts, async () => {
+	const w = world()
+	await w.step()
+	let open
+	w.resultGate = new Promise(r => { open = r })
+	w.commands = [command('c1')]
+	await w.bridge.tick()
+	await new Promise(r => setTimeout(r, 20))
+	const look = w.bridge.tick()
+	await new Promise(r => setTimeout(r, 20))
+	open()
+	await look
+	await w.bridge.settled()
+	assert.equal(w.results.length, 1)
 })

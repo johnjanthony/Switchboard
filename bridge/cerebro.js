@@ -47,10 +47,12 @@ export async function fingerprint(root) {
 	return hash.digest('hex').slice(0, 16)
 }
 
-/** The pane's functions, bundled once per fingerprint into `cacheDir`. Rejects with one line when they cannot be loaded. */
+/** The pane's functions, bundled once into `cacheDir` for each state of its code. Rejects with one line when they cannot be loaded. */
 export async function loadRules(root, cacheDir) {
 	const print = await fingerprint(root)
-	const file = join(cacheDir, `cerebro-${print}.mjs`)
+	// Named by what is asked for too: a bundle holds only that, and one made for an older bridge would lack the rest.
+	const asked = createHash('sha256').update(JSON.stringify(EXPORTS)).digest('hex').slice(0, 8)
+	const file = join(cacheDir, `cerebro-${print}-${asked}.mjs`)
 	const bundled = await access(file).then(() => true, () => false)
 	if (!bundled) {
 		const lines = Object.entries(EXPORTS).map(([module, names]) => `export { ${names.join(', ')} } from './${REVIEW}/${module}'`)
