@@ -31,7 +31,7 @@ server/
   session_control.py   Pure: why a phone model/effort pick or a stop for a running session is refused (the pick lives in the SessionRecord control_* fields, the stop in SessionRegistry memory)
   session_commands.py  Validation of the slash commands the mod posts to POST /sessions/{sid}/commands, written to RTDB session_commands/<sid> for the phone's reply box
   quota_store.py       QuotaStore: the account's plan usage (5-hour and 7-day windows) as the mods last reported it; mirrored to RTDB quota, zeroed when a window's reset passes
-  pr_inbox.py          PrInbox: the pull request lists the PR bridge posts, mirrored to RTDB pr_inbox, pushed in away mode when one newly waits; the phone's refresh requests for the bridge
+  pr_inbox.py          PrInbox: the pull request lists and respond rounds the PR bridge posts, mirrored to RTDB pr_inbox and pr_rounds/<key>, pushed in away mode when something newly waits; the phone's presses for the bridge, each handed out once, and their outcomes (pr_results/<id>)
   model_label.py       Session model chip text: friendly model names + observed-else-spawn-pick resolution, published on sessions/ records as model_label / model_source
   messenger.py         Backend lifecycle base + 3 trait ABCs (MessageWriter, ResponsePoller, AwayModeMirror) + ConversationStore protocol + IncomingResponse
   firebase.py          FirebaseBackend (implements every messenger surface); Firebase admin logic (FCM, Realtime DB)
@@ -108,6 +108,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     SessionHandoffPolicy.kt  Pure rules for Hand off (when it shows, when it is under way)
     SessionStopPolicy.kt     Pure rules for the Stop button (when it shows, what its dialog says)
     PrInboxPolicy.kt         Pure: parse the pull request lists and word what is wrong with them
+    PrRoundPolicy.kt         Pure: parse a respond round, the confirmation before each press, the command it writes, what became of it
     SlashCommandPolicy.kt    Pure slash-command rules (matching, the picked command, whose commands to offer)
     ConversationPolicy.kt    Pure conversation derivations (context rings, admin row, unread zeroing, picker targets)
     network/Models.kt        Data classes (@PropertyName annotated): ConversationSummary/Member/Row, RegistrySession, widget DTOs
@@ -141,13 +142,17 @@ dashboard/                  Switchboard Operator: zero-build Preact+htm web cock
   vendor/                  Pinned Preact + hooks + htm ESM + the htm-preact binding
   styles.css               3-pane grid (independently collapsible rails)
   *.test.js                node --test units (schema, derive, commands, store, markdown)
-bridge/                     The PR bridge: a Node program that runs as John and reads cerebro's pull request lists for the phone
+bridge/                     The PR bridge: a Node program that runs as John, reads cerebro's pull request lists and respond rounds for the phone, and carries out the phone's presses on a round
   main.js                  Entry point: HTTP to the service, folder times, log (logs/pr-bridge.log)
-  bridge.js                The loop: when to read, what to keep when a read fails, what is new enough to announce
+  bridge.js                The loop: when to read, what to keep when a read fails, what is new enough to announce, the phone's presses one at a time
   cerebro.js               Finds cerebro's clone, bundles the pane's list functions (EXPORTS), runs its tools
   reads.js                 One cycle's reads, each failing alone
-  lists.js                 The three lists for the phone, from cerebro's functions
-  state.js                 The announced keys (%LOCALAPPDATA%\Switchboard\pr-bridge\state.json)
+  lists.js                 The three lists for the phone, from cerebro's functions, and what starting a triage on a row takes
+  rounds.js                Which respond rounds the phone gets, and one round as it draws it
+  presses.js               Carries out one press: checks it, records it with cerebro's store tool, wakes the work session with a relay request
+  follow.js                After a press: clears delivered requests, drops the round of a refused triage, sends replies an approval covered
+  events.js                Pure: what newly needs John in the rounds
+  state.js                 What is remembered across restarts: what was announced, the last lists, and the presses still being followed (%LOCALAPPDATA%\Switchboard\pr-bridge\state.json)
   fixtures.js, real-rules.js  For the tests: invented records, and the real clone's functions
   *.test.js                node --test units (tests/test_bridge.py runs them from pytest)
 logs/
@@ -359,13 +364,17 @@ The fresh-spawn dialogs (phone and Operator) also offer **Model** and **Effort**
 
 ## Pull requests on the phone
 
-The phone's **Pull requests** screen (conversation list menu) shows the three lists of cerebro's findings pane (`/pr-inbox`), read-only. Design: [`docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md`](docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md); triage from the phone is its next stage.
+The phone's **Pull requests** screen (conversation list menu) shows the three lists of cerebro's findings pane (`/pr-inbox`), and takes a respond round on John's own pull requests from Start triage to Resolve. The two review lists only show. Design: [`docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md`](docs/superpowers/specs/2026-12-22-phone-pull-requests-design.md).
 
-- **The service cannot read them**: it runs as LocalSystem, with no Bitbucket, Jira or Azure sign-in. The **PR bridge** (`bridge/`, logon task `SwitchboardPrBridge`) runs as John, reads every 5 minutes or on a refresh, looks at cerebro's round folders every 2 s, and posts one snapshot to `POST /pr/snapshot`. It polls `GET /pr/commands` every 2 s for the phone's requests. Both routes answer only this machine, and neither creates a command: those come only from RTDB `pr_commands/`, which the phone writes.
+- **The service cannot read them**: it runs as LocalSystem, with no Bitbucket, Jira or Azure sign-in. The **PR bridge** (`bridge/`, logon task `SwitchboardPrBridge`) runs as John, reads every 5 minutes or on a refresh, looks at cerebro's round folders every 2 s, and posts one snapshot to `POST /pr/snapshot`. It polls `GET /pr/commands` every 2 s for the phone's requests. It posts what became of each to `POST /pr/commands/{id}/result`. All three routes answer only this machine, and none creates a command: those come only from RTDB `pr_commands/`, which the phone writes.
 - **cerebro's rules are never copied.** Which rows show, their order, their words and whose move it is come from the pane's own TypeScript, bundled with esbuild from the clone in `~/.claude/plugins/known_marketplaces.json` (or `SWITCHBOARD_CEREBRO_ROOT`) and bundled again when those files change, a branch switch included. A cerebro change that removes or reshapes a function in `bridge/cerebro.js` `EXPORTS` breaks the lists: the phone keeps the last ones and says why, and `tests/test_bridge.py` fails. The clone must hold cerebro's `round-state.ts` (CER-117).
 - **Hidden rows** (drafts, claimed PRs) come in the snapshot's `all`, null for a list that hides none; the phone's Show button swaps to it.
-- **It only reads.** The bridge writes nothing to Bitbucket, records nothing in cerebro's stores and leaves the pane's saved answers alone. The store tool's own `sessions` read refreshes that tool's local cache, as it does for the pane.
-- **Notifications** go out only in away mode, once per event: the bridge keeps what it has announced in its state file and stores it once the service has answered 200. A rebuild after a round change never announces, since the pull request data is then older than the round.
+- **It writes nothing to Bitbucket,** and leaves the pane's saved answers alone. In cerebro's triage store it records only what John pressed on the phone, plus the automatic send below. The work session does the pushing, posting and merging.
+- **A press is John's yes, so it is held to what he saw.** It carries the round, revisions and pins the phone had drawn; the store's pins start again with each round, so the round number is checked too. Start triage, Approve, Send and Resolve are refused when over 60 s old. The entry leaves Firebase before anything runs, and nothing is ever run twice: a press whose outcome is unknown is looked up in the round, never repeated.
+- **Waking the work session** goes through cerebro's relay folder, which any open cerebro session in that environment polls every 3 s. With none open the press waits and the phone says so. A press recorded whose session could not be told is kept as `untold` in the bridge's state, and Retry tells it.
+- **The automatic send:** an Approve made while the pane's Respond is on says that it sends the replies too, and the bridge then presses Send itself (`--by auto`) once the store finds nothing in them the triage did not show. Only for rounds approved on the phone; the pane does it for its own.
+- **cerebro's guard** refuses the person's commands (`request`, `press`, `relay-put` and the like) from a session's own shell. Do not run them on a real round from an agent; test with `TRIAGE_STORE_DIR` set to a scratch folder, which no session watches.
+- **Notifications** go out only in away mode, once per event, for the lists and for what a round needs (a triage or replies ready, a question, ready to resolve, a failure, a press that did not reach its session): the bridge keeps what it has announced in its state file and stores it once the service has answered 200. A rebuild after a round change announces only what a round needs, never a move in the lists, since the pull request data is then older than the round.
 - **After a change** to `bridge/*.js` run `scripts/register-pr-bridge-task.ps1 -Restart`; to `bridge/package.json`, run it with no switch. `/healthz` `pr_bridge` says when the bridge last polled and which cerebro commit the lists come from.
 
 ## List-based UI
