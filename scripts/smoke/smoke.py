@@ -247,6 +247,62 @@ async def flow_message_inject(ctx, rep, args):
 	await poll_until("pending_questions record removed after interjection", _pending_gone, 15)
 
 
+async def flow_notification_reply(ctx, rep, args):
+	"""John's reply to a question's notification: it arrives through
+	/message_commands with via "notification" and answers the question, where a
+	message typed in the app would interject. What he says next, about the same
+	question, reaches the agent as a notice. Each leaves a receipt. Inherits
+	away mode ON."""
+	question = f"smoke notification-reply probe {ctx.run_id}"
+	task = start_blocking_ask(ctx, question)
+
+	def _find_pending():
+		pendings = rtdb(ctx, f"conversations/{ctx.conversation_id}/pending_questions").get() or {}
+		for rid, node in pendings.items():
+			if isinstance(node, dict) and node.get("questionText") == question:
+				return rid, node.get("msgId")
+		return None
+	request_id, msg_id = await poll_until("pending question recorded for notification-reply probe", _find_pending, 15)
+
+	first, second = f"smoke spoken answer {ctx.run_id}", f"smoke spoken afterthought {ctx.run_id}"
+	def _reply(text):
+		return {
+			"conversation_id": ctx.conversation_id, "text": text, "issued_at": datetime.now(timezone.utc).isoformat(),
+			"via": "notification", "note": "Dictated in the car.",
+			"reply_to": {
+				"message_id": msg_id, "type": "question", "request_id": request_id,
+				"session_id": ctx.cli_session_id, "sender": ctx.sender,
+			},
+		}
+	keys = [rtdb(ctx, "message_commands").push(_reply(text)).key for text in (first, second)]
+	reply = await await_task("the ask answered from a notification to return", task, 20)
+	if reply != f"[Dictated in the car.] {first}":
+		raise SmokeFailure(f"ask answered from a notification returned {reply!r}")
+
+	def _receipts():
+		states = [rtdb(ctx, f"reply_results/{key}/state").get() for key in keys]
+		return states if all(states) else None
+	states = await poll_until("a receipt for each reply", _receipts, 15)
+	if states != ["delivered", "delivered"]:
+		raise SmokeFailure(f"expected both replies delivered, got {states!r}")
+
+	expected_notice = f"John (from phone): [Dictated in the car.] {second}"
+	def _find_notice():
+		data = http_get_json(f"{ctx.base_url}/sessions/{ctx.cli_session_id}/inbox")
+		return True if expected_notice in (data.get("notices") or []) else None
+	await poll_until("the second reply's notice in the inbox", _find_notice, 15)
+
+	def _rows():
+		msgs = rtdb(ctx, f"messages/{ctx.conversation_id}").get() or {}
+		shown = [node.get("text") for _mid, node in sorted(msgs.items()) if isinstance(node, dict) and node.get("text") in (first, second)]
+		return shown if len(shown) == 2 else None
+	shown = await poll_until("both replies shown in the conversation", _rows, 15)
+	if shown != [first, second]:
+		raise SmokeFailure(f"the replies are shown out of order: {shown!r}")
+	for key in keys:
+		rtdb(ctx, f"reply_results/{key}").delete()
+
+
 async def flow_background_ask(ctx, rep, args):
 	"""Non-blocking ask_human(background=True): the tool call returns a
 	pending envelope immediately instead of blocking on a future, and the
@@ -505,6 +561,7 @@ FLOWS: list[tuple[str, callable]] = [
 	("live ask/answer round-trip", flow_live_ask_answer),
 	("fastest-answer round-trip", flow_fast_answer),
 	("message interjection round-trip", flow_message_inject),
+	("answer from a notification", flow_notification_reply),
 	("background ask round-trip", flow_background_ask),
 	("killed session parks its ask", flow_killed_session_parks),
 	("restart survival", flow_restart_survival),
