@@ -129,6 +129,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	/** The findings pane's lists, mirrored from pr_inbox. */
 	val prInbox: StateFlow<PrInboxState> = _prInbox.asStateFlow()
 
+	private val _prRound = MutableStateFlow(PrRoundState())
+	/** The respond round whose screen is open, mirrored from pr_rounds/<key>. */
+	val prRound: StateFlow<PrRoundState> = _prRound.asStateFlow()
+	private var prRoundListener: ValueEventListener? = null
+
+	private val _prSent = MutableStateFlow<Map<String, PrSent>>(emptyMap())
+	/** The last thing asked in each place of the triage screens, by the name the place gives itself. */
+	val prSent: StateFlow<Map<String, PrSent>> = _prSent.asStateFlow()
+
 	// Session registry board (convening chunk 4): mirrors server sessions/* and session_acks/*.
 	private val _registrySessions = MutableStateFlow<Map<String, RegistrySession>>(emptyMap())
 	val registrySessions: StateFlow<Map<String, RegistrySession>> = _registrySessions.asStateFlow()
@@ -996,6 +1005,64 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	fun stopSession(sessionId: String) {
 		val record = mapOf("session_id" to sessionId, "issued_at" to nowIso())
 		writeReporting(database.getReference("stop_commands").push(), record, "stop session")
+	}
+
+	/** Listen to one respond round, for its open screen; null stops. A whole round is loaded only while it is open. */
+	fun watchPrRound(key: String?) {
+		val before = _prRound.value.key
+		if (key == before) return
+		prRoundListener?.let { database.getReference("pr_rounds/${prRoundNode(before.orEmpty())}").removeEventListener(it) }
+		prRoundListener = null
+		_prRound.value = PrRoundState(key)
+		if (key == null) return
+		val listener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) {
+				if (_prRound.value.key != key) return
+				_prRound.value = PrRoundState(key, parsePrRound(snapshot.child("body").value as? String), gone = !snapshot.exists())
+			}
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "pr_rounds listener cancelled ($key): $error")
+			}
+		}
+		prRoundListener = listener
+		database.getReference("pr_rounds/${prRoundNode(key)}").addValueEventListener(listener)
+	}
+
+	/**
+	 * Ask something of a round through the PR bridge. [place] names where on the screen it was asked, so its outcome shows
+	 * there. Nothing is written while offline: the write would go out by itself later, when John no longer expects it.
+	 */
+	fun sendPrCommand(place: String, action: String, args: org.json.JSONObject) {
+		if (!_firebaseConnected.value) {
+			Toast.makeText(getApplication(), "You are offline, so nothing was sent.", Toast.LENGTH_LONG).show()
+			return
+		}
+		val ref = database.getReference("pr_commands").push()
+		val id = ref.key ?: return
+		val sent = PrSent(action, System.currentTimeMillis(), null)
+		_prSent.value += place to sent
+		val result = database.getReference("pr_results/$id")
+		val listener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) {
+				val state = snapshot.child("state").value as? String ?: return
+				result.removeEventListener(this)
+				// A later press in the same place shows its own outcome.
+				if (_prSent.value[place]?.sentAtMs == sent.sentAtMs) {
+					_prSent.value += place to sent.copy(result = PrResult(state, snapshot.child("text").value as? String ?: ""))
+				}
+			}
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "pr_results listener cancelled ($id): $error")
+			}
+		}
+		result.addValueEventListener(listener)
+		subscriptions.add { result.removeEventListener(listener) }
+		writeReporting(ref, mapOf("action" to action, "args" to args.toString(), "issued_at" to nowIso()), "$action ${args.optString("key")}")
+	}
+
+	/** Forget what was last asked in a place, once its outcome has been read. */
+	fun clearPrSent(place: String) {
+		_prSent.value -= place
 	}
 
 	/** Ask the PR bridge to read the pull request lists now. */

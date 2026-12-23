@@ -124,4 +124,13 @@ class PrInboxPolicyTest {
 		assertEquals("Pull requests", prMenuLabel(0))
 		assertEquals("Pull requests (3)", prMenuLabel(3))
 	}
+
+	@Test fun `a line says whether its round opens, and what starting a triage takes`() {
+		val triage = """{"key":"DM-7","prs":["DM/rpdmx/7"],"target":{"env":"WSL","name":"x","running":null},"receiver":false,"offer":[],"why":null,"last":"No checkout there."}"""
+		val lines = parsePrInbox(body(mine = "[${item.replace("\"round_key\"", "\"round_open\":true,\"triage\":$triage,\"round_key\"")},$item]"))!!.mine.items!!
+		assertTrue(lines[0].roundOpen)
+		assertEquals(PrTriage("DM-7", listOf("DM/rpdmx/7"), PrSession("WSL", "x", null), receiver = false, offer = emptyList(), why = null, last = "No checkout there."), lines[0].triage)
+		assertEquals(false, lines[1].roundOpen)
+		assertNull(lines[1].triage)
+	}
 }

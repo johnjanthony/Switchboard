@@ -14,10 +14,13 @@ data class PrLine(
 	val status: String, val tone: String?, val atMs: Long?,
 )
 
-/** One line of a list: a pull request, or a ticket ([kind] `ticket`) with its pull requests. */
+/**
+ * One line of a list: a pull request, or a ticket ([kind] `ticket`) with its pull requests. [roundOpen]: its round can be
+ * opened; [triage]: what starting one takes, null when the pane offers none.
+ */
 data class PrItem(
 	val kind: String, val key: String?, val status: String, val tone: String?, val yours: Boolean, val roundKey: String?,
-	val prs: List<PrLine>,
+	val prs: List<PrLine>, val roundOpen: Boolean = false, val triage: PrTriage? = null,
 )
 
 /**
@@ -70,7 +73,7 @@ fun parsePrInbox(body: String?): PrInbox? {
 
 private fun item(o: JSONObject) = PrItem(
 	o.getString("kind"), o.text("key"), o.optString("status"), o.text("tone"), o.optBoolean("yours"), o.text("round_key"),
-	o.getJSONArray("prs").objects().map(::line),
+	o.getJSONArray("prs").objects().map(::line), o.optBoolean("round_open"), o.optJSONObject("triage")?.let(::prTriage),
 )
 
 private fun line(o: JSONObject) = PrLine(
@@ -78,10 +81,10 @@ private fun line(o: JSONObject) = PrLine(
 	o.optString("status"), o.text("tone"), if (o.isNull("at")) null else o.getLong("at"),
 )
 
-private fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
+internal fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObject(it) }
 
 /** A string field, or null when it is absent, null or empty. */
-private fun JSONObject.text(name: String): String? = if (isNull(name)) null else getString(name).ifEmpty { null }
+internal fun JSONObject.text(name: String): String? = if (isNull(name)) null else getString(name).ifEmpty { null }
 
 /** "2:32 PM", led by the date when it is not today's; null when there is no time. */
 private fun clock(iso: String?, nowMs: Long, zone: ZoneId): String? {
