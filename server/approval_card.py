@@ -10,11 +10,17 @@ import re
 APPROVAL_SUGGESTIONS = ["Allow", "Deny"]
 DEFAULT_DENY_MESSAGE = "John denied this from his phone."
 
-_ALLOW_REPLIES = frozenset({"allow", "yes", "y", "approve", "approved", "ok", "okay"})
+_ALLOW_REPLIES = frozenset({
+	"allow", "yes", "y", "approve", "approved", "ok", "okay",
+	# As they are said aloud in the car.
+	"allow it", "yes allow it", "go ahead", "yes go ahead", "approve it", "yes approve it",
+})
 _DENY_REPLIES = frozenset({"deny", "no", "n"})
 _CUT_CHARS = 1500
 _WRITE_PREVIEW_LINES = 20
 _SUMMARY_CHARS = 80
+_SPOKEN_CHARS = 300
+_SPOKEN_DESCRIPTION_CHARS = 150
 _FOOTER = "Reply Allow or Deny, or tell Claude what to do instead."
 
 
@@ -31,7 +37,8 @@ def decide_reply(text: str) -> dict:
 	model reads. Never sets interrupt: the model carries on, and in away mode
 	asks him what to do instead."""
 	reply = (text or "").strip()
-	word = reply.lower().rstrip(".!").strip()
+	# Dictation adds its own commas and full stops.
+	word = " ".join(re.sub(r"[.!,]", " ", reply.lower()).split())
 	if word in _ALLOW_REPLIES:
 		return {"behavior": "allow"}
 	if not reply or word in _DENY_REPLIES:
@@ -51,6 +58,76 @@ def render_card(tool: str, tool_input: object, *, in_subagent: bool) -> tuple[st
 	summary = _summary(tool, tool_input)
 	first = f"Approve {who}: {summary}" if summary else f"Approve {who}"
 	return f"Approve {tool}?", f"{first}\n\n{_details(tool, tool_input)}\n\n{_FOOTER}"
+
+
+def render_spoken(tool: str, tool_input: object, *, in_subagent: bool) -> str:
+	"""The request as the car reads it out, after the sender's name. Whatever is
+	not read is said to be unread, since John decides on what he heard."""
+	who = "A subagent wants to" if in_subagent else "Wants to"
+	return f"{who} {_spoken_request(tool, tool_input)} Say allow or deny."
+
+
+def _spoken_request(tool: str, tool_input: object) -> str:
+	if tool in ("Bash", "PowerShell"):
+		return f"run a command{_spoken_description(tool_input)} {_spoken_command(_field(tool_input, 'command'))}"
+	if tool == "Write":
+		count = len(_field(tool_input, "content").splitlines())
+		target = _spoken_target(_field(tool_input, "file_path") or "a file", "path")
+		return f"write {target} The new content, {count} {_plural(count, 'line')}, was not read."
+	if tool == "Edit":
+		return f"edit {_spoken_target(_field(tool_input, 'file_path') or 'a file', 'path')} The change itself was not read."
+	for key, noun in (("file_path", "path"), ("notebook_path", "path"), ("url", "address"), ("path", "path")):
+		value = _field(tool_input, key)
+		if value:
+			rest = " The rest of its input was not read." if len(tool_input) > 1 else ""
+			return f"use {tool} on {_spoken_target(value, noun)}{rest}"
+	return f"use {tool}. Its input was not read."
+
+
+def _spoken_description(tool_input: object) -> str:
+	description = " ".join(_field(tool_input, "description").split())
+	if not description:
+		return ". It gave no description."
+	if len(description) > _SPOKEN_DESCRIPTION_CHARS:
+		words = description[: _SPOKEN_DESCRIPTION_CHARS + 1].rsplit(" ", 1)[0]
+		description = f"{words[:_SPOKEN_DESCRIPTION_CHARS]} and more"
+	return f": {_sentence(description)}"
+
+
+def _spoken_command(command: str) -> str:
+	"""Whole lines up to _SPOKEN_CHARS in all. Only a first line too long on its
+	own is cut inside the line."""
+	lines = [line.strip() for line in command.splitlines() if line.strip()]
+	if not lines:
+		return "The command is empty."
+	read, used = [], 0
+	for line in lines:
+		if used + len(line) > _SPOKEN_CHARS:
+			break
+		read.append(line)
+		used += len(line)
+	if read:
+		text = f"The command is: {_sentence(chr(10).join(read))}"
+	else:
+		read = [lines[0]]
+		text = f"The command is: {_sentence(lines[0][:_SPOKEN_CHARS])} The rest of the command was not read."
+	unread = len(lines) - len(read)
+	if unread == 1:
+		text += " There is 1 more line that was not read."
+	elif unread > 1:
+		text += f" There are {unread} more lines that were not read."
+	return text
+
+
+def _spoken_target(value: str, noun: str) -> str:
+	value = " ".join(value.split())
+	if len(value) <= _SPOKEN_CHARS:
+		return _sentence(value)
+	return f"{_sentence(value[:_SPOKEN_CHARS])} The rest of the {noun} was not read."
+
+
+def _sentence(text: str) -> str:
+	return text if text.endswith(".") else f"{text}."
 
 
 def _field(tool_input: object, key: str) -> str:

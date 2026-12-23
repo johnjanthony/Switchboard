@@ -25,7 +25,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Awaitable, Callable
 
-from server.approval_card import APPROVAL_SUGGESTIONS, decide_reply, input_digest, render_card
+from server.approval_card import APPROVAL_SUGGESTIONS, decide_reply, input_digest, render_card, render_spoken
 from server.gateway.bg_tasks import _spawn_bg
 from server.member_lifecycle import revive_member
 
@@ -380,6 +380,7 @@ class ApprovalRegistry:
 				conversation_id, sender, "question", text,
 				request_id=card_id, format="markdown", suggestions=APPROVAL_SUGGESTIONS, title=title,
 				session_id=approval.cli_session_id,
+				spoken=render_spoken(approval.tool, approval.tool_input, in_subagent=approval.agent_id is not None),
 			)
 		except Exception as exc:
 			await self._logger.surface_error(f"approval_card_post_failed: id={approval.id} {exc}")

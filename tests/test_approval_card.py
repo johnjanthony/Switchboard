@@ -5,6 +5,7 @@ import pytest
 
 from server.approval_card import (
 	APPROVAL_SUGGESTIONS, DEFAULT_DENY_MESSAGE, _code_span, decide_reply, hook_output, input_digest, render_card,
+	render_spoken,
 )
 
 
@@ -125,3 +126,86 @@ def test_long_input_is_cut():
 def test_fence_outlasts_backticks_in_the_content():
 	_, text = render_card("Bash", {"command": "echo ```x```"}, in_subagent=False)
 	assert "````sh\necho ```x```\n````" in text
+
+
+@pytest.mark.parametrize("reply", ["Allow.", "go ahead", "Yes, allow it.", "allow it", "Yes, go ahead!", "approve it", "Yes, approve it", "Go  ahead."])
+def test_spoken_yes_allows(reply):
+	assert decide_reply(reply) == {"behavior": "allow"}
+
+
+@pytest.mark.parametrize("reply", [
+	"don't allow", "I'd allow it if the tests pass", "yes but not that folder", "aloud", "", "   ", "yes, no", "allow?", "go",
+	"yes allow it but only once", "[Dictated in the car.] Allow",
+])
+def test_anything_else_denies(reply):
+	assert decide_reply(reply)["behavior"] == "deny"
+
+
+def test_spoken_bash():
+	text = render_spoken("Bash", {"command": "rm -rf build", "description": "Delete the old build folder"}, in_subagent=False)
+	assert text == "Wants to run a command: Delete the old build folder. The command is: rm -rf build. Say allow or deny."
+
+
+def test_spoken_powershell_is_a_command_too():
+	text = render_spoken("PowerShell", {"command": "Get-Item x", "description": "Look at x."}, in_subagent=False)
+	assert text == "Wants to run a command: Look at x. The command is: Get-Item x. Say allow or deny."
+
+
+def test_spoken_bash_without_a_description_says_so():
+	assert "It gave no description." in render_spoken("Bash", {"command": "ls"}, in_subagent=False)
+
+
+def test_spoken_long_description_is_cut_at_a_word():
+	text = render_spoken("Bash", {"command": "ls", "description": "word " * 60}, in_subagent=False)
+	assert text.startswith("Wants to run a command: " + "word " * 30 + "and more. The command is: ls.")
+
+
+def test_spoken_says_how_many_lines_were_not_read():
+	command = "\n".join(["echo " + "a" * 95] * 17)   # three whole lines fit in 300 characters
+	text = render_spoken("Bash", {"command": command}, in_subagent=False)
+	assert text.count("echo ") == 3
+	assert "There are 14 more lines that were not read." in text and len(text) <= 700
+
+
+def test_spoken_says_one_line_was_not_read():
+	text = render_spoken("Bash", {"command": "ls\n" + "a" * 299}, in_subagent=False)
+	assert "The command is: ls. There is 1 more line that was not read." in text
+
+
+def test_spoken_says_when_one_long_line_was_cut():
+	text = render_spoken("Bash", {"command": "echo " + "a" * 400}, in_subagent=False)
+	assert "The rest of the command was not read." in text and "more line" not in text
+	assert text.count("a" * 295) == 1 and "a" * 296 not in text
+
+
+def test_spoken_long_first_line_also_counts_the_lines_after_it():
+	text = render_spoken("Bash", {"command": "a" * 400 + "\nrm x\nrm y"}, in_subagent=False)
+	assert "The rest of the command was not read. There are 2 more lines that were not read." in text
+
+
+def test_spoken_empty_command_says_so():
+	assert "The command is empty." in render_spoken("Bash", {}, in_subagent=False)
+
+
+def test_spoken_file_tools_say_the_content_was_not_read():
+	assert render_spoken("Write", {"file_path": "C:/w/a.txt", "content": "x\ny"}, in_subagent=False) == "Wants to write C:/w/a.txt. The new content, 2 lines, was not read. Say allow or deny."
+	assert "The change itself was not read." in render_spoken("Edit", {"file_path": "C:/w/a.txt", "old_string": "a", "new_string": "b"}, in_subagent=False)
+
+
+def test_spoken_long_path_says_the_rest_was_not_read():
+	text = render_spoken("Write", {"file_path": "p" * 400, "content": ""}, in_subagent=False)
+	assert "p" * 300 in text and "p" * 301 not in text and "The rest of the path was not read." in text and len(text) <= 700
+
+
+def test_spoken_other_tools_say_their_input_was_not_read():
+	assert render_spoken("mcp__x__y", {"q": 1}, in_subagent=False) == "Wants to use mcp__x__y. Its input was not read. Say allow or deny."
+
+
+def test_spoken_reads_an_address_and_says_the_rest_was_not_read():
+	text = render_spoken("WebFetch", {"url": "https://example.com/a", "prompt": "Summarize"}, in_subagent=False)
+	assert text == "Wants to use WebFetch on https://example.com/a. The rest of its input was not read. Say allow or deny."
+	assert render_spoken("WebFetch", {"url": "https://example.com/a"}, in_subagent=False) == "Wants to use WebFetch on https://example.com/a. Say allow or deny."
+
+
+def test_spoken_marks_a_subagent():
+	assert render_spoken("Bash", {"command": "ls"}, in_subagent=True).startswith("A subagent wants to run a command")
