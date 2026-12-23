@@ -176,7 +176,7 @@ John hands a session off when he wants a fresh one to carry on: with the Hand of
 4. `approved` is true only if John has already approved that next step. When in doubt pass false: the fresh session then asks him before it changes anything.
 5. End your turn and say nothing more. The session is cleared, and the fresh one takes over your name and this conversation.
 
-Call `hand_off` only when John asked for the handoff from his phone, or asked you to start the successor here. A `/handoff` he types at his desk ends with the printed summary, as before.
+Call `hand_off` only when John asked for the handoff from his phone, or said yes to starting the fresh session here. A `/handoff` he types at his desk prints its summary first and then asks him that; without his yes, stop at the summary.
 
 ## Sending files with `send_document_human`
 
