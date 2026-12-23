@@ -83,13 +83,19 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 				.keepSynced(true)
 		}
 
-		showNotification(title, body, convId, messageId, messageType, remoteMessage.data["pr_target"])
+		val push = parsePush(remoteMessage.data)
+		if (push != null) {
+			MessageNotifier.post(this, push)
+		} else {
+			showNotification(title, body, convId, messageId, messageType, remoteMessage.data["pr_target"])
+		}
 	}
 
 	override fun onNewToken(token: String) {
 		// Topic-based messaging - token not needed by server
 	}
 
+	/** A notice that is no conversation message, and so has nothing to reply to. */
 	private fun showNotification(
 		title: String, body: String, channelId: String?, messageId: String?, messageType: String, prTarget: String?,
 	) {
