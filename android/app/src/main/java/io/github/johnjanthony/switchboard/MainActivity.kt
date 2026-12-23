@@ -62,6 +62,7 @@ import io.github.johnjanthony.switchboard.ui.CombineDialog
 import io.github.johnjanthony.switchboard.ui.MarkdownViewerScreen
 import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
+import io.github.johnjanthony.switchboard.ui.PullRequestsScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
 import io.github.johnjanthony.switchboard.ui.SessionControlSheet
 import io.github.johnjanthony.switchboard.ui.HandOffDialog
@@ -79,6 +80,8 @@ class MainActivity : ComponentActivity() {
 	// Holds the conv_id from an FCM deep link until the UI can resolve and navigate.
 	private val pendingDeepLinkConvId = mutableStateOf<String?>(null)
 	private val pendingDeepLinkMessageId = mutableStateOf<String?>(null)
+	// Set by a tap on a pull request notification until the UI opens its screen.
+	private val pendingPrTarget = mutableStateOf<String?>(null)
 
 	private val requestPermissionLauncher = registerForActivityResult(
 		ActivityResultContracts.RequestPermission()
@@ -89,13 +92,15 @@ class MainActivity : ComponentActivity() {
 		requestNotificationPermission()
 		pendingDeepLinkConvId.value = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		pendingDeepLinkMessageId.value = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
+		pendingPrTarget.value = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)
 		// Scrub the consumed extras so activity recreation (rotation) does not
 		// re-read them from the retained Intent and yank navigation back.
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
+		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)
 		setContent {
 			SwitchboardTheme {
-				SwitchboardNavHost(viewModel, pendingDeepLinkConvId, pendingDeepLinkMessageId)
+				SwitchboardNavHost(viewModel, pendingDeepLinkConvId, pendingDeepLinkMessageId, pendingPrTarget)
 			}
 		}
 	}
@@ -107,8 +112,10 @@ class MainActivity : ComponentActivity() {
 		val messageId = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
 		if (convId != null) pendingDeepLinkConvId.value = convId
 		if (messageId != null) pendingDeepLinkMessageId.value = messageId
+		intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)?.let { pendingPrTarget.value = it }
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
+		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)
 	}
 
 	private fun requestNotificationPermission() {
@@ -127,6 +134,7 @@ private fun SwitchboardNavHost(
 	viewModel: MainViewModel,
 	deepLinkConvId: MutableState<String?>,
 	deepLinkMessageId: MutableState<String?>,
+	deepLinkPrTarget: MutableState<String?>,
 ) {
 	val context = androidx.compose.ui.platform.LocalContext.current
 	val navController = rememberNavController()
@@ -146,6 +154,7 @@ private fun SwitchboardNavHost(
 	val widgetQuota by viewModel.widgetQuota.collectAsState()
 	val widgetStatus by viewModel.widgetStatus.collectAsState()
 	val serverSeenAt by viewModel.serverSeenAt.collectAsState()
+	val prInbox by viewModel.prInbox.collectAsState()
 	val registrySessions by viewModel.registrySessions.collectAsState()
 	val sessionAcks by viewModel.sessionAcks.collectAsState()
 	var showHidden by remember { mutableStateOf(false) }
@@ -202,6 +211,13 @@ private fun SwitchboardNavHost(
 		// place so the next recomposition retries when conversationRows populates.
 	}
 
+	LaunchedEffect(deepLinkPrTarget.value) {
+		if (deepLinkPrTarget.value != null) {
+			deepLinkPrTarget.value = null
+			navController.navigate("pull_requests") { launchSingleTop = true }
+		}
+	}
+
 	LaunchedEffect(markdownViewerContent) {
 		if (markdownViewerContent != null) {
 			navController.navigate("markdown_viewer") { launchSingleTop = true }
@@ -239,6 +255,8 @@ private fun SwitchboardNavHost(
 				onUnhideConversation = { viewModel.unhideConversation(it.id) },
 				onSpawnClick = { showSpawnDialog = true },
 				onSessionsClick = { navController.navigate("sessions") },
+				prWaiting = prInbox.waiting,
+				onPullRequestsClick = { navController.navigate("pull_requests") { launchSingleTop = true } },
 				resumableByConvId = resumableByConvId,
 				onResumeClick = { convId -> resumeConversationId = convId },
 				onCombineClick = { convId -> combineConversationId = convId },
@@ -363,6 +381,14 @@ private fun SwitchboardNavHost(
 					onHandOff = { handOffDialogSession = it },
 				)
 			}
+		}
+		composable("pull_requests") {
+			PullRequestsScreen(
+				state = prInbox,
+				serverSeenAt = serverSeenAt,
+				onRefresh = { viewModel.requestPrRefresh() },
+				onBack = { navController.popBackStack() },
+			)
 		}
 		composable("admin") {
 			AdminNotificationsScreen(

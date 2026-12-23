@@ -64,6 +64,8 @@ fun ConversationListScreen(
 	onUnhideConversation: (ConversationRow) -> Unit,
 	onSpawnClick: () -> Unit,
 	onSessionsClick: () -> Unit = {},
+	prWaiting: Int = 0,
+	onPullRequestsClick: () -> Unit = {},
 	resumableByConvId: Map<String, Boolean> = emptyMap(),
 	onResumeClick: (conversationId: String) -> Unit = {},
 	onCombineClick: (conversationId: String) -> Unit = {},
@@ -128,6 +130,10 @@ fun ConversationListScreen(
 								DropdownMenuItem(
 									text = { Text("Sessions") },
 									onClick = { onSessionsClick(); menuExpanded = false }
+								)
+								DropdownMenuItem(
+									text = { Text(io.github.johnjanthony.switchboard.prMenuLabel(prWaiting)) },
+									onClick = { onPullRequestsClick(); menuExpanded = false }
 								)
 							}
 						}

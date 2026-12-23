@@ -1,0 +1,210 @@
+package io.github.johnjanthony.switchboard.ui
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.PrInboxState
+import io.github.johnjanthony.switchboard.PrItem
+import io.github.johnjanthony.switchboard.PrLine
+import io.github.johnjanthony.switchboard.PrList
+import io.github.johnjanthony.switchboard.prAge
+import io.github.johnjanthony.switchboard.prInboxNotice
+import io.github.johnjanthony.switchboard.prSectionNotes
+import io.github.johnjanthony.switchboard.ui.theme.Amber
+import io.github.johnjanthony.switchboard.widgetStale
+import kotlinx.coroutines.delay
+
+private const val REFRESH_GIVES_UP_MS = 30_000L
+
+/**
+ * The findings pane's three lists. Rows do nothing when tapped: Bitbucket cannot be reached from the phone, so there is
+ * nothing to open.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun PullRequestsScreen(state: PrInboxState, serverSeenAt: String?, onRefresh: () -> Unit, onBack: () -> Unit) {
+	// Ages and the "these lists are old" line move with the clock, though nothing arrives.
+	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+	LaunchedEffect(state, serverSeenAt) {
+		while (true) {
+			nowMs = System.currentTimeMillis()
+			delay(30_000L)
+		}
+	}
+	val inbox = state.inbox
+	val readAt = "${inbox?.mine?.readAt} ${inbox?.bot?.readAt}"
+	// What the lists' read times were when John pulled; the spinner turns until they move or the wait is given up.
+	var askedAt by remember { mutableStateOf<String?>(null) }
+	LaunchedEffect(askedAt) {
+		if (askedAt != null) {
+			delay(REFRESH_GIVES_UP_MS)
+			askedAt = null
+		}
+	}
+	var botOpen by rememberSaveable { mutableStateOf(false) }
+
+	Scaffold(
+		topBar = {
+			TopAppBar(
+				title = { Text("Pull requests") },
+				navigationIcon = {
+					IconButton(onClick = onBack) {
+						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+					}
+				},
+			)
+		},
+	) { padding ->
+		PullToRefreshBox(
+			isRefreshing = askedAt == readAt,
+			onRefresh = {
+				askedAt = readAt
+				onRefresh()
+			},
+			modifier = Modifier.fillMaxSize().padding(padding),
+		) {
+			LazyColumn(modifier = Modifier.fillMaxSize()) {
+				prInboxNotice(inbox, state.bridgeAlive, widgetStale(nowMs, serverSeenAt), nowMs)?.let { notice ->
+					item(key = "notice") {
+						Text(
+							text = notice,
+							style = MaterialTheme.typography.bodyMedium,
+							color = if (inbox == null) MaterialTheme.colorScheme.onSurfaceVariant else Amber,
+							modifier = Modifier.fillMaxWidth().padding(16.dp),
+						)
+					}
+				}
+				if (inbox != null) {
+					section("Your pull requests", inbox.mine, nowMs)
+					section("Asked of you", inbox.asked, nowMs)
+					section("Review bot", inbox.bot, nowMs, open = botOpen, onToggle = { botOpen = !botOpen })
+				}
+			}
+		}
+	}
+}
+
+/** One list: its title and count, its small lines, then its rows unless it is collapsed. */
+private fun LazyListScope.section(title: String, list: PrList, nowMs: Long, open: Boolean = true, onToggle: (() -> Unit)? = null) {
+	item(key = title) {
+		Column(
+			modifier = Modifier.fillMaxWidth()
+				.then(if (onToggle == null) Modifier else Modifier.clickable(onClick = onToggle))
+				.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 6.dp),
+		) {
+			Row(verticalAlignment = Alignment.CenterVertically) {
+				Text(
+					text = if (list.items == null) title else "$title (${list.items!!.size})",
+					style = MaterialTheme.typography.titleMedium,
+					color = MaterialTheme.colorScheme.primary,
+					modifier = Modifier.weight(1f),
+				)
+				if (onToggle != null) {
+					Icon(
+						if (open) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+						contentDescription = if (open) "Collapse" else "Expand",
+						tint = MaterialTheme.colorScheme.onSurfaceVariant,
+					)
+				}
+			}
+			for (note in prSectionNotes(list, nowMs)) {
+				Text(
+					text = note,
+					style = MaterialTheme.typography.bodySmall,
+					color = if (note.startsWith("Not read")) Amber else MaterialTheme.colorScheme.onSurfaceVariant,
+				)
+			}
+		}
+	}
+	if (open) {
+		items(list.items.orEmpty(), key = { "$title ${it.prs.joinToString(" ") { p -> "${p.project}/${p.repo}/${p.id}" }}" }) { item ->
+			PrItemRow(item, nowMs)
+			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+		}
+	}
+}
+
+@Composable
+private fun PrItemRow(item: PrItem, nowMs: Long) {
+	val weight = if (item.yours) FontWeight.SemiBold else FontWeight.Normal
+	Column(
+		modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+		verticalArrangement = Arrangement.spacedBy(6.dp),
+	) {
+		if (item.kind == "ticket") {
+			Text(item.key.orEmpty(), style = MaterialTheme.typography.bodyLarge, fontWeight = weight)
+			StatusText(item.status, item.tone, item.yours)
+			for (pr in item.prs) PrLineRow(pr, FontWeight.Normal, yours = false, nowMs, Modifier.padding(start = 16.dp))
+		} else {
+			for (pr in item.prs) PrLineRow(pr, weight, item.yours, nowMs)
+		}
+	}
+}
+
+@Composable
+private fun PrLineRow(pr: PrLine, weight: FontWeight, yours: Boolean, nowMs: Long, modifier: Modifier = Modifier) {
+	Column(modifier = modifier.fillMaxWidth()) {
+		Text(
+			text = pr.title, style = MaterialTheme.typography.bodyMedium, fontWeight = weight,
+			maxLines = 2, overflow = TextOverflow.Ellipsis,
+		)
+		Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+			when (pr.verdict) {
+				"approved" -> Text("✓", color = MaterialTheme.colorScheme.secondary, style = MaterialTheme.typography.bodySmall)
+				"needs_work" -> Text("✗", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+			}
+			Text(
+				text = listOfNotNull("${pr.repo} #${pr.id}", pr.author, prAge(pr.atMs, nowMs).ifEmpty { null }).joinToString(" · "),
+				style = MaterialTheme.typography.bodySmall,
+				color = MaterialTheme.colorScheme.onSurfaceVariant,
+			)
+		}
+		StatusText(pr.status, pr.tone, yours)
+	}
+}
+
+@Composable
+private fun StatusText(status: String, tone: String?, yours: Boolean) {
+	if (status.isEmpty()) return
+	val color: Color = when {
+		tone == "warn" -> Amber
+		tone == "activity" -> MaterialTheme.colorScheme.secondary
+		yours -> MaterialTheme.colorScheme.tertiary
+		else -> MaterialTheme.colorScheme.onSurfaceVariant
+	}
+	Text(text = status, style = MaterialTheme.typography.bodySmall, color = color)
+}

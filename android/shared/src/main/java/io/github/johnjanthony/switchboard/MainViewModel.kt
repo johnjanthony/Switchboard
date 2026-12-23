@@ -125,6 +125,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	private val _serverSeenAt = MutableStateFlow<String?>(null)
 	val serverSeenAt: StateFlow<String?> = _serverSeenAt.asStateFlow()
 
+	private val _prInbox = MutableStateFlow(PrInboxState())
+	/** The findings pane's lists, mirrored from pr_inbox. */
+	val prInbox: StateFlow<PrInboxState> = _prInbox.asStateFlow()
+
 	// Session registry board (convening chunk 4): mirrors server sessions/* and session_acks/*.
 	private val _registrySessions = MutableStateFlow<Map<String, RegistrySession>>(emptyMap())
 	val registrySessions: StateFlow<Map<String, RegistrySession>> = _registrySessions.asStateFlow()
@@ -503,6 +507,22 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		}
 		statusRef.addValueEventListener(statusListener)
 		subscriptions.add { statusRef.removeEventListener(statusListener) }
+
+		val prRef = database.getReference("pr_inbox")
+		val prListener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) {
+				_prInbox.value = PrInboxState(
+					inbox = parsePrInbox(snapshot.child("body").value as? String),
+					bridgeAlive = snapshot.child("bridge_alive").value as? Boolean ?: true,
+					waiting = (snapshot.child("waiting").value as? Number)?.toInt() ?: 0,
+				)
+			}
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "pr_inbox listener cancelled: $error")
+			}
+		}
+		prRef.addValueEventListener(prListener)
+		subscriptions.add { prRef.removeEventListener(prListener) }
 
 		val presenceRef = database.getReference("presence/server_at")
 		val presenceListener = object : ValueEventListener {
@@ -976,6 +996,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	fun stopSession(sessionId: String) {
 		val record = mapOf("session_id" to sessionId, "issued_at" to nowIso())
 		writeReporting(database.getReference("stop_commands").push(), record, "stop session")
+	}
+
+	/** Ask the PR bridge to read the pull request lists now. */
+	fun requestPrRefresh() {
+		val record = mapOf("action" to "refresh", "issued_at" to nowIso())
+		writeReporting(database.getReference("pr_commands").push(), record, "refresh pull requests")
 	}
 
 	/** Ask a session to save its notes and let a fresh one take over its terminal and conversation. */

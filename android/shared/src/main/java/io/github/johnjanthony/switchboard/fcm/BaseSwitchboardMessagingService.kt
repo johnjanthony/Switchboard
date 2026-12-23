@@ -29,6 +29,8 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		// EXTRA_AGENT_ID carries conv_id (server standardized on this in Fix 9).
 		const val EXTRA_AGENT_ID = "conv_id"
 		const val EXTRA_MESSAGE_ID = "message_id"
+		// Set on a pull request notification: the screen its tap opens ("list").
+		const val EXTRA_PR_TARGET = "pr_target"
 
 		fun ensureChannels(context: Context) {
 			if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -81,19 +83,22 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 				.keepSynced(true)
 		}
 
-		showNotification(title, body, convId, messageId, messageType)
+		showNotification(title, body, convId, messageId, messageType, remoteMessage.data["pr_target"])
 	}
 
 	override fun onNewToken(token: String) {
 		// Topic-based messaging - token not needed by server
 	}
 
-	private fun showNotification(title: String, body: String, channelId: String?, messageId: String?, messageType: String) {
+	private fun showNotification(
+		title: String, body: String, channelId: String?, messageId: String?, messageType: String, prTarget: String?,
+	) {
 		val tag = notificationIdFor(messageId, body)
 		val intent = Intent(this, mainActivityClass).apply {
 			addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 			if (channelId != null) putExtra(EXTRA_AGENT_ID, channelId)
 			if (messageId != null) putExtra(EXTRA_MESSAGE_ID, messageId)
+			if (prTarget != null) putExtra(EXTRA_PR_TARGET, prTarget)
 		}
 		val pendingIntent = PendingIntent.getActivity(
 			this, tag, intent,
