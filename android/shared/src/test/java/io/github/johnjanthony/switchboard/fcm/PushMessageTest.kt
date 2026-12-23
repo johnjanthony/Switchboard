@@ -115,10 +115,15 @@ class PushMessageTest {
 	@Test fun `on the phone nothing is shortened and a cut shows`() {
 		val body = sentence.repeat(18).trim()
 		assertEquals(body, notificationText(push(body), inCar = false))
-		assertEquals("half a mess...", notificationText(push("half a mess", cut = true), inCar = false))
+		assertEquals("half a mess...\n(This is not the whole message.)", notificationText(push("half a mess", cut = true), inCar = false))
+	}
+
+	@Test fun `a cut permission request says so in words, since a car may read it later`() {
+		val push = push("rm -rf bui", type = "question", spoken = "Wants to run a command.", cut = true)
+		assertEquals("rm -rf bui...\n(This is not the whole request.)", notificationText(push, inCar = false))
 	}
 
 	@Test fun `a message that is only markup is shown as it came`() {
-		assertEquals("<div>x</div>", notificationText(push("<div>x</div>", format = "markdown"), inCar = true))
+		assertEquals("<!-- x -->", notificationText(push("<!-- x -->", format = "markdown"), inCar = true))
 	}
 }

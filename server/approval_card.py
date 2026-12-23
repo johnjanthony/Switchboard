@@ -38,7 +38,7 @@ def decide_reply(text: str) -> dict:
 	asks him what to do instead."""
 	reply = (text or "").strip()
 	# Dictation adds its own commas and full stops.
-	word = " ".join(re.sub(r"[.!,]", " ", reply.lower()).split())
+	word = " ".join(re.sub(r"[.!,]", "", reply.lower()).split())
 	if word in _ALLOW_REPLIES:
 		return {"behavior": "allow"}
 	if not reply or word in _DENY_REPLIES:
@@ -69,7 +69,7 @@ def render_spoken(tool: str, tool_input: object, *, in_subagent: bool) -> str:
 
 def _spoken_request(tool: str, tool_input: object) -> str:
 	if tool in ("Bash", "PowerShell"):
-		return f"run a command{_spoken_description(tool_input)} {_spoken_command(_field(tool_input, 'command'))}"
+		return f"run a command{_spoken_description(tool_input)} {_spoken_command(_field(tool_input, 'command'))}{_spoken_options(tool_input)}"
 	if tool == "Write":
 		count = len(_field(tool_input, "content").splitlines())
 		target = _spoken_target(_field(tool_input, "file_path") or "a file", "path")
@@ -117,6 +117,19 @@ def _spoken_command(command: str) -> str:
 	elif unread > 1:
 		text += f" There are {unread} more lines that were not read."
 	return text
+
+
+def _spoken_options(tool_input: object) -> str:
+	"""What a command asks for beside its text. Its timeout is not worth hearing."""
+	options = dict(tool_input) if isinstance(tool_input, dict) else {}
+	for known in ("command", "description", "timeout"):
+		options.pop(known, None)
+	said = ""
+	if options.pop("dangerouslyDisableSandbox", False):
+		said += " It asks to run outside the sandbox."
+	if options.pop("run_in_background", False):
+		said += " It keeps running in the background."
+	return f"{said} The rest of its input was not read." if options else said
 
 
 def _spoken_target(value: str, noun: str) -> str:

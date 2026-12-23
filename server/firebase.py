@@ -744,6 +744,10 @@ class FirebaseBackend(
 		"""Something John said to a session that is not running (server/held_replies.py)."""
 		await asyncio.to_thread(lambda: db.reference(f"held_replies/{session_id}/{reply_id}").set(node))
 
+	async def move_held_replies(self, old: str, new: str, replies: dict[str, dict]) -> None:
+		changes = {f"{new}/{i}": node for i, node in replies.items()} | {f"{old}/{i}": None for i in replies}
+		await asyncio.to_thread(lambda: db.reference("held_replies").update(changes))
+
 	async def delete_held_replies(self, session_id: str, reply_ids: list[str]) -> None:
 		# By id: another may be written for the session while this runs.
 		await asyncio.to_thread(lambda: db.reference(f"held_replies/{session_id}").update({i: None for i in reply_ids}))
@@ -1189,11 +1193,13 @@ class FirebaseBackend(
 					self._loop.call_soon_threadsafe(
 						lambda c=log_coro: _spawn_bg(c, label=f"fb_stale_command_log:{key}/{cmd_id}"),
 					)
-				if stale_notice:
+				# The phone gives up on a reply itself, and says so with John's words. One
+				# still here may be a copy of a reply that was delivered.
+				if stale_notice and cmd.get("via") != "notification":
 					notice = (
 						f"Dropped stale {node[:-1].replace('_', ' ')} from {cmd.get('issued_at')}: "
 						f"the server was offline when it was sent and it is older than "
-						f"{f'{ttl // 3600} hours' if ttl >= 7200 else f'{ttl // 60} minutes'}. Re-send it if still wanted."
+						f"{ttl // 60} minutes. Re-send it if still wanted."
 					)
 					coro = self.send_text(notice)
 					self._loop.call_soon_threadsafe(

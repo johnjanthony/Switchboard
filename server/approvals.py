@@ -120,7 +120,8 @@ class ApprovalRegistry:
 		self._closed_recent: collections.deque = collections.deque(maxlen=64)
 		self._open: dict[str, Approval] = {}
 		self._by_card: dict[str, Approval] = {}
-		self._recent_cards: collections.OrderedDict[str, None] = collections.OrderedDict()
+		# Whether John's own reply decided it, by card id.
+		self._recent_cards: collections.OrderedDict[str, bool] = collections.OrderedDict()
 		# Card posts and withdrawals run one at a time, so no card is posted for
 		# an approval that is closing, and two quick away flips cannot post twice.
 		self._cards = asyncio.Lock()
@@ -154,6 +155,10 @@ class ApprovalRegistry:
 			or request_id in self._recent_cards
 			or request_id.startswith(_CARD_PREFIX)
 		)
+
+	def answered(self, request_id: str) -> bool:
+		"""True for a card that John's own reply decided, while it is remembered."""
+		return self._recent_cards.get(request_id, False)
 
 	# -- lifecycle --------------------------------------------------------
 
@@ -245,7 +250,7 @@ class ApprovalRegistry:
 			else:
 				stale = False
 				# Answered, not withdrawn: the card stays, with the reply under it.
-				self._retire_card(approval)
+				self._retire_card(approval, answered=True)
 		if stale:
 			await self._logger.info(
 				f"approval_replay_ignored: conversation_id={conversation_id} card_id={card_id}"
@@ -414,14 +419,14 @@ class ApprovalRegistry:
 		except Exception as exc:
 			await self._logger.surface_error(f"approval_card_withdraw_failed: id={approval.id} {exc}")
 
-	def _retire_card(self, approval: Approval) -> None:
+	def _retire_card(self, approval: Approval, *, answered: bool = False) -> None:
 		"""Takes a live card out of the pending count and the answer index; its
 		id stays known, so a late answer to it is a benign replay."""
 		if not approval.card_live:
 			return
 		approval.card_live = False
 		self._by_card.pop(approval.card_id, None)
-		self._recent_cards[approval.card_id] = None
+		self._recent_cards[approval.card_id] = answered
 		while len(self._recent_cards) > _RECENT_CARDS_MAX:
 			self._recent_cards.popitem(last=False)
 		self._registry.fire_pending_mirror(approval.conversation_id, -1)

@@ -128,7 +128,7 @@ def test_fence_outlasts_backticks_in_the_content():
 	assert "````sh\necho ```x```\n````" in text
 
 
-@pytest.mark.parametrize("reply", ["Allow.", "go ahead", "Yes, allow it.", "allow it", "Yes, go ahead!", "approve it", "Yes, approve it", "Go  ahead."])
+@pytest.mark.parametrize("reply", ["Allow.", "go ahead", "Yes, allow it.", "allow it", "Yes, go ahead!", "approve it", "Yes, approve it", "Go  ahead.", "O.K."])
 def test_spoken_yes_allows(reply):
 	assert decide_reply(reply) == {"behavior": "allow"}
 
@@ -209,3 +209,12 @@ def test_spoken_reads_an_address_and_says_the_rest_was_not_read():
 
 def test_spoken_marks_a_subagent():
 	assert render_spoken("Bash", {"command": "ls"}, in_subagent=True).startswith("A subagent wants to run a command")
+
+
+def test_spoken_says_what_else_a_command_asks_for():
+	def rest(**more):
+		return render_spoken("Bash", {"command": "ls", **more}, in_subagent=False).split("The command is: ls. ")[1]
+	assert rest(timeout=5000, run_in_background=False, dangerouslyDisableSandbox=False) == "Say allow or deny."
+	assert rest(dangerouslyDisableSandbox=True) == "It asks to run outside the sandbox. Say allow or deny."
+	assert rest(run_in_background=True) == "It keeps running in the background. Say allow or deny."
+	assert rest(something_new="x") == "The rest of its input was not read. Say allow or deny."

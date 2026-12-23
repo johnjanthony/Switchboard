@@ -13,6 +13,8 @@ import org.commonmark.node.CustomNode
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
 import org.commonmark.node.Heading
+import org.commonmark.node.HtmlBlock
+import org.commonmark.node.HtmlInline
 import org.commonmark.node.IndentedCodeBlock
 import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
@@ -55,6 +57,8 @@ private fun markdownLines(text: String, skipBlocks: Boolean): List<String> {
 		override fun visit(node: HardLineBreak) { out.append('\n') }
 		override fun visit(node: FencedCodeBlock) { codeBlock(node.literal) }
 		override fun visit(node: IndentedCodeBlock) { codeBlock(node.literal) }
+		override fun visit(node: HtmlInline) { out.append(withoutTags(node.literal, INLINE_TAG)) }
+		override fun visit(node: HtmlBlock) { out.append(withoutTags(node.literal, BLOCK_TAG)).append('\n') }
 		override fun visit(node: Heading) { visitChildren(node); out.append('\n') }
 		override fun visit(node: Paragraph) { visitChildren(node); out.append('\n') }
 		override fun visit(node: CustomBlock) {
@@ -72,6 +76,20 @@ private fun markdownLines(text: String, skipBlocks: Boolean): List<String> {
 	})
 	return out.lines()
 }
+
+// Markdown takes anything in angle brackets for a page's markup, and agents write <repo> and
+// List<String>. Only what really is markup goes; within a line, only in lower case.
+private const val INLINE_NAMES = "a|b|i|em|strong|u|s|sub|sup|kbd|span|code|small|font|img|br"
+private val INLINE_TAG = Regex("</?(?:$INLINE_NAMES)(?:\\s[^<>]*)?/?>")
+private val BLOCK_TAG = Regex(
+	"</?(?:$INLINE_NAMES|details|summary|p|div|center|table|thead|tbody|tr|td|th|ul|ol|li|dl|dt|dd|hr|pre|blockquote|h[1-6])(?:\\s[^<>]*)?/?>",
+	RegexOption.IGNORE_CASE,
+)
+private val LINE_ENDING_TAG = Regex("<(?:br|hr|/p|/div|/summary|/li|/tr|/h[1-6])\\s*/?>", RegexOption.IGNORE_CASE)
+private val COMMENT = Regex("<!--.*?-->", RegexOption.DOT_MATCHES_ALL)
+
+private fun withoutTags(html: String, tag: Regex): String =
+	html.replace(COMMENT, "").replace(LINE_ENDING_TAG, "\n").replace(tag, "")
 
 private fun counted(count: Int, noun: String) = if (count == 1) "1 $noun" else "$count ${noun}s"
 

@@ -62,10 +62,11 @@ private const val OPENING_CHARS = 300
  * The message as the notification says it. The car reads it aloud, so there it is speech: code
  * and tables are announced, a long message is read only to the end of a sentence near its start,
  * which it says, and a question's suggested answers follow it. On the phone it is the message's
- * text without its markdown. [restIsIn] is where a long message can be had in full.
+ * text without its markdown, and says in words when it was cut, since a car that is connected
+ * later may read it. [restIsIn] is where a long message can be had in full.
  */
 fun notificationText(push: PushMessage, inCar: Boolean, restIsIn: String = "on your phone"): String {
-	if (!inCar) return asText(push, skipBlocks = false) + if (push.cut) "..." else ""
+	if (!inCar) return asText(push, skipBlocks = false) + if (push.cut) "...\n(This is not the whole ${if (push.spoken != null) "request" else "message"}.)" else ""
 	push.spoken?.let { return it }
 	val text = asText(push, skipBlocks = true)
 	val said = if (push.cut || text.length > READ_WHOLE_CHARS) "${opening(text)} The full message is $restIsIn." else text

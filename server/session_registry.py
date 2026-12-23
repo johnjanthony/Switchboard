@@ -158,6 +158,7 @@ class SessionRegistry:
 		# heartbeat. Kept apart from SessionRecord, like stops, so a poll every
 		# 2 s never reaches Firebase.
 		self._polls: dict[str, float] = {}
+		self._poll_counts: dict[str, int] = {}
 		# Latest sign of life by session and the time its conversation binding was
 		# made, both on the monotonic clock. Kept off SessionRecord, like polls and
 		# stops: they change on every hook and poll, so mirroring or hydrating them
@@ -605,6 +606,7 @@ class SessionRegistry:
 		if rec is not None and rec.state == "ended":
 			return
 		self._polls[cli_session_id] = self._mono()
+		self._poll_counts[cli_session_id] = self._poll_counts.get(cli_session_id, 0) + 1
 		if rec is None:
 			self._fire_mirror(self._ensure(cli_session_id, source="poll"))
 			return
@@ -619,6 +621,12 @@ class SessionRegistry:
 		"""True once the session has polled its inbox since the server started
 		(and since its latest session start)."""
 		return cli_session_id in self._polls
+
+	def poll_count(self, cli_session_id: str) -> int:
+		"""How often the session has polled its inbox since the server started. A
+		count that grows is the only proof that it is there now: the state lags a
+		crash by the sweep's threshold."""
+		return self._poll_counts.get(cli_session_id, 0)
 
 	def mark_wait_cancelled(self, cli_session_id: str) -> None:
 		"""John cancelled the blocking tool call from the CLI; without this the
@@ -736,6 +744,7 @@ class SessionRegistry:
 				if age is not None and age > retention_seconds:
 					del self._records[sid]
 					self._polls.pop(sid, None)
+					self._poll_counts.pop(sid, None)
 					self._life.pop(sid, None)
 					self._bound_at.pop(sid, None)
 					pruned.append(sid)

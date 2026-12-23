@@ -90,9 +90,19 @@ class World:
 		self.registry.conversations["conv-1"] = self.conv
 		self._run("sid-1")
 
+		self.silent: set[str] = set()
+
 	def _run(self, sid):
 		self.sessions.record_session_start(sid, cwd="C:/Work/X")
 		self.registry.bind_session(sid, "conv-1")
+
+	async def _polls(self):
+		"""The 2 s inbox poll of every session that has not gone silent."""
+		while True:
+			for rec in list(self.sessions._records.values()):
+				if rec.cli_session_id not in self.silent:
+					self.sessions.note_poll(rec.cli_session_id)
+			await asyncio.sleep(0.001)
 
 	def join(self, sid, sender):
 		self.conv.members_active[sid] = ConversationMember(
@@ -102,6 +112,7 @@ class World:
 
 	def end(self, sid, reason):
 		self.sessions.record_session_end(sid, reason=reason, ended_at=datetime.now(timezone.utc).isoformat())
+		self.silent.add(sid)
 
 	def ask(self, sid="sid-1", sender="A", request_id="ab12"):
 		return self.registry.add("conv-1", sid, sender, request_id, msg_id="q1", question="Which limit?")
@@ -116,7 +127,9 @@ class World:
 		"""Commands reach the handler as the listener spawns them: together, in key order."""
 		if self.backend.handler is None:
 			await self.listen()
+		polls = asyncio.create_task(self._polls())
 		await asyncio.gather(*(self.backend.handler(cmd, command_id=key) for key, cmd in commands))
+		polls.cancel()
 		for _ in range(10):
 			await asyncio.sleep(0)
 
@@ -137,7 +150,10 @@ def reply(text, *, type="notify", request_id=None, session_id="sid-1", sender="A
 
 
 @pytest.fixture
-def w():
+def w(monkeypatch):
+	import server.notification_replies as module
+	monkeypatch.setattr(module, "LIFE_WAIT_SECONDS", 0.05, raising=False)
+	monkeypatch.setattr(module, "LIFE_LOOK_SECONDS", 0.001, raising=False)
 	return World()
 
 
@@ -167,8 +183,9 @@ async def test_two_parts_of_one_answer_in_one_snapshot(w):
 
 
 @pytest.mark.asyncio
-async def test_a_lost_session_still_waiting_on_its_question_gets_the_answer(w):
+async def test_a_session_that_never_polls_but_waits_on_its_question_gets_the_answer(w):
 	future = w.ask()
+	w.silent.add("sid-1")
 	w.sessions.get("sid-1").state = "lost"
 	await w.send(("-R1", reply("yes", type="question", request_id="ab12")))
 	assert future.result() == "yes" and w.backend.receipts["-R1"] == "delivered"
@@ -187,11 +204,12 @@ async def test_an_answer_for_a_session_that_is_gone_is_held_and_closes_the_quest
 
 
 @pytest.mark.asyncio
-async def test_an_answer_reaches_the_agent_relaunched_under_the_same_name(w):
+async def test_an_answer_reaches_the_agent_relaunched_under_its_name(w):
 	w.registry.add_parked("conv-1", "sid-1", sender="A", request_id="ab12", msg_id="q1", question="Which limit?", started_at=datetime.now(timezone.utc))
 	w.end("sid-1", "exit")
 	w.conv.members_active["sid-1"].alive = False
-	w.join("sid-2", "A")
+	await asyncio.sleep(0.02)
+	w.join("sid-2", "A 2")  # a join counts dormant members, so the name gains a number
 	await w.send(("-R1", reply("The weekly one", type="question", request_id="ab12")))
 	assert w.backend.receipts["-R1"] == "delivered"
 	assert w.sessions.pop_notices("sid-2") == ["John answered your earlier question 'Which limit?': The weekly one"]
@@ -380,3 +398,90 @@ async def test_the_sweep_drops_receipts_after_48_hours():
 	backend = _Results()
 	await _prune_reply_results_once(backend, now_ts=now.timestamp())
 	assert backend.deleted == ["old", "odd"]
+
+
+# -- is the agent there? ------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_session_that_died_without_a_word_is_not_there(w):
+	"""A crash or a reboot leaves the roster saying "idle" for a while."""
+	w.silent.add("sid-1")
+	assert w.sessions.get("sid-1").state != "lost"
+	await w.send(("-R1", reply("Later then")))
+	assert w.backend.receipts["-R1"] == "held" and w.sessions.pop_notices("sid-1") == []
+	assert len(await w.held.take("sid-1")) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_poll_from_before_the_reply_does_not_count(w):
+	w.sessions.note_poll("sid-1")
+	w.silent.add("sid-1")
+	await w.send(("-R1", reply("Later then")))
+	assert w.backend.receipts["-R1"] == "held"
+
+
+@pytest.mark.asyncio
+async def test_a_question_whose_session_stopped_polling_is_not_answered_into_the_void(w):
+	w.sessions.note_poll("sid-1")
+	w.ask()
+	w.silent.add("sid-1")
+	await w.send(("-R1", reply("yes", type="question", request_id="ab12")))
+	assert w.backend.receipts["-R1"] == "held"
+	[text] = await w.held.take("sid-1")
+	assert text.endswith("John answered your earlier question 'Which limit?': yes")
+
+
+@pytest.mark.asyncio
+async def test_a_message_reaches_the_agent_relaunched_after_its_sender_died(w):
+	w.sessions.note_poll("sid-1")
+	w.silent.add("sid-1")
+	w.conv.members_active["sid-1"].alive = False
+	await asyncio.sleep(0.02)
+	w.join("sid-2", "A 2")
+	await w.send(("-R1", reply("Go on")))
+	assert w.sessions.pop_notices("sid-2") == ["John (from phone): Go on"]
+	assert w.backend.receipts["-R1"] == "delivered"
+
+
+@pytest.mark.asyncio
+async def test_a_second_agent_of_the_same_name_from_before_is_not_mistaken_for_it(w):
+	w.join("sid-2", "A 2")
+	await asyncio.sleep(0.02)
+	w.sessions.note_poll("sid-1")
+	w.silent.add("sid-1")
+	w.conv.members_active["sid-1"].alive = False
+	await w.send(("-R1", reply("Go on")))
+	assert w.sessions.pop_notices("sid-2") == [] and w.backend.receipts["-R1"] == "held"
+
+
+@pytest.mark.asyncio
+async def test_two_relaunched_agents_are_one_too_many_to_guess(w):
+	w.sessions.note_poll("sid-1")
+	w.silent.add("sid-1")
+	w.conv.members_active["sid-1"].alive = False
+	await asyncio.sleep(0.02)
+	w.join("sid-2", "A 2")
+	w.join("sid-3", "A 3")
+	await w.send(("-R1", reply("Go on")))
+	assert w.backend.receipts["-R1"] == "held"
+
+
+@pytest.mark.asyncio
+async def test_what_he_adds_to_his_own_permission_answer_is_told_apart(w):
+	approval, card = await _approval(w)
+	await w.send(
+		("-R1", reply("Allow", type="question", request_id=card)), ("-R2", reply("but only this once", type="question", request_id=card)),
+	)
+	assert approval.future.result().decision == {"behavior": "allow"}
+	assert w.backend.receipts == {"-R1": "delivered", "-R2": "answered"}
+	assert w.sessions.pop_notices("sid-1") == []
+
+
+@pytest.mark.asyncio
+async def test_a_receipt_is_tried_for_as_long_as_it_takes(w, monkeypatch):
+	import server.notification_replies as module
+	monkeypatch.setattr(module, "RETRY_SECONDS", (0, 0))
+	w.backend.receipt_failures = 9
+	await w.send(("-R1", reply("x")))
+	assert w.backend.receipts["-R1"] == "delivered"
+	assert w.sessions.pop_notices("sid-1") == ["John (from phone): x"]

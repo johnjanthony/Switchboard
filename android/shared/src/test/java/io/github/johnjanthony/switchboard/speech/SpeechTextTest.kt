@@ -60,6 +60,18 @@ class SpeechTextTest {
 		assertEquals(listOf("x", "Code block, 1 line, not read."), speechParts("x\n\n    indented", "markdown", skipBlocks = true))
 	}
 
+	@Test fun `words in angle brackets are kept, and page markup is not read`() {
+		assertEquals(
+			listOf("Copy it to <repo>/bin and return List<String>."),
+			speechParts("Copy it to <repo>/bin and return List<String>.", "markdown"),
+		)
+		assertEquals(listOf("one", "two bold"), speechParts("one<br>two <b>bold</b><!-- hidden -->", "markdown"))
+		assertEquals(
+			listOf("How it works", "The gate waits.", "After."),
+			speechParts("<details>\n<summary>How it works</summary>\nThe gate waits.\n</details>\n\nAfter.", "markdown", skipBlocks = true),
+		)
+	}
+
 	@Test fun `a document is named by its file name in words`() {
 		assertEquals("Phone usage page design", documentTitle("2026-12-23-phone-usage-page-design.md"))
 		assertEquals("README", documentTitle("README.md"))

@@ -10,6 +10,8 @@ and keeps trying, until it has read one."""
 from __future__ import annotations
 
 import asyncio
+import itertools
+import re
 import time
 from datetime import datetime, timezone
 
@@ -17,7 +19,10 @@ from server.command_freshness import command_age_seconds
 from server.inbound import NOTICE_PREFIX, deliver_to_session
 from server.session_registry import TERMINAL_STATES
 
-DELIVERED, HELD, ENDED, FAILED = "delivered", "held", "ended", "failed"
+DELIVERED, HELD, FAILED = "delivered", "held", "failed"
+# A permission request that was over: decided by an earlier reply of John's, or
+# ended some other way.
+ANSWERED, ENDED = "answered", "ended"
 
 INSTEAD_PREFIX = (
 	"[John sent this instead of answering your open question, which is now closed. "
@@ -25,9 +30,13 @@ INSTEAD_PREFIX = (
 )
 # A reply spoken longer ago than this tells the agent when it was said.
 _LATE_SECONDS = 120
-# Waits before Firebase is asked again. The listener runs an entry once per
-# process, so a receipt that is never written leaves the phone waiting all day.
+# Waits before Firebase is asked again, the last one over and over. The listener
+# runs an entry once per process, so giving up on a receipt would leave the phone,
+# and every reply behind this one, waiting until the next restart.
 RETRY_SECONDS = (1, 5, 30, 120)
+# A live session polls every 2 s, and backs off to 30 s when the server fails it.
+LIFE_WAIT_SECONDS = 35
+LIFE_LOOK_SECONDS = 0.5
 
 
 async def handle_notification_reply(cmd: dict, command_id: str, **world) -> None:
@@ -70,11 +79,15 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 
 	if request_id and approvals is not None and approvals.owns(conversation_id, request_id):
 		# The bare words: a note around them would turn a yes into a denial.
+		if approvals.answered(request_id):
+			return ANSWERED
 		return DELIVERED if await approvals.answer(conversation_id, request_id, text, None) else ENDED
 
 	record = registry.find_by_request_id(conversation_id, request_id) if request_id else None
 	if record is not None:
-		if record.future is not None or _is_running(session_registry, record.cli_session_id):
+		# A session without the mod never polls, and its waiting call is all there is to go by.
+		waits_unpolled = record.future is not None and not session_registry.has_polled(record.cli_session_id)
+		if waits_unpolled or await _is_there(session_registry, record.cli_session_id):
 			if await resolve_open_question(
 				registry, backend, logger, session_registry, conversation_id, request_id, _noted(cmd, text), shown=text,
 				wait_for_row=True,
@@ -86,7 +99,7 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 				registry=registry, backend=backend, session_registry=session_registry, held=held, logger=logger,
 			)
 
-	target = _running_agent(registry, session_registry, conversation_id, session_id, sender)
+	target = session_id if await _is_there(session_registry, session_id) else await _successor(registry, session_registry, conversation_id, session_id, sender)
 	if target is not None:
 		bound = registry.session_to_conversation_id.get(target)
 		noted = _noted(cmd, text)
@@ -110,9 +123,9 @@ async def _answer_for_an_absent_agent(
 	cmd, command_id, record, text, *, registry, backend, session_registry, held, logger,
 ) -> str:
 	"""An open question whose session is not running: the answer goes to the
-	agent that took its name, or is kept for the session."""
+	agent that took its place, or is kept for the session."""
 	from server.gateway.dispatch import write_answer_row
-	successor = _running_agent(registry, session_registry, record.conversation_id, None, record.sender)
+	successor = await _successor(registry, session_registry, record.conversation_id, record.cli_session_id, record.sender)
 	noted = _noted(cmd, text, late=successor is not None)
 	answer = "\n\n".join([*record.notices, f"John answered your earlier question '{record.question or '(question unavailable)'}': {noted}"])
 	if successor is not None:
@@ -132,23 +145,59 @@ async def _answer_for_an_absent_agent(
 	return HELD if successor is None else DELIVERED
 
 
-def _is_running(session_registry, session_id: str | None) -> bool:
+async def _is_there(session_registry, session_id: str | None) -> bool:
+	"""True once the session polls its inbox again. Its recorded state is no
+	proof: after a crash, or a reboot of the machine, it says "idle" for minutes,
+	and what is queued for it then is lost with no word to John."""
+	if not _may_be_running(session_registry, session_id):
+		return False
+	before = session_registry.poll_count(session_id)
+	deadline = time.monotonic() + LIFE_WAIT_SECONDS
+	while time.monotonic() < deadline:
+		await asyncio.sleep(LIFE_LOOK_SECONDS)
+		if session_registry.poll_count(session_id) > before:
+			return True
+	return False
+
+
+def _may_be_running(session_registry, session_id: str | None) -> bool:
 	rec = session_registry.get(session_id) if session_id else None
 	return rec is not None and rec.state not in TERMINAL_STATES
 
 
-def _running_agent(registry, session_registry, conversation_id: str, session_id: str | None, sender: str | None) -> str | None:
-	"""The session that sent the message, or the one now running under its name
-	in the conversation, after a handoff or a relaunch."""
-	if _is_running(session_registry, session_id):
-		return session_id
+async def _successor(registry, session_registry, conversation_id: str, session_id: str | None, sender: str | None) -> str | None:
+	"""The session now running in the conversation in place of one that is gone:
+	under its very name after a handoff, or under that name with a number, which
+	a join adds while the old member is still listed."""
 	conv = registry.conversations.get(conversation_id)
-	if conv is None or conv.state != "active":
+	if conv is None or conv.state != "active" or not sender:
 		return None
-	for sid, member in conv.members_active.items():
-		if member.alive and member.sender == sender and _is_running(session_registry, sid):
-			return sid
-	return None
+	others = [
+		(sid, member) for sid, member in conv.members_active.items()
+		if sid != session_id and member.alive and _may_be_running(session_registry, sid)
+	]
+	found = [sid for sid, member in others if member.sender == sender]
+	if not found:
+		numbered = re.compile(re.escape(sender) + r" \d+")
+		found = [
+			sid for sid, member in others
+			if numbered.fullmatch(member.sender) and _came_after(session_registry, conv, sid, member, session_id)
+		]
+	# With two to choose from, neither is surely the one he means.
+	return found[0] if len(found) == 1 and await _is_there(session_registry, found[0]) else None
+
+
+def _came_after(session_registry, conv, sid: str, member, gone: str | None) -> bool:
+	"""Whether member joined after the gone session's last sign of life. One that
+	was there beside it is another agent."""
+	life, bound = session_registry.last_life(gone), session_registry.bound_at(sid)
+	if life is not None and bound is not None:
+		return bound > life
+	old = conv.members_active.get(gone)
+	try:
+		return old is not None and member.joined_at > datetime.fromisoformat(old.session_ended_at).timestamp()
+	except (TypeError, ValueError):
+		return False
 
 
 def _spoken_at(cmd: dict) -> datetime:
@@ -188,11 +237,10 @@ async def _write_row(registry, backend, logger, conversation_id: str, command_id
 
 
 async def _insist(call, logger, what: str):
-	"""Firebase, asked again after each of RETRY_SECONDS; raises at the last."""
-	for wait in RETRY_SECONDS:
+	"""Firebase, asked until it answers."""
+	for wait in itertools.chain(RETRY_SECONDS, itertools.repeat(RETRY_SECONDS[-1])):
 		try:
 			return await call()
 		except Exception as exc:
 			await logger.surface_error(f"{what}_failed, trying again in {wait} s: {exc!r}")
 			await asyncio.sleep(wait)
-	return await call()

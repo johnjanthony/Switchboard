@@ -53,9 +53,12 @@ fun enqueueReply(context: Context, to: ReplyTo, text: String, note: String?, spo
 	checkLater(context, "late-$key", key, REPLY_LATE_MS)
 }
 
-/** For a process that died after storing a reply and before starting its work. */
+/** For a process that died after storing a reply and before starting its work, or its check. */
 fun resumeReplies(context: Context) {
-	if (ReplyOutbox.of(context).all().isNotEmpty()) sendReplies(context, ExistingWorkPolicy.KEEP)
+	val stored = ReplyOutbox.of(context).all()
+	if (stored.isEmpty()) return
+	sendReplies(context, ExistingWorkPolicy.KEEP)
+	for (reply in stored.filterNot { it.toldLate }) checkLater(context, "late-${reply.key}", reply.key, lateCheckDelay(reply, System.currentTimeMillis()))
 }
 
 private fun sendReplies(context: Context, policy: ExistingWorkPolicy) {

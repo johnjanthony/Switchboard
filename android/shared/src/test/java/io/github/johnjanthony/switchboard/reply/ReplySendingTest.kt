@@ -29,6 +29,12 @@ class ReplySendingTest {
 		assertEquals(SendStep.EXPIRE, nextStep(reply, null, queued = true, nowMs = spoken + day))
 	}
 
+	@Test fun `a stored reply is looked at again ten minutes after it was spoken`() {
+		val minute = 60 * 1000L
+		assertEquals(4 * minute, lateCheckDelay(reply, spoken + 6 * minute))
+		assertEquals(0L, lateCheckDelay(reply, spoken + 60 * minute))
+	}
+
 	@Test fun `the time it was spoken is sent in UTC`() {
 		assertEquals("1970-01-01T00:16:40Z", isoOf(spoken))
 	}

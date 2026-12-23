@@ -5,6 +5,7 @@ them. The session's inbox poll hands them over."""
 
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from server.gateway.bg_tasks import _spawn_bg
@@ -17,13 +18,18 @@ class HeldReplies:
 		self._backend = backend
 		self._logger = logger
 		self._held: dict[str, dict[str, dict]] = {}
+		self._successor: dict[str, str] = {}
+		self._moving = asyncio.Lock()
 
 	async def add(self, session_id: str, reply_id: str, text: str, at: str) -> None:
 		"""Returns once Firebase has it, and raises if that fails: John is told
 		that his words are saved on the strength of this."""
+		session_id = self._current(session_id)
 		node = {"text": text, "at": at}
 		await self._backend.write_held_reply(session_id, reply_id, node)
 		self._held.setdefault(session_id, {})[reply_id] = node
+		if (current := self._current(session_id)) != session_id:  # handed off during the write
+			await self.move(session_id, current)
 
 	async def take(self, session_id: str) -> list[str]:
 		"""What was held for the session, oldest first, as notices for its agent.
@@ -32,18 +38,32 @@ class HeldReplies:
 		taken = self._held.pop(session_id, None)
 		if not taken:
 			return []
-		_spawn_bg(self._backend.delete_held_replies(session_id, list(taken)), label=f"fb_delete_held:{session_id}")
+		_spawn_bg(self._forget(session_id, list(taken)), label=f"fb_delete_held:{session_id}")
 		await self._logger.info(f"held_replies_delivered: session={session_id} count={len(taken)}")
 		# A reply id is a push key, so its order is the order they were said in.
 		return [_notice(node) for _, node in sorted(taken.items())]
 
 	async def move(self, old: str, new: str) -> None:
-		"""A session handed off to a fresh one never runs again under its old id."""
-		for reply_id, node in sorted(self._held.get(old, {}).items()):
-			await self.add(new, reply_id, node["text"], node["at"])
+		"""A session handed off to a fresh one never runs again under its old id:
+		what is held for it, and whatever still arrives for it, goes to the new
+		one. The memory changes first, in one step, so that nothing falls between."""
+		self._successor[old] = new
 		moved = self._held.pop(old, None)
-		if moved:
-			await self._backend.delete_held_replies(old, list(moved))
+		if not moved:
+			return
+		self._held.setdefault(new, {}).update(moved)
+		async with self._moving:
+			await self._backend.move_held_replies(old, new, moved)
+
+	async def _forget(self, session_id: str, reply_ids: list[str]) -> None:
+		# After a move still being written, which would bring them back.
+		async with self._moving:
+			await self._backend.delete_held_replies(session_id, reply_ids)
+
+	def _current(self, session_id: str) -> str:
+		while session_id in self._successor:
+			session_id = self._successor[session_id]
+		return session_id
 
 	def load(self, data: dict | None) -> None:
 		"""Restore from the held_replies node, once, before the listeners start."""

@@ -473,8 +473,9 @@ async def test_a_notification_reply_outlives_the_ordinary_limit(monkeypatch):
 	}))
 	await asyncio.sleep(0.05)
 	assert received == ["-a", "-d"]
-	notices = [c.args[0] for c in be.send_text.await_args_list]
-	assert ["24 hours" in n for n in notices] == [True, False] and "10 minutes" in notices[1]
+	# The phone tells John itself that a reply was given up.
+	[notice] = [c.args[0] for c in be.send_text.await_args_list]
+	assert "10 minutes" in notice
 
 
 @pytest.mark.asyncio

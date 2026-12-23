@@ -1086,8 +1086,9 @@ async def _prune_pr_results_once(backend, *, now_ts=None) -> list[str]:
 
 
 async def _prune_reply_results_once(backend, *, now_ts=None) -> list[str]:
-	"""Delete the receipts of replies once they are 48 hours old: the phone
-	deletes each as it reads it, and gives a reply up after a day."""
+	"""Delete the receipts of replies once they are 48 hours old. The phone gives
+	a reply up after a day, and until then a receipt keeps a second copy of the
+	reply from being delivered."""
 	now = now_ts if now_ts is not None else time.time()
 	stale = []
 	for result_id, entry in (await backend.list_reply_results()).items():

@@ -28,6 +28,14 @@ class FakeStore:
 			raise RuntimeError("firebase down")
 		self.node.setdefault(session_id, {})[reply_id] = node
 
+	async def move_held_replies(self, old, new, replies):
+		if self.down:
+			raise RuntimeError("firebase down")
+		await asyncio.sleep(0)
+		for reply_id, node in replies.items():
+			self.node.setdefault(new, {})[reply_id] = node
+		await self.delete_held_replies(old, list(replies))
+
 	async def delete_held_replies(self, session_id, reply_ids):
 		for reply_id in reply_ids:
 			self.node.get(session_id, {}).pop(reply_id, None)
@@ -139,6 +147,48 @@ async def test_move_gives_them_to_the_successor():
 	assert set(store.node) == {"new"} and set(store.node["new"]) == {"-O1", "-O2"}
 	assert await held.take("old") == []
 	assert await held.take("new") == [NOTE + "one", NOTE + "two"]
+
+
+@pytest.mark.asyncio
+async def test_one_that_arrives_during_a_move_moves_too():
+	held, store = _held()
+	await held.add("old", "-O1", "one", AT)
+	gate = asyncio.Event()
+	write = store.write_held_reply
+
+	async def slow_write(*args):
+		await write(*args)
+		await gate.wait()
+	store.write_held_reply = slow_write
+	arriving = asyncio.create_task(held.add("old", "-O2", "two", AT))
+	await _settle()
+	moving = asyncio.create_task(held.move("old", "new"))
+	await _settle()
+	gate.set()
+	await asyncio.gather(arriving, moving)
+	await _settle()
+	assert set(store.node) == {"new"} and set(store.node["new"]) == {"-O1", "-O2"}
+	assert await held.take("new") == [NOTE + "one", NOTE + "two"]
+
+
+@pytest.mark.asyncio
+async def test_one_that_arrives_after_a_move_goes_to_the_successor():
+	held, store = _held()
+	await held.move("old", "newer")
+	await held.move("newer", "newest")
+	await held.add("old", "-O1", "one", AT)
+	assert set(store.node) == {"newest"}
+	assert await held.take("newest") == [NOTE + "one"]
+
+
+@pytest.mark.asyncio
+async def test_a_move_firebase_refuses_still_reaches_the_successor():
+	held, store = _held()
+	await held.add("old", "-O1", "one", AT)
+	store.down = True
+	with pytest.raises(RuntimeError):
+		await held.move("old", "new")
+	assert await held.take("new") == [NOTE + "one"]
 
 
 @pytest.mark.asyncio

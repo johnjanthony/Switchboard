@@ -274,7 +274,23 @@ async def flow_notification_reply(ctx, rep, args):
 				"session_id": ctx.cli_session_id, "sender": ctx.sender,
 			},
 		}
-	keys = [rtdb(ctx, "message_commands").push(_reply(text)).key for text in (first, second)]
+	# The mod's 2 s poll: a reply is delivered only to a session that shows it is there.
+	notices = []
+	async def _poll_inbox():
+		while True:
+			data = await asyncio.to_thread(http_get_json, f"{ctx.base_url}/sessions/{ctx.cli_session_id}/inbox")
+			notices.extend(data.get("notices") or [])
+			await asyncio.sleep(1)
+	polling = asyncio.create_task(_poll_inbox())
+	try:
+		await _notification_replies_delivered(ctx, task, _reply, (first, second), notices)
+	finally:
+		polling.cancel()
+
+
+async def _notification_replies_delivered(ctx, task, _reply, texts, notices):
+	first, second = texts
+	keys = [rtdb(ctx, "message_commands").push(_reply(text)).key for text in texts]
 	reply = await await_task("the ask answered from a notification to return", task, 20)
 	if reply != f"[Dictated in the car.] {first}":
 		raise SmokeFailure(f"ask answered from a notification returned {reply!r}")
@@ -287,10 +303,7 @@ async def flow_notification_reply(ctx, rep, args):
 		raise SmokeFailure(f"expected both replies delivered, got {states!r}")
 
 	expected_notice = f"John (from phone): [Dictated in the car.] {second}"
-	def _find_notice():
-		data = http_get_json(f"{ctx.base_url}/sessions/{ctx.cli_session_id}/inbox")
-		return True if expected_notice in (data.get("notices") or []) else None
-	await poll_until("the second reply's notice in the inbox", _find_notice, 15)
+	await poll_until("the second reply's notice in the inbox", lambda: expected_notice in notices or None, 15)
 
 	def _rows():
 		msgs = rtdb(ctx, f"messages/{ctx.conversation_id}").get() or {}

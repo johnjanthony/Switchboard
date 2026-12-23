@@ -64,7 +64,8 @@ fun replyNotice(state: String, sender: String, text: String): String? {
 	val news = when (state) {
 		"delivered" -> return null
 		"held" -> "$sender is not running. Your thought is saved, and it will get it if you resume the session."
-		"ended" -> "That permission request had already ended, so nothing was allowed or denied."
+		"answered" -> "You had already answered that permission request, so this was not passed on."
+		"ended" -> "That permission request was already over, so this changed nothing."
 		"late" -> "Your reply to $sender has not reached Switchboard yet. It will keep trying for a day."
 		"expired" -> "Your reply to $sender did not get through within a day, so it was dropped."
 		else -> "Your reply to $sender could not be delivered."

@@ -34,4 +34,7 @@ fun nextStep(reply: OutboxReply, receipt: String?, queued: Boolean, nowMs: Long)
 	else -> SendStep.WRITE
 }
 
+/** How long from now until John is told that a reply has not got through. */
+fun lateCheckDelay(reply: OutboxReply, nowMs: Long): Long = maxOf(0L, reply.spokenAtMs + REPLY_LATE_MS - nowMs)
+
 fun isoOf(epochMs: Long): String = Instant.ofEpochMilli(epochMs).toString()
