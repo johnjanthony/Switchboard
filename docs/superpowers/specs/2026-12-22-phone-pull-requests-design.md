@@ -296,4 +296,20 @@ Two rounds on a throwaway ticket (CER-198), each on one pull request in `DM/scra
 | Resolve | session closed: said before the press, started in the background, merged in 29 s | session open, merged |
 
 - **Found: in away mode the work session's own turn end holds its round up.** When it has written the triage or the replies it ends its turn, and the away-mode check tells it to ask John through `ask_human`. The next press then waits behind that question until Claude Code moves it to the background, up to two minutes, and John gets a question that needs no answer.
-- **Not seen:** a notification on the emulator. The bridge announced each and the service sent each without an error; John's own phone is the check.
+  Fixed the same day: the bridge names the sessions whose round goes on with a press, and the inbox answers `pending_ask` for them, so the check lets them stop.
+- **The fix, seen live the same day** (a third round, `DM/scratch` 79, Windows, away mode on): the session ended its turn within 7 s of the triage being ready, with no redirect and no question. Approve was taken up in 9 s, the replies were ready 39 s after it and sent 34 s later, and Resolve merged. The automatic send came 2.5 s after the replies, most likely from a pane John had open in WSL, since the bridge found it already made. No redirect came after the replies either. The known weak point, a session that ends its turn within about 2 s of writing its phase, did not come up.
+- **Notifications** reached John's own phone in away mode, for the pull request and for the triage. The emulator showed none.
+
+## As built, stage B
+
+- **A press carries its round.** The store's row and batch ids and their revisions start again with each round, so pins alone let an Approve drawn on one round through on a later one. Every action names the round it was drawn on, and the bridge compares it before writing. A small gap is left between that read and the press, which has no `--expect-round`.
+- **A press whose session could not be told** is kept by the bridge (`untold`) until one reaches it, and its round shows Retry whatever its phase. Retry is pinned to the round and revision too.
+- **A press whose tool answer was lost** (a timeout) is looked up in the round, never repeated.
+- **Nothing at all is written while the phone is offline,** not only the four presses.
+- **Resolved rounds stay a day,** so John sees how his Resolve ended.
+- **Why a triage was refused** stays on its line in the list, since the refused round is dropped.
+- **An older cerebro's dead round in a chat** is refused with a word to start at the desk, where the pane drops it.
+- **A round keyed by a pull request with no recorded session** cannot be started from the phone: the receiver would ask for a pane.
+- **The pane says "in the pane" of a phone press.** The store has no word of its own for it.
+- **The bundle of cerebro's code is named by what the bridge asks of it,** not by cerebro's fingerprint alone. Otherwise a bridge that asks for more reuses an older bundle and loads nothing.
+- **The automatic send cannot see an edit nobody has saved,** in the pane's editor or on the phone.
