@@ -128,7 +128,7 @@ export function drawRound(rules, answer, c) {
 	const head = { v: 1, key: listed.key, round: r?.round ?? listed.round, rev: r?.rev ?? 0, phase: r?.phase ?? listed.phase, updated_at: r?.updated_at ?? listed.updated_at, problem }
 	if (problem !== null) {
 		return {
-			...head, prs: [], pushes: [], failure: null, questions: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null,
+			...head, summary: null, prs: [], pushes: [], failure: null, questions: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null,
 			press: null, auto_send_reasons: [], presses: null, relay: null, stuck: null, handoff: null, session: null, receiver: true,
 		}
 	}
@@ -147,7 +147,7 @@ export function drawRound(rules, answer, c) {
 		: r.view.open_questions.length > 0 ? null
 		: unheard || stalled() ? 'stalled' : null
 	return {
-		...head,
+		...head, summary: r.summary?.trim() ? r.summary : null,
 		prs: r.prs.map(p => ({
 			pr: p.pr, title: p.title ?? null, source: p.source_branch ?? null, target: p.target_branch ?? null, hold: p.hold === true,
 			hold_struck: p.hold_struck === true, stop: p.stop ?? null, ahead: p.ahead ?? [],

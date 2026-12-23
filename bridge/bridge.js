@@ -48,6 +48,7 @@ export function createBridge(d) {
 	let lastReadStart = null
 	let reading = null
 	let asksRead = false
+	let endedAt = null // when a round was last seen to have ended, which changes its pull requests on Bitbucket
 	let pending = null // a snapshot the service has not taken yet, and the keys to store once it has
 	let last = null
 	let refusedAt = null
@@ -377,20 +378,22 @@ export function createBridge(d) {
 	}
 
 	/** A failed read keeps what the last good one of the same kind answered, so its list stays, marked with the error. */
-	function keep(now, at) {
+	function keep(now, at, startedAt) {
 		const mine = now.errors.mine === null
 		const bot = now.errors.bot === null
 		const from = (ok, field) => (ok ? now[field] : raw?.[field] ?? null)
 		const jiraLost = now.errors.jira !== null && Object.keys(now.jira).length === 0
 		raw = {
-			sessions: from(mine, 'sessions'), live: from(mine, 'live'), merges: from(mine, 'merges') ?? {}, records: from(mine, 'records') ?? {},
+			startedAt: mine ? startedAt : raw?.startedAt ?? null, sessions: from(mine, 'sessions'), live: from(mine, 'live'), merges: from(mine, 'merges') ?? {}, records: from(mine, 'records') ?? {},
 			jira: (mine && !jiraLost ? now.jira : raw?.jira) ?? {}, jiraLost,
 			botSessions: from(bot, 'botSessions'), bot: from(bot, 'bot'), errors: now.errors,
 		}
 		readAt = { mine: mine ? at : readAt.mine, bot: bot ? at : readAt.bot }
 	}
 
+	/** Takes a listing of the rounds. One that ended since the last has the lists read sooner than their time. */
 	function takeRounds(read) {
+		if (read.error === null && code !== null && code.rules.roundEnded(rounds.rounds, read.rounds)) endedAt = d.now()
 		rounds = read.error === null ? read : { ...rounds, error: read.error }
 	}
 
@@ -407,11 +410,13 @@ export function createBridge(d) {
 		}
 		await readSettings()
 		takeRounds(await d.readRounds())
+		// From here on Bitbucket is asked: a round that ended before is in the answers.
+		const startedAt = lastReadStart = d.now()
 		const answers = await d.readAll(code.rules, rounds.rounds, d.now()).catch(err => {
 			d.log(`a read failed: ${err.stack ?? err.message}`)
 			return { errors: { mine: err.message, bot: err.message, jira: null }, jira: {} }
 		})
-		keep(answers, new Date(d.now()).toISOString())
+		keep(answers, new Date(d.now()).toISOString(), startedAt)
 		if (JSON.stringify(raw.errors) !== before) d.log(`read: ${JSON.stringify(raw.errors)}`)
 		await inTurn(() => look({ fresh: true }))
 	}
@@ -461,7 +466,8 @@ export function createBridge(d) {
 			}
 		}
 		const now = d.now()
-		if (reading === null && (asksRead || lastReadStart === null || now - lastReadStart >= READ_EVERY_MS)) {
+		const early = code !== null && code.rules.earlyReadDue(endedAt, lastReadStart, reading !== null)
+		if (reading === null && (asksRead || early || lastReadStart === null || now - lastReadStart >= READ_EVERY_MS)) {
 			asksRead = false
 			lastReadStart = now
 			times = await folders()

@@ -56,7 +56,7 @@ data class PrRound(
 	val failure: String?, val questions: List<PrQuestion>, val rows: List<PrRow>, val replies: List<PrReply>, val resets: List<PrReset>,
 	val tickets: List<String>, val topComment: String?, val report: String?, val whyNot: List<String>, val press: PrRoundPress?,
 	val autoSendReasons: List<String>, val presses: String?, val relay: PrRelay?, val stuck: String?, val handoff: String?, val session: PrSession?,
-	val receiver: Boolean,
+	val receiver: Boolean, val summary: String? = null,
 ) {
 	val openQuestions: List<PrQuestion> get() = questions.filter { it.answer == null }
 
@@ -182,7 +182,7 @@ private fun round(o: JSONObject): PrRound {
 		},
 		autoSendReasons = o.strings("auto_send_reasons"), presses = o.text("presses"),
 		relay = o.optJSONObject("relay")?.let { PrRelay(it.text("id"), it.getString("line"), it.text("yes"), it.optBoolean("warn")) },
-		stuck = o.text("stuck"), handoff = o.text("handoff"), session = o.optJSONObject("session")?.let(::prSession), receiver = o.optBoolean("receiver", true),
+		stuck = o.text("stuck"), handoff = o.text("handoff"), session = o.optJSONObject("session")?.let(::prSession), receiver = o.optBoolean("receiver", true), summary = o.text("summary"),
 	)
 }
 

@@ -133,6 +133,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	private val _prRound = MutableStateFlow(PrRoundState())
 	/** The respond round whose screen is open, mirrored from pr_rounds/<key>. */
 	val prRound: StateFlow<PrRoundState> = _prRound.asStateFlow()
+	private val _prSummaryHidden = MutableStateFlow(false)
+	/** Whether a round's summary is drawn as its title alone; kept from round to round, as the pane keeps it. */
+	val prSummaryHidden: StateFlow<Boolean> = _prSummaryHidden.asStateFlow()
 	private var prRoundListener: ValueEventListener? = null
 	private val prRoundWatch = PrRoundWatch()
 	private val prResultListeners = mutableMapOf<String, () -> Unit>()
@@ -1042,6 +1045,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		}
 		prRoundListener = listener
 		database.getReference("pr_rounds/${prRoundNode(key)}").addValueEventListener(listener)
+	}
+
+	fun togglePrSummary() {
+		_prSummaryHidden.value = !_prSummaryHidden.value
 	}
 
 	/** Stop listening when the screen [owner] goes away; a screen that opened since keeps the round. */

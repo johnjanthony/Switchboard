@@ -15,7 +15,8 @@ export const EXPORTS = {
 	'queue-join': ['joinQueue', 'splitSections', 'withBotStanding', 'writeBacks'],
 	queue: ['queueRows', 'groupRows', 'queueAction', 'findingsShown', 'claimedHidden'],
 	'my-work': ['myWorkRows', 'groupMyWork', 'rowMove', 'ticketMove', 'memberTitle', 'needsPersonKeys', 'teammatesAtWork'],
-	'round-state': ['rowRounds', 'roundKeyOf', 'openRoundKeys', 'roundKept', 'myWorkKey', 'isPrKey'],
+	'round-state': ['rowRounds', 'roundKeyOf', 'openRoundKeys', 'roundKept', 'roundEnded', 'myWorkKey', 'isPrKey'],
+	'list-watch': ['earlyReadDue'],
 	dispatch: [
 		'noteBeats', 'liveThere', 'stallOf', 'targetOf', 'handingOffFor', 'chatHold', 'workspaceRefusal', 'relayOf', 'relayLine', 'beatFresh', 'asksOf', 'isOver',
 	],

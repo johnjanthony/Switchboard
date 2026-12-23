@@ -225,3 +225,9 @@ test('the sessions whose next move is a press of the person\'s are named, and no
 	assert.deepEqual(by('triage-ready', { handoff: { from: {}, round: 1 } }), [])
 	assert.deepEqual(heldSessions(rules, { 'DM-7': { round: whole('DM-7', 'requested', { owner: null }) }, 'DM-8': { error: 'locked' } }), [])
 })
+
+test('a round carries the session\'s summary of it, and none reads as none', opts, () => {
+	assert.equal(draw(whole('DM-7', 'triage-ready', { summary: 'Four points.\n\nT1 is a "real" bug <b>.' })).summary, 'Four points.\n\nT1 is a "real" bug <b>.')
+	assert.equal(draw(whole('DM-7')).summary, null)
+	assert.equal(draw(whole('DM-7', 'triage-ready', { summary: '  ' })).summary, null)
+})

@@ -461,9 +461,13 @@ test('a round newly sent that offers resolve gets its merge check at once, and o
 	w.times = 'b'
 	await w.step()
 	assert.match(w.last().lists.mine[0].status, /^can merge/)
+	assert.deepEqual([w.checks, w.reads], [[['DM-7']], 1])
+	// The read its end brings forward makes its own check.
+	w.raw.merges = { 'DM-7#1#2': { ok: true } }
 	w.times = 'c'
 	await w.step()
-	assert.deepEqual([w.checks, w.reads], [[['DM-7']], 1])
+	await w.step()
+	assert.deepEqual([w.checks, w.reads], [[['DM-7']], 2])
 })
 
 test('what a round needs goes out after a round change; pull request moves still do not', opts, async () => {
@@ -853,4 +857,63 @@ test('a Jira read that failed whole holds what waits, though the last answers ar
 	w.raw = { ...w.raw, errors: { mine: null, bot: null, jira: 'HTTP 401' } }
 	await w.step(READ_EVERY_MS)
 	assert.equal(w.last().auto.reviews.next.kind, 'blocked')
+})
+
+const ending = phase => ({ rounds: [round('DM-7', phase, { at_work: phase === 'sending' })], relay: relay(), error: null })
+
+test('the end of a round brings the next read of the lists forward, once', opts, async () => {
+	const w = world({ rounds: ending('sending') })
+	await w.step()
+	w.rounds = ending('sent')
+	w.times = 'b'
+	await w.step()
+	await w.step()
+	assert.equal(w.reads, 2)
+	await w.step()
+	w.times = 'c'
+	await w.step()
+	assert.equal(w.reads, 2)
+})
+
+test('a round that ends while a read is out is read after it', opts, async () => {
+	const w = world({ rounds: ending('sending') })
+	await w.step()
+	let open
+	w.gate = new Promise(resolve => { open = resolve })
+	w.now += READ_EVERY_MS
+	await w.bridge.tick()
+	await new Promise(resolve => setTimeout(resolve, 20))
+	w.rounds = ending('sent')
+	w.times = 'b'
+	w.now += 2000
+	await w.bridge.tick()
+	assert.equal(w.reads, 2)
+	open()
+	w.gate = null
+	await w.bridge.settled()
+	await w.step()
+	assert.equal(w.reads, 3)
+})
+
+test('rounds seen for the first time, or not read for a moment, bring no read forward', opts, async () => {
+	const w = world({ rounds: ending('sent') })
+	await w.step()
+	w.rounds = { rounds: null, relay: null, error: 'busy' }
+	w.times = 'b'
+	await w.step()
+	w.rounds = ending('sent')
+	w.times = 'c'
+	await w.step()
+	await w.step()
+	assert.equal(w.reads, 1)
+})
+
+test('the lists know when their read began, a failed one keeping the last one\'s', opts, async () => {
+	const w = world({ rounds: ending('sending') })
+	w.raw = raw({ live: answer({ my_work: [workPr(7, { draft: true })] }) })
+	await w.step()
+	w.raw = raw({ live: null, sessions: null, errors: { mine: 'VPN down', bot: null, jira: null } })
+	w.rounds = { ...ending('sent'), rounds: [round('DM-7', 'sent', { updated_at: new Date(w.now + 1000).toISOString() })] }
+	await w.step(READ_EVERY_MS)
+	assert.equal(w.last().lists.mine.length, 1)
 })

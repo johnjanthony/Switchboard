@@ -231,3 +231,11 @@ test('a session that was not read is not taken for none', opts, () => {
 	const [item] = triaged({ live: answer({ my_work: [workPr(7)] }), records: {} })
 	assert.deepEqual([item.triage.offer, item.triage.why], [[], 'Its session has not been read yet. Refresh the list.'])
 })
+
+test('a pull request whose round ended stays listed until a read made after that', opts, () => {
+	// The row still holds the draft the round kept it in: the round lifts it as it ends.
+	const ended = [round('DM-7', 'sent', { updated_at: '2026-12-22T17:58:00Z' })]
+	const at = started => build({ live: answer({ my_work: [workPr(7, { draft: true })] }), startedAt: started }, ended)
+	assert.deepEqual([at(NOW - 5 * 60_000).lists.mine.length, at(NOW - 5 * 60_000).hidden.mine], [1, 0])
+	assert.deepEqual([at(NOW).lists.mine.length, at(NOW).hidden.mine], [0, 1])
+})

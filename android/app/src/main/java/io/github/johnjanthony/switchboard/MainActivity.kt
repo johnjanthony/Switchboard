@@ -158,6 +158,7 @@ private fun SwitchboardNavHost(
 	val serverSeenAt by viewModel.serverSeenAt.collectAsState()
 	val prInbox by viewModel.prInbox.collectAsState()
 	val prRound by viewModel.prRound.collectAsState()
+	val prSummaryHidden by viewModel.prSummaryHidden.collectAsState()
 	val prSent by viewModel.prSent.collectAsState()
 	val autoPage by viewModel.autoPage.collectAsState()
 	val cushionDrafts by viewModel.cushionDrafts.values.collectAsState()
@@ -431,6 +432,8 @@ private fun SwitchboardNavHost(
 			}
 			PrRoundScreen(
 				state = if (prRound.key == key) prRound else PrRoundState(key),
+				summaryHidden = prSummaryHidden,
+				onToggleSummary = viewModel::togglePrSummary,
 				sent = prSent,
 				notice = prInboxNotice(prInbox.inbox, prInbox.bridgeAlive, widgetStale(System.currentTimeMillis(), serverSeenAt), System.currentTimeMillis()),
 				onAsk = viewModel::sendPrCommand,

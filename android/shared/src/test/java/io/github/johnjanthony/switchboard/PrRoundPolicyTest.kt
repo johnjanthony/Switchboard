@@ -48,6 +48,12 @@ class PrRoundPolicyTest {
 		assertEquals(mapOf("T1" to 3, "@plan" to 12), r.press!!.pins)
 	}
 
+	@Test fun `the session's summary is read as written, and an older bridge sends none`() {
+		assertEquals(comment, round { put("summary", comment) }.summary)
+		assertNull(round().summary)
+		assertNull(round { put("summary", JSONObject.NULL) }.summary)
+	}
+
 	@Test fun `anything it cannot read is null`() {
 		for (bad in listOf(null, "", "{", "[]", json { put("v", 2) }, """{"v":1}""")) assertNull(bad?.take(20), parsePrRound(bad))
 	}

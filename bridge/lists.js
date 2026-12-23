@@ -114,7 +114,7 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 			}
 		})
 	}
-	const rows = rules.myWorkRows(work, false, rules.roundKept(work, rounds, running, nowMs, HERE, there))
+	const rows = rules.myWorkRows(work, false, rules.roundKept(work, rounds, running, nowMs, HERE, there, raw.startedAt ?? null))
 	const hidden = work.length - rows.length
 	return { items: itemsOf(rows), all: hidden === 0 ? null : itemsOf(rules.myWorkRows(work, true)), hidden, open }
 }
@@ -122,7 +122,7 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 /**
  * The lists for the phone, how many rows each hides, each list with those rows in it (`all`, null when it hides none), how many things wait on the person, and what the pane would announce
  * (`moves`, null while your own queue could not be read). A list whose read failed is null. `seen`: the relay beats as
- * this bridge first saw them, handed back for the next call. `woken`: the session the bridge last woke for each round key.
+ * this bridge first saw them, handed back for the next call. `raw.startedAt`: when the read of your queue began. `woken`: the session the bridge last woke for each round key.
  */
 export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 	const beats = roundsRead.relay === null ? seen : rules.noteBeats(seen, roundsRead.relay.beats, nowMs)

@@ -1,5 +1,7 @@
 package io.github.johnjanthony.switchboard.ui
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -8,9 +10,12 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -55,7 +60,7 @@ private const val PRESS = "press"
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrRoundScreen(
-	state: PrRoundState, sent: Map<String, PrSent>, notice: String?,
+	state: PrRoundState, summaryHidden: Boolean, onToggleSummary: () -> Unit, sent: Map<String, PrSent>, notice: String?,
 	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onBack: () -> Unit,
 ) {
 	// An answer that never comes is said by the clock, though nothing arrives.
@@ -98,7 +103,7 @@ fun PrRoundScreen(
 				state.gone -> Text("This round is no longer listed.", color = Amber, style = MaterialTheme.typography.bodyMedium)
 				round == null -> Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant)
 			}
-			if (round != null) RoundBody(round, ask) { action -> asking = round to action }
+			if (round != null) RoundBody(round, ask, summary = { Summary(round, summaryHidden, onToggleSummary) }) { action -> asking = round to action }
 		}
 	}
 
@@ -129,8 +134,22 @@ private fun PressBar(round: PrRound?, ask: PrAsk, onPress: (PrRound, PrAction) -
 	}
 }
 
+/** What the session says of the round, under a title that shows and hides it; nothing for a round without one. */
 @Composable
-private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) {
+private fun Summary(round: PrRound, hidden: Boolean, onToggle: () -> Unit) {
+	val text = round.summary ?: return
+	Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (hidden) "Show" else "Hide", onClick = onToggle), verticalAlignment = Alignment.Bottom) {
+		Box(modifier = Modifier.weight(1f)) { PrHeading("Round ${round.round} summary") }
+		Icon(
+			if (hidden) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = null,
+			tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
+		)
+	}
+	if (!hidden) SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
+}
+
+@Composable
+private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Unit, onAction: (PrAction) -> Unit) {
 	val dim = MaterialTheme.colorScheme.onSurfaceVariant
 	val small = MaterialTheme.typography.bodySmall
 	if (round.problem != null) {
@@ -161,6 +180,7 @@ private fun RoundBody(round: PrRound, ask: PrAsk, onAction: (PrAction) -> Unit) 
 	// Each part is known by its id, not its place: an answer reorders the questions, and typed text must stay with its own.
 	for (pr in round.prs) key(pr.pr) { PrPrPart(round, pr, ask) }
 	if (round.beforeSent) for (branch in round.pushes) Text("Pushes $branch", style = small, color = dim)
+	summary()
 
 	if (round.questions.isNotEmpty()) {
 		val open = round.openQuestions
