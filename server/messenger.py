@@ -264,6 +264,8 @@ class ConversationStore:
 		suppress_push: bool = False,
 		command_id: str | None = None,
 		content: bytes | None = None,
+		session_id: str | None = None,
+		spoken: str | None = None,
 	):
 		"""Append a message to /messages/<id>.
 
@@ -273,6 +275,8 @@ class ConversationStore:
 
 		A document message carries either url (a local path the backend uploads)
 		or content (its bytes, read in the session, as a WSL session's are).
+		session_id (the session that sent it) and spoken (what the car reads in
+		place of the text) are for the push alone.
 
 		No-op by default; FirebaseBackend overrides with the full implementation."""
 		if isinstance(sender_or_message, dict):

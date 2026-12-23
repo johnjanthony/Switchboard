@@ -6,7 +6,7 @@ import asyncio
 import time
 import uuid as _uuid
 from pathlib import Path
-from typing import AsyncIterator
+from typing import AsyncIterator, Callable
 
 import firebase_admin
 from firebase_admin import credentials, db, messaging, storage
@@ -23,6 +23,7 @@ from server.messenger import (
 	IncomingResponse,
 	CorrelationToken,
 )
+from server.push_text import push_data
 
 
 async def _no_op_async_logger(_message: str) -> None:
@@ -92,10 +93,12 @@ class FirebaseBackend(
 		storage_bucket: str | None = None,
 		logger: JsonlLogger | None = None,
 		away_mode_provider=None,
+		title_provider: Callable[[str], str | None] | None = None,
 	) -> None:
 		self._logger = logger
 		self._database_url = database_url
 		self._away_mode_provider = away_mode_provider
+		self._title_provider = title_provider
 		if storage_bucket and storage_bucket.startswith("gs://"):
 			self._storage_bucket = storage_bucket[5:]
 		else:
@@ -428,6 +431,12 @@ class FirebaseBackend(
 		sender: str,
 		content: str,
 		fcm_data: dict,
+		*,
+		format: str = "plain",
+		suggestions: list[str] | None = None,
+		filename: str | None = None,
+		session_id: str | None = None,
+		spoken: str | None = None,
 	) -> None:
 		# Data-only FCM messages: onMessageReceived runs on the client in foreground,
 		# background, AND killed states, so the client always controls the PendingIntent
@@ -441,8 +450,12 @@ class FirebaseBackend(
 			f"Question from {sender}" if message_type == "question"
 			else f"Update from {sender}"
 		)
-		body = content[:100] + ("..." if len(content) > 100 else "")
-		fcm_data = {**fcm_data, "title": title, "body": body}
+		title_provider = getattr(self, "_title_provider", None)
+		fcm_data = push_data(
+			fcm_data, title=title, body=content, sender=sender, format=format,
+			conversation_title=title_provider(channel_key) if title_provider is not None else None,
+			session_id=session_id, suggestions=suggestions, filename=filename, spoken=spoken,
+		)
 		topic = "questions" if message_type == "question" else "notifications"
 		msg = messaging.Message(topic=topic, data=fcm_data, android=android_cfg)
 
@@ -884,6 +897,8 @@ class FirebaseBackend(
 		suppress_push: bool = False,
 		command_id: str | None = None,
 		content: bytes | None = None,
+		session_id: str | None = None,
+		spoken: str | None = None,
 	):
 		"""Append a message to /messages/<conv_id>.
 
@@ -897,6 +912,9 @@ class FirebaseBackend(
 		   all migrated callers that previously called write_channel_message):
 		     write_conversation_message(conv_id, sender, message_type, text, ...)
 		     -> tuple[CorrelationToken, str | None]  i.e. (correlation, msg_id)
+
+		session_id (the session that sent it) and spoken (what the car reads in
+		place of the text) go into the push only, never into the message row.
 
 		Returns:
 		  - dict form: str push key (for backward compat)
@@ -1041,7 +1059,10 @@ class FirebaseBackend(
 			if message_type == "question" and request_id is not None:
 				fcm_data["request_id"] = request_id
 			try:
-				await self._send_fcm(conv_id, message_type, sender, text, fcm_data)
+				await self._send_fcm(
+					conv_id, message_type, sender, text, fcm_data,
+					format=format, suggestions=suggestions, filename=effective_filename, session_id=session_id, spoken=spoken,
+				)
 			except Exception as exc:
 				if self._logger:
 					await self._logger.surface_error(f"firebase_fcm_error: {exc}")

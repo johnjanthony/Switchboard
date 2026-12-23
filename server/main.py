@@ -1176,6 +1176,7 @@ async def _run(config: Config) -> None:
 		storage_bucket=config.firebase_storage_bucket,
 		logger=logger,
 		away_mode_provider=lambda: registry.global_away_mode,
+		title_provider=lambda conv_id: conv.title if (conv := registry.conversations.get(conv_id)) is not None else None,
 	)
 
 	# Clear any away-mode commands left queued from before the restart

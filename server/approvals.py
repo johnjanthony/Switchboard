@@ -379,6 +379,7 @@ class ApprovalRegistry:
 			_correlation, msg_id = await self._backend.write_conversation_message(
 				conversation_id, sender, "question", text,
 				request_id=card_id, format="markdown", suggestions=APPROVAL_SUGGESTIONS, title=title,
+				session_id=approval.cli_session_id,
 			)
 		except Exception as exc:
 			await self._logger.surface_error(f"approval_card_post_failed: id={approval.id} {exc}")

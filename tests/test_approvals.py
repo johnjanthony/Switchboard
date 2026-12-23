@@ -104,6 +104,7 @@ async def test_away_an_approval_posts_a_card_with_allow_and_deny():
 	assert kwargs["title"] == "Approve Bash?"
 	assert kwargs["format"] == "markdown"
 	assert kwargs["request_id"] == approval.card_id
+	assert kwargs["session_id"] == "s1"
 	assert approval.card_id.startswith("apr-")
 	((record_conv, record_id, record_kwargs),) = backend.records
 	assert (record_conv, record_id) == ("conv-1", approval.card_id)

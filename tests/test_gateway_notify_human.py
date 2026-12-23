@@ -60,6 +60,8 @@ class RecordingBackend(MessageWriter, ResponsePoller, AwayModeMirror, Conversati
 		attached_to_msg_id=None,
 		suppress_push=False,
 		content=None,
+		session_id=None,
+		spoken=None,
 	):
 		"""Record conversation-message writes. Handles both the legacy dict form
 		and the expanded positional form so all migrated callers are captured."""
@@ -104,6 +106,8 @@ class RecordingBackend(MessageWriter, ResponsePoller, AwayModeMirror, Conversati
 			"rejected": rejected,
 			"attached_to_msg_id": attached_to_msg_id,
 			"content_bytes": content,
+			"session_id": session_id,
+			"spoken": spoken,
 		}
 		self.channel_messages.append(data)
 		self.push_suppressed.append(suppress_push)

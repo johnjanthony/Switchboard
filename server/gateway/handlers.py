@@ -248,7 +248,7 @@ def build_tool_handlers(
 			await logger.rate_limited(conversation_id, "notify_human")
 			return _rate_limit_error()
 		try:
-			await backend.write_conversation_message(conversation_id, sender, "notify", message, format=format, title=title)
+			await backend.write_conversation_message(conversation_id, sender, "notify", message, format=format, title=title, session_id=cli_session_id)
 			await logger.notify_sent(conversation_id, message)
 			await _append_session_log(config.log_path, conversation_id, "→", message, logger)
 			if not registry.global_away_mode:
@@ -317,7 +317,7 @@ def build_tool_handlers(
 				# sentinel below which tells the agent to ask via the terminal.
 				try:
 					await backend.write_conversation_message(
-						conversation_id, sender, "notify", question, format=format, title=title,
+						conversation_id, sender, "notify", question, format=format, title=title, session_id=cli_session_id,
 					)
 					await logger.notify_sent(conversation_id, question)
 					await _append_session_log(config.log_path, conversation_id, "→", question, logger)
@@ -344,7 +344,7 @@ def build_tool_handlers(
 				# than leave a phantom card on John's phone.
 				_correlation, msg_id = await backend.write_conversation_message(
 					conversation_id, sender, "question", question,
-					request_id=slot_request_id, format=format, suggestions=suggestions, title=title,
+					request_id=slot_request_id, format=format, suggestions=suggestions, title=title, session_id=cli_session_id,
 				)
 				record = registry.find_by_request_id(conversation_id, slot_request_id)
 				if record is None:
@@ -387,7 +387,7 @@ def build_tool_handlers(
 			try:
 				await backend.write_conversation_message(
 					conversation_id, sender, "notify", question,
-					format=format, title=title,
+					format=format, title=title, session_id=cli_session_id,
 				)
 				await logger.notify_sent(conversation_id, question)
 				await _append_session_log(config.log_path, conversation_id, "→", question, logger)
@@ -417,7 +417,7 @@ def build_tool_handlers(
 		try:
 			correlation, msg_id = await backend.write_conversation_message(
 				conversation_id, sender, "question", question,
-				request_id=request_id, format=format, suggestions=suggestions, title=title,
+				request_id=request_id, format=format, suggestions=suggestions, title=title, session_id=cli_session_id,
 			)
 			record = registry.find_by_request_id(conversation_id, request_id)
 			if record is not None:
@@ -627,6 +627,7 @@ def build_tool_handlers(
 				filename=name,
 				title=title,
 				content=content,
+				session_id=cli_session_id,
 			)
 		except Exception as exc:
 			await logger.tool_error(None, conversation_id, str(exc))
@@ -716,7 +717,7 @@ def build_tool_handlers(
 			_spawn_bg(
 				backend.write_conversation_message(
 					conversation_id, caller_member.sender, "agent_msg", message,
-					format="markdown", title=title, suppress_push=suppress_push,
+					format="markdown", title=title, suppress_push=suppress_push, session_id=cli_session_id,
 				),
 				label=f"fb_write_agent_msg:{conversation_id}:{caller_member.sender}",
 			)
@@ -864,7 +865,7 @@ def build_tool_handlers(
 		try:
 			_correlation, msg_id = await backend.write_conversation_message(
 				conversation_id, sender_name, "agent_msg", message,
-				format="markdown", title=title, suppress_push=suppress_push,
+				format="markdown", title=title, suppress_push=suppress_push, session_id=cli_session_id,
 			)
 		except Exception as exc:
 			write_failed = True
@@ -959,7 +960,9 @@ def build_tool_handlers(
 
 			# Write parting to /messages/<id>
 			_spawn_bg(
-				backend.write_conversation_message(conv_id, caller_member.sender, "parting", parting_message, format="plain"),
+				backend.write_conversation_message(
+					conv_id, caller_member.sender, "parting", parting_message, format="plain", session_id=cli_session_id,
+				),
 				label=f"fb_write_parting_msg:{conv_id}:{caller_member.sender}",
 			)
 
@@ -1230,7 +1233,7 @@ def build_tool_handlers(
 		sender = _canonical_sender(registry, conversation_id, cli_session_id, sender)
 		text = summary_message(summary.strip(), next_prompt.strip(), approved=approved)
 		try:
-			await backend.write_conversation_message(conversation_id, sender, "notify", text, format="markdown")
+			await backend.write_conversation_message(conversation_id, sender, "notify", text, format="markdown", session_id=cli_session_id)
 		except Exception as exc:
 			await logger.tool_error(None, conversation_id, str(exc))
 			return f"ERROR: {exc}"
