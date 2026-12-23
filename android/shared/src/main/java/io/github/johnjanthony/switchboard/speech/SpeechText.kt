@@ -1,11 +1,14 @@
-package io.github.johnjanthony.switchboard.ui
+package io.github.johnjanthony.switchboard.speech
 
 import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension
+import org.commonmark.ext.gfm.tables.TableBlock
+import org.commonmark.ext.gfm.tables.TableBody
 import org.commonmark.ext.gfm.tables.TableCell
 import org.commonmark.ext.gfm.tables.TableRow
 import org.commonmark.ext.gfm.tables.TablesExtension
 import org.commonmark.node.AbstractVisitor
 import org.commonmark.node.Code
+import org.commonmark.node.CustomBlock
 import org.commonmark.node.CustomNode
 import org.commonmark.node.FencedCodeBlock
 import org.commonmark.node.HardLineBreak
@@ -23,24 +26,44 @@ private val parser: Parser by lazy {
 /**
  * A message as the parts to speak, one per paragraph, list item, table row or code line, so
  * the voice pauses between them. Markdown loses its symbols and link addresses. No part is
- * longer than [maxLength], which a speech engine would refuse whole.
+ * longer than [maxLength], which a speech engine would refuse whole. With [skipBlocks] a code
+ * block or a table is one part that gives its size and says it was not read.
  */
-fun speechParts(text: String, format: String, maxLength: Int = 3500): List<String> {
-	val lines = if (format == "markdown") markdownLines(text) else text.lines()
+fun speechParts(text: String, format: String, maxLength: Int = 3500, skipBlocks: Boolean = false): List<String> {
+	val lines = if (format == "markdown") markdownLines(text, skipBlocks) else text.lines()
 	return lines.map { it.trim() }.filter { it.isNotEmpty() }.flatMap { splitAtWords(it, maxLength) }
 }
 
-private fun markdownLines(text: String): List<String> {
+/** What a document is called aloud: its file name in words, without a leading date. */
+fun documentTitle(filename: String): String {
+	val name = filename.substringBeforeLast('.').replace(Regex("^\\d{4}-\\d{2}-\\d{2}[-_ ]+"), "")
+	// A name that is only a date keeps its dashes.
+	if (name.none { it.isLetter() }) return name
+	return name.split('-', '_', ' ').filter { it.isNotEmpty() }.joinToString(" ").replaceFirstChar { it.uppercase() }
+}
+
+private fun markdownLines(text: String, skipBlocks: Boolean): List<String> {
 	val out = StringBuilder()
+	fun codeBlock(code: String) {
+		if (skipBlocks) out.append("Code block, ${counted(code.trimEnd('\n').lines().size, "line")}, not read.") else out.append(code)
+		out.append('\n')
+	}
 	parser.parse(text).accept(object : AbstractVisitor() {
 		override fun visit(node: Text) { out.append(node.literal) }
 		override fun visit(node: Code) { out.append(node.literal) }
 		override fun visit(node: SoftLineBreak) { out.append(' ') }
 		override fun visit(node: HardLineBreak) { out.append('\n') }
-		override fun visit(node: FencedCodeBlock) { out.append(node.literal).append('\n') }
-		override fun visit(node: IndentedCodeBlock) { out.append(node.literal).append('\n') }
+		override fun visit(node: FencedCodeBlock) { codeBlock(node.literal) }
+		override fun visit(node: IndentedCodeBlock) { codeBlock(node.literal) }
 		override fun visit(node: Heading) { visitChildren(node); out.append('\n') }
 		override fun visit(node: Paragraph) { visitChildren(node); out.append('\n') }
+		override fun visit(node: CustomBlock) {
+			if (node is TableBlock && skipBlocks) {
+				out.append("Table, ${counted(bodyRows(node), "row")}, not read.\n")
+			} else {
+				visitChildren(node)
+			}
+		}
 		override fun visit(node: CustomNode) {
 			visitChildren(node)
 			if (node is TableCell && node.next != null) out.append(", ")
@@ -48,6 +71,13 @@ private fun markdownLines(text: String): List<String> {
 		}
 	})
 	return out.lines()
+}
+
+private fun counted(count: Int, noun: String) = if (count == 1) "1 $noun" else "$count ${noun}s"
+
+private fun bodyRows(table: TableBlock): Int {
+	val body = generateSequence(table.firstChild) { it.next }.firstOrNull { it is TableBody } ?: return 0
+	return generateSequence(body.firstChild) { it.next }.count { it is TableRow }
 }
 
 private fun splitAtWords(line: String, maxLength: Int): List<String> {

@@ -26,9 +26,13 @@ object PendingSendPolicy {
 	// is not published to clients.
 	const val COMMAND_TTL_MS = 600_000L
 
-	/** A raw DataSnapshot value; anything that is not a well-formed entry is ignored. */
+	/**
+	 * A raw DataSnapshot value; anything that is not a well-formed entry is ignored, and so is
+	 * a reply to a notification, which waits in the same queue but has its own accounting.
+	 */
 	fun parseQueued(value: Any?): QueuedCommand? {
 		val map = value as? Map<*, *> ?: return null
+		if (map["via"] == "notification") return null
 		val convId = map["conversation_id"] as? String ?: return null
 		val text = map["text"] as? String ?: return null
 		return QueuedCommand(convId, text, map["issued_at"] as? String)

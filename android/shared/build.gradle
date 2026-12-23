@@ -40,6 +40,11 @@ dependencies {
     // Networking
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
 
+    // Markdown as speech. The versions Markwon brings into the app.
+    implementation 'com.atlassian.commonmark:commonmark:0.13.0'
+    implementation 'com.atlassian.commonmark:commonmark-ext-gfm-strikethrough:0.13.0'
+    implementation 'com.atlassian.commonmark:commonmark-ext-gfm-tables:0.13.0'
+
     // Testing
     testImplementation 'junit:junit:4.13.2'
     // Android's own org.json is a stub in unit tests.

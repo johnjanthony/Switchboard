@@ -1,4 +1,4 @@
-package io.github.johnjanthony.switchboard.ui
+package io.github.johnjanthony.switchboard.speech
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -42,5 +42,28 @@ class SpeechTextTest {
 
 	@Test fun `a run with no spaces is still split`() {
 		assertEquals(listOf("aaaa", "aaaa", "aa"), speechParts("a".repeat(10), "plain", maxLength = 4))
+	}
+
+	@Test fun `blocks can be announced instead of read`() {
+		val md = "Run this:\n\n```sh\ncd x\nls\n```\n\n| Line | State |\n|---|---|\n| a | b |\n| c | d |\n\nDone."
+		assertEquals(
+			listOf("Run this:", "Code block, 2 lines, not read.", "Table, 2 rows, not read.", "Done."),
+			speechParts(md, "markdown", skipBlocks = true),
+		)
+	}
+
+	@Test fun `one line and one row are counted in the singular`() {
+		assertEquals(
+			listOf("Code block, 1 line, not read.", "Table, 1 row, not read."),
+			speechParts("```\nls\n```\n\n| a |\n|---|\n| b |", "markdown", skipBlocks = true),
+		)
+		assertEquals(listOf("x", "Code block, 1 line, not read."), speechParts("x\n\n    indented", "markdown", skipBlocks = true))
+	}
+
+	@Test fun `a document is named by its file name in words`() {
+		assertEquals("Phone usage page design", documentTitle("2026-12-23-phone-usage-page-design.md"))
+		assertEquals("README", documentTitle("README.md"))
+		assertEquals("Notes for v1.2", documentTitle("notes_for_v1.2.txt"))
+		assertEquals("2026-12-23", documentTitle("2026-12-23.md"))
 	}
 }

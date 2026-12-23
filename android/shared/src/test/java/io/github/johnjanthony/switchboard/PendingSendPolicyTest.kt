@@ -75,6 +75,8 @@ class PendingSendPolicyTest {
 		assertNull(PendingSendPolicy.parseQueued(mapOf("conversation_id" to "c1", "text" to 42)))
 		assertNull(PendingSendPolicy.parseQueued(mapOf("text" to "hi")))
 		assertNull(PendingSendPolicy.parseQueued("just a string"))
+		// A reply John gave to a notification waits in the same queue and is no composer send.
+		assertNull(PendingSendPolicy.parseQueued(mapOf("conversation_id" to "c1", "text" to "hi", "via" to "notification")))
 		assertNull(PendingSendPolicy.parseQueued(null))
 	}
 
