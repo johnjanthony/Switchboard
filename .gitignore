@@ -62,3 +62,6 @@ graphify-out/*
 # (it extends the engine's types under .claude-plugin/types/, which ignore themselves).
 /tsconfig.json
 /plugin/tsconfig.json
+
+# PR bridge
+bridge/node_modules/

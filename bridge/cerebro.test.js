@@ -1,0 +1,117 @@
+import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, readdir, writeFile } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { test } from 'node:test'
+
+import { EXPORTS, cerebroRoot, fingerprint, loadRules, runTool } from './cerebro.js'
+
+const temp = () => mkdtemp(join(tmpdir(), 'pr-bridge-'))
+
+/** A folder shaped like a cerebro clone whose every export answers its own name. */
+async function stubClone(change = {}) {
+	const root = await temp()
+	const review = join(root, 'hooks', 'mods', 'review')
+	await mkdir(review, { recursive: true })
+	for (const [module, names] of Object.entries(EXPORTS)) {
+		const text = change[module] ?? names.map(n => `export const ${n} = (): string => '${n}'`).join('\n')
+		await writeFile(join(review, `${module}.ts`), text)
+	}
+	return root
+}
+
+async function stubTool(body) {
+	const root = await temp()
+	await mkdir(join(root, 'tools'))
+	await writeFile(join(root, 'tools', 'tool.py'), body)
+	return root
+}
+
+const marketplaces = JSON.stringify({ rpg: { installLocation: 'C:\\Work\\cerebro' } })
+
+test('the override wins over the marketplace list', () => {
+	const env = { SWITCHBOARD_CEREBRO_ROOT: 'D:/elsewhere', USERPROFILE: 'C:/Users/x' }
+	assert.equal(cerebroRoot(env, () => marketplaces), 'D:/elsewhere')
+})
+
+test('the marketplace list names the clone', () => {
+	const read = path => {
+		assert.match(path.replaceAll('\\', '/'), /C:\/Users\/x\/\.claude\/plugins\/known_marketplaces\.json$/)
+		return marketplaces
+	}
+	assert.equal(cerebroRoot({ USERPROFILE: 'C:/Users/x' }, read), 'C:\\Work\\cerebro')
+})
+
+test('no clone anywhere names both places', () => {
+	const missing = () => { throw new Error('ENOENT') }
+	assert.throws(() => cerebroRoot({ USERPROFILE: 'C:/Users/x' }, missing), /cerebro was not found.*known_marketplaces\.json.*SWITCHBOARD_CEREBRO_ROOT/s)
+	assert.throws(() => cerebroRoot({ USERPROFILE: 'C:/Users/x' }, () => '{}'), /cerebro was not found/)
+})
+
+test('a changed file changes the fingerprint and loads the new code', async () => {
+	const root = await stubClone()
+	const cache = await temp()
+	const first = await loadRules(root, cache)
+	assert.equal(first.rules.joinQueue(), 'joinQueue')
+	const names = EXPORTS['queue-join']
+	await writeFile(join(root, 'hooks/mods/review/queue-join.ts'), names.map(n => `export const ${n} = () => 'new ${n}'`).join('\n'))
+	const second = await loadRules(root, cache)
+	assert.notEqual(second.fingerprint, first.fingerprint)
+	assert.equal(second.fingerprint, await fingerprint(root))
+	assert.equal(second.rules.joinQueue(), 'new joinQueue')
+})
+
+test('only the newest bundle is kept', async () => {
+	const root = await stubClone()
+	const cache = await temp()
+	await writeFile(join(cache, 'state.json'), '{}')
+	await loadRules(root, cache)
+	await writeFile(join(root, 'hooks/mods/review/extra.ts'), 'export const x = 1')
+	const { fingerprint: now } = await loadRules(root, cache)
+	assert.deepEqual((await readdir(cache)).sort(), [`cerebro-${now}.mjs`, 'state.json'])
+})
+
+test('a missing export rejects naming it', async () => {
+	const kept = EXPORTS['round-state'].filter(n => n !== 'rowRounds')
+	const root = await stubClone({ 'round-state': kept.map(n => `export const ${n} = () => 1`).join('\n') })
+	await assert.rejects(loadRules(root, await temp()), /rowRounds/)
+})
+
+test('code that does not parse rejects with one line', async () => {
+	const root = await stubClone({ queue: 'export const queueRows = (' })
+	await assert.rejects(loadRules(root, await temp()), err => {
+		assert.doesNotMatch(err.message, /\n/)
+		return true
+	})
+})
+
+let clone = null
+try {
+	clone = cerebroRoot(process.env, path => readFileSync(path, 'utf8'))
+} catch { /* no cerebro on this machine */ }
+
+test('the real clone loads every export', { skip: clone === null && 'no cerebro clone here' }, async () => {
+	const { rules } = await loadRules(clone, await temp())
+	for (const name of Object.values(EXPORTS).flat()) assert.equal(typeof rules[name], 'function', name)
+})
+
+test('runTool answers the JSON a tool prints, non-ASCII intact', async () => {
+	const root = await stubTool('import json, sys\nsys.stdout.buffer.write(json.dumps({"args": sys.argv[1:], "t": "caf\\u00e9 \\u2713 <b>"}, ensure_ascii=False).encode("utf-8"))\n')
+	assert.deepEqual(await runTool(root, 'tool.py', ['a', '--b']), { json: { args: ['a', '--b'], t: 'café ✓ <b>' } })
+})
+
+test('runTool returns the last stderr line on a failure', async () => {
+	const root = await stubTool('import sys\nsys.stderr.write("Traceback\\n  File\\nValueError: no token\\n\\n")\nsys.exit(3)\n')
+	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'ValueError: no token' })
+})
+
+test('runTool says so when a tool prints something else', async () => {
+	const root = await stubTool('print("hello")\n')
+	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'tool.py did not answer JSON' })
+})
+
+test('runTool gives up after its timeout', async () => {
+	const root = await stubTool('import time\ntime.sleep(30)\n')
+	assert.deepEqual(await runTool(root, 'tool.py', [], { timeoutMs: 1000 }), { error: 'timed out after 1 s' })
+})

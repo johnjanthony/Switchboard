@@ -1,0 +1,109 @@
+// cerebro, as the bridge uses it: where its clone is, the findings pane's own list functions, and its command-line tools.
+
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { access, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+
+import { build } from 'esbuild'
+
+const REVIEW = 'hooks/mods/review'
+
+/** What the bridge calls in cerebro, by module of hooks/mods/review: the whole surface a cerebro change can break. */
+export const EXPORTS = {
+	'queue-join': ['joinQueue', 'splitSections', 'withBotStanding', 'writeBacks'],
+	queue: ['queueRows', 'groupRows', 'queueAction', 'findingsShown', 'claimedHidden'],
+	'my-work': ['myWorkRows', 'groupMyWork', 'rowMove', 'ticketMove', 'memberTitle', 'needsPersonKeys', 'teammatesAtWork'],
+	'round-state': ['rowRounds', 'roundKeyOf', 'openRoundKeys', 'roundKept', 'myWorkKey'],
+	dispatch: ['noteBeats', 'liveThere'],
+	resolvable: ['mergeAgrees', 'resolveKey'],
+	notify: ['actionable', 'entered', 'notificationBody'],
+	'session-arg': ['sessionRef'],
+	tickets: ['ownTickets', 'readEntry', 'openPrs'],
+}
+
+/** cerebro's clone: the override, else where Claude Code's marketplace list says it is. `read` returns a file's text. */
+export function cerebroRoot(env, read) {
+	if (env.SWITCHBOARD_CEREBRO_ROOT) return env.SWITCHBOARD_CEREBRO_ROOT
+	const list = join(env.USERPROFILE ?? env.HOME ?? '', '.claude', 'plugins', 'known_marketplaces.json')
+	let root
+	try {
+		root = JSON.parse(read(list)).rpg?.installLocation
+	} catch { /* said below */ }
+	if (typeof root === 'string' && root !== '') return root
+	throw new Error(`cerebro was not found: ${list} names no rpg marketplace, and SWITCHBOARD_CEREBRO_ROOT is not set`)
+}
+
+/** Changes whenever any of the pane's source files does, a branch switch included. */
+export async function fingerprint(root) {
+	const folder = join(root, REVIEW)
+	const names = (await readdir(folder)).filter(n => /\.tsx?$/.test(n)).sort()
+	const hash = createHash('sha256')
+	for (const name of names) hash.update(`${name}\0`).update(await readFile(join(folder, name))).update('\0')
+	return hash.digest('hex').slice(0, 16)
+}
+
+/** The pane's functions, bundled once per fingerprint into `cacheDir`. Rejects with one line when they cannot be loaded. */
+export async function loadRules(root, cacheDir) {
+	const print = await fingerprint(root)
+	const file = join(cacheDir, `cerebro-${print}.mjs`)
+	const bundled = await access(file).then(() => true, () => false)
+	if (!bundled) {
+		const lines = Object.entries(EXPORTS).map(([module, names]) => `export { ${names.join(', ')} } from './${REVIEW}/${module}'`)
+		let result
+		try {
+			result = await build({
+				stdin: { contents: lines.join('\n'), resolveDir: root, loader: 'ts' },
+				bundle: true, format: 'esm', platform: 'node', write: false, logLevel: 'silent',
+			})
+		} catch (err) {
+			throw new Error(err.errors?.[0]?.text ?? String(err.message).split('\n')[0])
+		}
+		await mkdir(cacheDir, { recursive: true })
+		// Renamed into place, so a bridge killed here leaves no half-written bundle to load for ever.
+		await writeFile(`${file}.tmp`, result.outputFiles[0].contents)
+		await rename(`${file}.tmp`, file)
+		const old = (await readdir(cacheDir)).filter(n => /^cerebro-.*\.mjs$/.test(n) && join(cacheDir, n) !== file)
+		for (const name of old) await rm(join(cacheDir, name), { force: true })
+	}
+	const rules = await import(pathToFileURL(file).href)
+	const missing = Object.values(EXPORTS).flat().filter(name => typeof rules[name] !== 'function')
+	if (missing.length > 0) throw new Error(`cerebro no longer has ${missing.join(', ')}`)
+	return { rules, fingerprint: print }
+}
+
+/** Runs one of cerebro's tools and answers its JSON, or why there is none. Never rejects. */
+export function runTool(root, tool, args, { timeoutMs = 60_000 } = {}) {
+	return new Promise(resolve => {
+		const child = spawn('python', [join(root, 'tools', tool), ...args], {
+			windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+		})
+		const out = []
+		const err = []
+		let late = false
+		const timer = setTimeout(() => {
+			late = true
+			child.kill()
+		}, timeoutMs)
+		child.stdout.on('data', d => out.push(d))
+		child.stderr.on('data', d => err.push(d))
+		child.on('error', e => {
+			clearTimeout(timer)
+			resolve({ error: e.message })
+		})
+		child.on('close', code => {
+			clearTimeout(timer)
+			if (late) return resolve({ error: `timed out after ${timeoutMs / 1000} s` })
+			if (code !== 0) {
+				const lines = Buffer.concat(err).toString('utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
+				return resolve({ error: lines.at(-1) ?? `${tool} exited ${code}` })
+			}
+			try {
+				resolve({ json: JSON.parse(Buffer.concat(out).toString('utf8')) })
+			} catch {
+				resolve({ error: `${tool} did not answer JSON` })
+			}
+		})
+	})
+}

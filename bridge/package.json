@@ -1,0 +1,8 @@
+{
+	"name": "switchboard-pr-bridge",
+	"private": true,
+	"type": "module",
+	"description": "Reads cerebro's pull request lists for the Switchboard phone app",
+	"scripts": { "test": "node --test" },
+	"dependencies": { "esbuild": "0.25.12" }
+}
