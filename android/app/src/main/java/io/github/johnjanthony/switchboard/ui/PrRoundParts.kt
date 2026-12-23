@@ -66,9 +66,15 @@ class PrAsk(
 	fun ask(place: String, action: String, args: JSONObject): Boolean = send(at(place), action, args.put("key", key), phase)
 }
 
-/** What became of the last thing asked at [place]: nothing while there is nothing to say. [failures]: whether to say those. */
+/**
+ * What became of the last thing asked at [place]: nothing while there is nothing to say. [failures]: whether to say those;
+ * [unknown]: what to say when no answer came.
+ */
 @Composable
-fun PrOutcome(ask: PrAsk, place: String, modifier: Modifier = Modifier, failures: Boolean = true) {
+fun PrOutcome(
+	ask: PrAsk, place: String, modifier: Modifier = Modifier, failures: Boolean = true,
+	unknown: String = "No answer from your PC. Look at the round before pressing again.",
+) {
 	val state = ask.state(place)
 	if (!failures && (state == PrPress.Unknown || state is PrPress.Ended && state.state != "done")) return
 	LaunchedEffect(state) {
@@ -80,7 +86,7 @@ fun PrOutcome(ask: PrAsk, place: String, modifier: Modifier = Modifier, failures
 	val (text, color) = when (state) {
 		PrPress.Idle -> return
 		PrPress.Sending -> "Sending..." to MaterialTheme.colorScheme.onSurfaceVariant
-		PrPress.Unknown -> "No answer from your PC. Look at the round before pressing again." to Amber
+		PrPress.Unknown -> unknown to Amber
 		is PrPress.Ended -> state.text to if (state.state == "done") MaterialTheme.colorScheme.secondary else Amber
 	}
 	Text(text, style = MaterialTheme.typography.bodySmall, color = color, modifier = modifier)

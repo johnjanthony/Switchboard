@@ -56,6 +56,7 @@ import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
 import io.github.johnjanthony.switchboard.pickerTargets
 import io.github.johnjanthony.switchboard.shared.GoogleAuthHelper
 import android.widget.Toast
+import io.github.johnjanthony.switchboard.ui.UsageScreen
 import io.github.johnjanthony.switchboard.ui.AdminNotificationsScreen
 import io.github.johnjanthony.switchboard.ui.BulkRespondDialog
 import io.github.johnjanthony.switchboard.ui.CombineDialog
@@ -158,6 +159,8 @@ private fun SwitchboardNavHost(
 	val prInbox by viewModel.prInbox.collectAsState()
 	val prRound by viewModel.prRound.collectAsState()
 	val prSent by viewModel.prSent.collectAsState()
+	val autoPage by viewModel.autoPage.collectAsState()
+	val cushionDrafts by viewModel.cushionDrafts.values.collectAsState()
 	val registrySessions by viewModel.registrySessions.collectAsState()
 	val sessionAcks by viewModel.sessionAcks.collectAsState()
 	var showHidden by remember { mutableStateOf(false) }
@@ -267,6 +270,7 @@ private fun SwitchboardNavHost(
 				onEndClick = { convId -> viewModel.endConversation(convId) },
 				rings = widgetRings,
 				quota = widgetQuota,
+				onUsageClick = { navController.navigate("usage") { launchSingleTop = true } },
 				claudeStatus = widgetStatus,
 				serverSeenAt = serverSeenAt,
 				onCheckStatus = { viewModel.requestStatusCheckAll() },
@@ -393,8 +397,29 @@ private fun SwitchboardNavHost(
 				sent = prSent,
 				onRefresh = { viewModel.requestPrRefresh() },
 				onOpenRound = { navController.navigate("pr_round/$it") { launchSingleTop = true } },
+				onUsage = { navController.navigate("usage") { launchSingleTop = true } },
 				onAsk = viewModel::sendPrCommand,
 				onForget = viewModel::clearPrSent,
+				onBack = { navController.popBackStack() },
+			)
+		}
+		composable("usage") { entry ->
+			DisposableEffect(entry) {
+				viewModel.watchAuto(entry)
+				onDispose { viewModel.releaseAuto(entry) }
+			}
+			UsageScreen(
+				quota = widgetQuota,
+				page = autoPage,
+				bridgeAlive = prInbox.bridgeAlive,
+				connected = firebaseConnected,
+				serverSeenAt = serverSeenAt,
+				sent = prSent,
+				drafts = cushionDrafts,
+				onRefresh = viewModel::requestAutoRefresh,
+				onAsk = viewModel::sendPrCommand,
+				onForget = viewModel::clearPrSent,
+				onStep = viewModel.cushionDrafts::tap,
 				onBack = { navController.popBackStack() },
 			)
 		}

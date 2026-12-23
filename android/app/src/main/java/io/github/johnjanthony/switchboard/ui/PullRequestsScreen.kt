@@ -66,7 +66,7 @@ private const val REFRESH_GIVES_UP_MS = 30_000L
 @Composable
 fun PullRequestsScreen(
 	state: PrInboxState, serverSeenAt: String?, sent: Map<String, PrSent>, onRefresh: () -> Unit, onOpenRound: (key: String) -> Unit,
-	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onBack: () -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onUsage: () -> Unit, onBack: () -> Unit,
 ) {
 	// Ages and the "these lists are old" line move with the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -112,6 +112,7 @@ fun PullRequestsScreen(
 						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
 					}
 				},
+				actions = { TextButton(onClick = onUsage) { Text("Usage") } },
 			)
 		},
 	) { padding ->

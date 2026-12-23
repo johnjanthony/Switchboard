@@ -87,8 +87,10 @@ internal fun JSONArray.objects(): List<JSONObject> = List(length()) { getJSONObj
 internal fun JSONObject.text(name: String): String? = if (isNull(name)) null else getString(name).ifEmpty { null }
 
 /** "2:32 PM", led by the date when it is not today's; null when there is no time. */
-private fun clock(iso: String?, nowMs: Long, zone: ZoneId): String? {
-	val at = Instant.ofEpochMilli(parseIsoMs(iso) ?: return null).atZone(zone)
+internal fun clock(iso: String?, nowMs: Long, zone: ZoneId): String? = parseIsoMs(iso)?.let { clockAt(it, nowMs, zone) }
+
+internal fun clockAt(atMs: Long, nowMs: Long, zone: ZoneId): String {
+	val at = Instant.ofEpochMilli(atMs).atZone(zone)
 	val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate() == at.toLocalDate()
 	return DateTimeFormatter.ofPattern(if (today) "h:mm a" else "MMM d, h:mm a", Locale.US).format(at)
 }

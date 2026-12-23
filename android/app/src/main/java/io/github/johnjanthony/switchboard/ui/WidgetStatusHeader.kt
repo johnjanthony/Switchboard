@@ -37,7 +37,7 @@ private val CtxRed = Color(0xFFE05555)
 
 /**
  * Compact global header for the session list: 5h / 7d graphical quota indicators mirroring
- * Watchtower. Clicking the status line opens a detail popup with textual data.
+ * Watchtower. A tap opens the usage page.
  */
 @Composable
 fun WidgetStatusHeader(

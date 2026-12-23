@@ -11,6 +11,7 @@ import android.os.Looper
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
 import androidx.core.content.FileProvider
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.ChildEventListener
@@ -135,6 +136,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	private var prRoundListener: ValueEventListener? = null
 	private val prRoundWatch = PrRoundWatch()
 	private val prResultListeners = mutableMapOf<String, () -> Unit>()
+
+	private val _autoPage = MutableStateFlow<AutoPage?>(null)
+	/** The usage page's auto mode and team, mirrored from pr_auto while that page is open. */
+	val autoPage: StateFlow<AutoPage?> = _autoPage.asStateFlow()
+	private var autoListener: ValueEventListener? = null
+	private val autoWatch = PrRoundWatch()
+
+	/** The usage limits John is moving; a change goes out though he leaves the page at once. */
+	val cushionDrafts = CushionDrafts(viewModelScope, 1_000L) { place, set, window, cushion ->
+		sendPrCommand(place, "auto_limit", org.json.JSONObject().put("set", set).put("window", window).put("cushion", cushion), null)
+	}
 
 	private val _prSent = MutableStateFlow<Map<String, PrSent>>(emptyMap())
 	/** The last thing asked in each place of the triage screens, by the name the place gives itself. */
@@ -1066,6 +1078,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 			override fun onDataChange(snapshot: DataSnapshot) {
 				val state = snapshot.child("state").value as? String ?: return
 				result.removeEventListener(this)
+				cushionDrafts.settled(place)
 				// A later press in the same place shows its own outcome.
 				if (_prSent.value[place]?.sentAtMs == sent.sentAtMs) {
 					_prSent.value += place to sent.copy(result = PrResult(state, snapshot.child("text").value as? String ?: ""))
@@ -1084,6 +1097,35 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	/** Forget what was last asked in a place, once its outcome has been read. */
 	fun clearPrSent(place: String) {
 		_prSent.value -= place
+	}
+
+	/** Listen to the usage page for the screen [owner], and ask the PR bridge to read it now. */
+	fun watchAuto(owner: Any) {
+		if (!autoWatch.claim(owner, "usage")) return
+		val listener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) {
+				_autoPage.value = parseAutoPage(snapshot.child("body").value as? String)
+			}
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "pr_auto listener cancelled: $error")
+			}
+		}
+		autoListener = listener
+		database.getReference("pr_auto").addValueEventListener(listener)
+		requestAutoRefresh()
+	}
+
+	/** Stop listening when the screen [owner] goes away; one that opened since keeps the page. */
+	fun releaseAuto(owner: Any) {
+		if (!autoWatch.release(owner)) return
+		autoListener?.let { database.getReference("pr_auto").removeEventListener(it) }
+		autoListener = null
+	}
+
+	/** Ask the PR bridge to read the usage page's data now; nothing while offline, since the page is read every few minutes anyway. */
+	fun requestAutoRefresh() {
+		if (!_firebaseConnected.value) return
+		writeReporting(database.getReference("pr_commands").push(), mapOf("action" to "auto_refresh", "issued_at" to nowIso()), "refresh usage")
 	}
 
 	/** Ask the PR bridge to read the pull request lists now. */

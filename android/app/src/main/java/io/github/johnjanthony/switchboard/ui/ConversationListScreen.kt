@@ -72,6 +72,7 @@ fun ConversationListScreen(
 	onEndClick: (conversationId: String) -> Unit = {},
 	rings: Map<String, WidgetRing> = emptyMap(),
 	quota: WidgetQuota? = null,
+	onUsageClick: () -> Unit = {},
 	claudeStatus: WidgetStatus? = null,
 	serverSeenAt: String? = null,
 	onCheckStatus: () -> Unit = {},
@@ -80,7 +81,6 @@ fun ConversationListScreen(
 	onRetrySignIn: () -> Unit = {},
 ) {
 	var menuExpanded by remember { mutableStateOf(false) }
-	var showQuotaPopup by remember { mutableStateOf(false) }
 
 	// With the server down no new heartbeat arrives to recompose this screen, so the stale pill
 	// and the header's greyed bars would never appear. Wake once, at the moment the latest
@@ -160,7 +160,7 @@ fun ConversationListScreen(
 			quota = quota,
 			serverSeenAt = serverSeenAt,
 			nowMs = nowMs,
-			onClick = { if (quota != null) showQuotaPopup = true }
+			onClick = onUsageClick,
 		)
 		val hasContent = rows.isNotEmpty() || hiddenRows.isNotEmpty() || adminRow != null
 		when (io.github.johnjanthony.switchboard.emptyStateFor(hasContent, authState)) {
@@ -249,7 +249,4 @@ fun ConversationListScreen(
 		}
 	}
 
-	if (showQuotaPopup && quota != null) {
-		QuotaDetailDialog(quota = quota, onDismiss = { showQuotaPopup = false })
-	}
 }
