@@ -263,3 +263,23 @@ def test_conversation_idle_end_days_defaults_to_14_and_zero_disables(monkeypatch
 	assert load_config(dotenv_path=tmp_path / "no.env").conversation_idle_end_days == 14
 	monkeypatch.setenv("SWITCHBOARD_CONVERSATION_IDLE_END_DAYS", "0")
 	assert load_config(dotenv_path=tmp_path / "no.env").conversation_idle_end_days == 0
+
+
+def test_document_roots_default_to_none(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	monkeypatch.delenv("SWITCHBOARD_DOCUMENT_ROOTS", raising=False)
+	assert load_config(dotenv_path=tmp_path / "nope.env").document_roots == ()
+
+
+def test_document_roots_split_on_semicolons(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	a, b = tmp_path / "a", tmp_path / "b"
+	monkeypatch.setenv("SWITCHBOARD_DOCUMENT_ROOTS", f"{a}; {b};")
+	assert load_config(dotenv_path=tmp_path / "nope.env").document_roots == (a, b)
+
+
+def test_document_roots_refuse_a_relative_path(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	monkeypatch.setenv("SWITCHBOARD_DOCUMENT_ROOTS", "scratch")
+	with pytest.raises(ConfigError, match="SWITCHBOARD_DOCUMENT_ROOTS"):
+		load_config(dotenv_path=tmp_path / "nope.env")

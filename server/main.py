@@ -1222,6 +1222,10 @@ async def _run(config: Config) -> None:
 	# non-fatal by design (see server/rules_audit.py).
 	await audit_rtdb_rules(backend, logger)
 
+	for root in config.document_roots:
+		if not root.is_dir():
+			await logger.surface_error(f"document_root_missing: {root}")
+
 	limiter = RateLimiter(config.rate_limit)
 	route_limiter = RateLimiter(config.route_rate_limit)
 	stop = ServiceStop()

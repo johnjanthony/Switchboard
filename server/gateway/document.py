@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import asyncio
 import mimetypes
+from collections.abc import Iterable
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlparse, unquote
 
@@ -33,8 +34,18 @@ async def _sha256_hex(path: Path) -> str:
 		return h.hexdigest()
 	return await asyncio.to_thread(_do_sha256)
 
-def _validate_path(path_str: str, cwd: Path | None = None) -> Path:
-	"""Return the resolved Path if safe; raise ValueError otherwise."""
+def _repo_root(cwd: Path) -> Path:
+	"""The nearest folder at or above cwd that holds a .git (a folder, or a
+	worktree's file); cwd itself outside a repo."""
+	for folder in (cwd, *cwd.parents):
+		if (folder / ".git").exists():
+			return folder
+	return cwd
+
+
+def _validate_path(path_str: str, cwd: Path | None = None, roots: Iterable[Path] = ()) -> Path:
+	"""Return the resolved Path if safe; raise ValueError otherwise. `roots` are
+	the folders allowed besides the cwd's repo (SWITCHBOARD_DOCUMENT_ROOTS)."""
 	p = Path(path_str)
 	_cwd = (cwd or Path.cwd()).resolve()
 	if p.is_absolute():
@@ -42,13 +53,15 @@ def _validate_path(path_str: str, cwd: Path | None = None) -> Path:
 	else:
 		resolved = (_cwd / p).resolve()
 	# Containment is enforced for every input, absolute or relative: an absolute
-	# path is only accepted if it still resolves to somewhere inside the project.
-	# (Previously absolute paths skipped this check entirely, letting an agent
-	# read any file on the machine.)
-	try:
-		resolved.relative_to(_cwd)
-	except ValueError:
-		raise ValueError(f"Path escapes project directory: {path_str}")
+	# path is only accepted if it still resolves to somewhere inside the repo or
+	# a scratch folder. (Previously absolute paths skipped this check entirely,
+	# letting an agent read any file on the machine.)
+	allowed = (_repo_root(_cwd), *(root.resolve() for root in roots))
+	if not any(resolved.is_relative_to(root) for root in allowed):
+		raise ValueError(
+			f"Outside this session's repo and the scratch folders: {path_str}. "
+			"Copy the file into one of them and send that."
+		)
 
 	if not resolved.exists():
 		raise ValueError(f"File not found: {path_str}")
@@ -83,7 +96,7 @@ def _check_name(name: str) -> None:
 def _validate_content(content_path: str | None, content_base64: str) -> tuple[str, bytes]:
 	"""Return (file name, bytes) for a file the switchboard mod read inside the
 	session; raise ValueError otherwise. The mod has already held the path to
-	the session's cwd, which this server cannot see (a WSL path)."""
+	the allowed folders, which this server cannot see (a WSL path)."""
 	if not content_path:
 		raise ValueError("content_base64 needs content_path")
 	name = PurePosixPath(content_path).name

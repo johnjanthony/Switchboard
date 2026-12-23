@@ -596,7 +596,8 @@ def build_tool_handlers(
 		try:
 			if content_base64 is None:
 				# Path validation: resolve against the agent's actual filesystem cwd.
-				resolved = _validate_path(path, cwd=_cwd_path if _cwd_path is not None else Path(cwd))
+				_cwd = _cwd_path if _cwd_path is not None else Path(cwd)
+				resolved = _validate_path(path, cwd=_cwd, roots=config.document_roots)
 				name, source = resolved.name, str(resolved)
 			else:
 				# The mod resolved and read the file inside the session (a WSL

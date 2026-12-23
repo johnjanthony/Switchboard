@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -49,7 +51,7 @@ def test_validate_path_rejects_absolute_path_outside_cwd(tmp_path):
 	# readable file on the machine could be exfiltrated via send_document_human.
 	outside = tmp_path.parent / "outside.txt"
 	outside.write_text("not yours")
-	with pytest.raises(ValueError, match="escapes"):
+	with pytest.raises(ValueError, match="Outside this session's repo"):
 		_validate_path(str(outside), cwd=tmp_path)
 
 
@@ -63,8 +65,94 @@ def test_validate_path_rejects_absolute_path_denylist(tmp_path):
 def test_validate_path_rejects_parent_traversal(tmp_path):
 	sibling = tmp_path.parent / "secret.txt"
 	sibling.write_text("top secret")
-	with pytest.raises(ValueError, match="escapes"):
+	with pytest.raises(ValueError, match="Outside this session's repo"):
 		_validate_path("../secret.txt", cwd=tmp_path)
+
+
+def _repo(tmp_path, git="dir"):
+	repo = tmp_path / "repo"
+	(repo / "tools" / "x").mkdir(parents=True)
+	if git == "dir":
+		(repo / ".git").mkdir()
+	else:
+		(repo / ".git").write_text("gitdir: elsewhere")
+	(repo / "docs").mkdir()
+	(repo / "docs" / "plan.md").write_text("plan")
+	return repo
+
+
+@pytest.mark.parametrize("git", ["dir", "worktree file"])
+def test_validate_path_accepts_a_file_elsewhere_in_the_repo(tmp_path, git):
+	repo = _repo(tmp_path, git)
+	plan = repo / "docs" / "plan.md"
+	assert _validate_path("../../docs/plan.md", cwd=repo / "tools" / "x") == plan.resolve()
+	assert _validate_path(str(plan), cwd=repo / "tools" / "x") == plan.resolve()
+
+
+def test_validate_path_stops_at_the_nearest_repo(tmp_path):
+	outer = _repo(tmp_path)
+	inner = outer / "tools" / "x"
+	(inner / ".git").mkdir()
+	with pytest.raises(ValueError, match="Outside this session's repo"):
+		_validate_path("../../docs/plan.md", cwd=inner)
+
+
+def test_validate_path_accepts_a_scratch_file(tmp_path):
+	repo = _repo(tmp_path)
+	scratch = tmp_path / "scratch"
+	(scratch / "s" / "1").mkdir(parents=True)
+	note = scratch / "s" / "1" / "note.md"
+	note.write_text("note")
+	assert _validate_path(str(note), cwd=repo, roots=(scratch,)) == note.resolve()
+	with pytest.raises(ValueError, match="Copy the file into one of them"):
+		_validate_path(str(note), cwd=repo)
+
+
+def test_validate_path_holds_scratch_files_to_the_name_checks(tmp_path):
+	scratch = tmp_path / "scratch"
+	scratch.mkdir()
+	(scratch / "my-token.md").write_text("x")
+	with pytest.raises(ValueError, match="restricted pattern"):
+		_validate_path(str(scratch / "my-token.md"), cwd=_repo(tmp_path), roots=(scratch,))
+
+
+def test_validate_path_rejects_a_sibling_whose_name_starts_like_a_root(tmp_path):
+	scratch = tmp_path / "scratch"
+	scratch.mkdir()
+	other = tmp_path / "scratch2"
+	other.mkdir()
+	(other / "note.md").write_text("x")
+	with pytest.raises(ValueError, match="Outside this session's repo"):
+		_validate_path(str(other / "note.md"), cwd=_repo(tmp_path), roots=(scratch,))
+
+
+def test_validate_path_rejects_a_link_that_leads_out_of_a_scratch_folder(tmp_path):
+	scratch = tmp_path / "scratch"
+	scratch.mkdir()
+	private = tmp_path / "private"
+	private.mkdir()
+	(private / "note.md").write_text("x")
+	link = scratch / "link"
+	if os.name == "nt":
+		import _winapi
+		_winapi.CreateJunction(str(private), str(link))
+	else:
+		link.symlink_to(private, target_is_directory=True)
+	with pytest.raises(ValueError, match="Outside this session's repo"):
+		_validate_path(str(link / "note.md"), cwd=_repo(tmp_path), roots=(scratch,))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="8.3 names are a Windows form")
+def test_validate_path_accepts_the_short_windows_form(tmp_path):
+	import ctypes
+	scratch = tmp_path / "a long scratch folder"
+	scratch.mkdir()
+	(scratch / "note.md").write_text("x")
+	buf = ctypes.create_unicode_buffer(1024)
+	ctypes.windll.kernel32.GetShortPathNameW(str(scratch), buf, 1024)
+	if "~" not in buf.value:
+		pytest.skip("this volume makes no short names")
+	assert _validate_path(buf.value + r"\note.md", cwd=_repo(tmp_path), roots=(scratch,)) == (scratch / "note.md").resolve()
 
 
 def test_validate_path_rejects_nonexistent_file(tmp_path):
@@ -503,3 +591,19 @@ def test_mod_size_cap_matches_the_server():
 	for factor in match.group(1).split("*"):
 		value *= int(factor)
 	assert value == _MAX_DOCUMENT_BYTES
+
+
+@pytest.mark.asyncio
+async def test_send_document_human_accepts_a_configured_scratch_folder(cfg, logger, tmp_path):
+	scratch = tmp_path / "scratch"
+	scratch.mkdir()
+	(scratch / "note.md").write_text("x")
+	cwd = tmp_path / "project"
+	cwd.mkdir()
+	backend = RecordingBackend()
+	handlers = build_tool_handlers(replace(cfg, document_roots=(scratch,)), Registry(), backend, logger)
+	result = await handlers.send_document_human(
+		str(scratch / "note.md"), "Claude", cli_session_id="s-doc-scratch-001", cwd=str(cwd),
+	)
+	assert result == "ok"
+	assert Path(backend.sent_documents[0][2]) == (scratch / "note.md").resolve()

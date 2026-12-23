@@ -71,6 +71,7 @@ Switchboard reads its configuration from OS env vars. A `.env` file is loaded as
 | `FIREBASE_SERVICE_ACCOUNT_JSON` | Yes | | Absolute path to your Firebase service account key JSON file. |
 | `FIREBASE_STORAGE_BUCKET` | No | | Hostname of your Firebase Storage bucket. |
 | **Spawn** | | | |
+| `SWITCHBOARD_DOCUMENT_ROOTS` | No | | Scratch folders `send_document_human` may send from besides the session's git repo: absolute paths separated by `;` (in WSL, export it with Linux paths separated by `:`). |
 | `SWITCHBOARD_WINDOWS_SPAWN_ROOT` | For spawn | | Windows root containing your project folders (e.g. `C:\Work`). Alias: `SWITCHBOARD_SPAWN_ROOT`. |
 | `SWITCHBOARD_WSL_SPAWN_ROOT_SEGMENT` | No | `work` | Segment appended to the resolved WSL home to locate the workspace root (e.g. `/home/john/work`). |
 | `SWITCHBOARD_WSL_HOME` | No | (auto-detected) | Override for the resolved WSL home path; escape hatch for the NSSM Session 0 case where the `wsl.exe -e bash` probe fails. |

@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { absolutePosix, isInside, READ_RANGE_BYTES, readRanges, readsInSession } from '../document'
+import { absolutePosix, documentRoots, isInside, outsideText, READ_RANGE_BYTES, readRanges, readsInSession } from '../document'
 import { world } from './harness'
 
 // In a WSL session the switchboard server (LocalSystem on Windows) cannot open
@@ -43,7 +43,7 @@ test('a path that climbs out of the cwd is refused before anything is read', asy
 	w.folders = [CWD]
 	w.files['/home/janthony/work/secret.md'] = 'not for the phone\n'
 	const ran = await $.tool.call({ tool: TOOL, path: '../secret.md', sender: 'Claude' })
-	expect(ran.deny).toBe('ERROR: Path escapes project directory: ../secret.md')
+	expect(ran.deny).toBe(outsideText('../secret.md'))
 	expect(w.toolInputs).toHaveLength(0)
 	expect(w.reads).toHaveLength(0)
 })
@@ -55,7 +55,7 @@ test('a link inside the cwd that leads out of it is refused', async ($, on) => {
 	w.files['/home/janthony/.ssh/notes.md'] = 'not for the phone\n'
 	w.links[`${CWD}/notes.md`] = '/home/janthony/.ssh/notes.md'
 	const ran = await $.tool.call({ tool: TOOL, path: 'notes.md', sender: 'Claude' })
-	expect(ran.deny).toBe('ERROR: Path escapes project directory: notes.md')
+	expect(ran.deny).toBe(outsideText('notes.md'))
 	expect(w.toolInputs).toHaveLength(0)
 })
 
@@ -153,4 +153,69 @@ test('read ranges cover a file exactly, each a multiple of 3 bytes but the last'
 	expect(readRanges(10)).toEqual([{ offset: 0, length: 10 }])
 	expect(readRanges(READ_RANGE_BYTES + 1)).toEqual([{ offset: 0, length: READ_RANGE_BYTES }, { offset: READ_RANGE_BYTES, length: 1 }])
 	expect(READ_RANGE_BYTES % 3).toBe(0)
+})
+
+const SCRATCH = '/tmp/claude-1000'
+const withRoots = { ...WSL, SWITCHBOARD_DOCUMENT_ROOTS: `${SCRATCH}:/home/janthony/work/Claude-Scratch` }
+
+for (const git of ['folder', 'worktree file'] as const) {
+	test(`a file elsewhere in the repo is sent (.git ${git})`, async ($, on) => {
+		const w = world(on, WSL)
+		w.cwd = `${CWD}/tools/x`
+		w.folders = [w.cwd]
+		if (git === 'folder') w.folders.push(`${CWD}/.git`)
+		else w.files[`${CWD}/.git`] = 'gitdir: elsewhere'
+		w.files[`${CWD}/docs/plan.md`] = 'plan'
+		const ran = await $.tool.call({ tool: TOOL, path: '../../docs/plan.md', sender: 'Claude' })
+		expect(ran.deny).toBeUndefined()
+		expect(w.toolInputs[0]).toMatchObject({ content_path: `${CWD}/docs/plan.md` })
+	})
+}
+
+test('the nearest repo is the limit', async ($, on) => {
+	const w = world(on, WSL)
+	w.cwd = `${CWD}/tools/x`
+	w.folders = [w.cwd, `${w.cwd}/.git`, `${CWD}/.git`]
+	w.files[`${CWD}/docs/plan.md`] = 'plan'
+	const ran = await $.tool.call({ tool: TOOL, path: '../../docs/plan.md', sender: 'Claude' })
+	expect(ran.deny).toBe(outsideText('../../docs/plan.md'))
+})
+
+test('a file in a listed scratch folder is sent, one beside it is not', async ($, on) => {
+	const w = world(on, withRoots)
+	w.cwd = CWD
+	w.folders = [CWD, SCRATCH]
+	w.files[`${SCRATCH}/s/note.md`] = 'note'
+	w.files['/tmp/claude-10001/note.md'] = 'note'
+	const ran = await $.tool.call({ tool: TOOL, path: `${SCRATCH}/s/note.md`, sender: 'Claude' })
+	expect(ran.deny).toBeUndefined()
+	expect(w.toolInputs[0]).toMatchObject({ content_path: `${SCRATCH}/s/note.md` })
+	const beside = await $.tool.call({ tool: TOOL, path: '/tmp/claude-10001/note.md', sender: 'Claude' })
+	expect(beside.deny).toBe(outsideText('/tmp/claude-10001/note.md'))
+})
+
+test('a link that leads out of a scratch folder is refused', async ($, on) => {
+	const w = world(on, withRoots)
+	w.cwd = CWD
+	w.folders = [CWD, SCRATCH]
+	w.files['/home/janthony/private.md'] = 'x'
+	w.links[`${SCRATCH}/note.md`] = '/home/janthony/private.md'
+	const ran = await $.tool.call({ tool: TOOL, path: `${SCRATCH}/note.md`, sender: 'Claude' })
+	expect(ran.deny).toBe(outsideText(`${SCRATCH}/note.md`))
+	expect(w.reads).toHaveLength(0)
+})
+
+test('a missing file is called missing only inside the allowed folders', async ($, on) => {
+	const w = world(on, withRoots)
+	w.cwd = CWD
+	w.folders = [CWD, SCRATCH]
+	const scratch = await $.tool.call({ tool: TOOL, path: `${SCRATCH}/gone.md`, sender: 'Claude' })
+	expect(scratch.deny).toBe(`ERROR: File not found: ${SCRATCH}/gone.md`)
+	const outside = await $.tool.call({ tool: TOOL, path: '/etc/gone.md', sender: 'Claude' })
+	expect(outside.deny).toBe(outsideText('/etc/gone.md'))
+})
+
+test('the scratch setting splits on colons and drops what is not absolute', () => {
+	expect(documentRoots(undefined)).toEqual([])
+	expect(documentRoots('/tmp/a/: rel :/b/../c:')).toEqual(['/tmp/a', '/c'])
 })

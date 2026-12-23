@@ -86,6 +86,17 @@ class Config:
 	# Days a rotated NSSM console log survives before the sweep deletes it; 0 disables.
 	# Env: SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS, default 30.
 	console_log_retention_days: int = 30
+	# Folders send_document_human may send from besides the session's repo.
+	# Env: SWITCHBOARD_DOCUMENT_ROOTS, absolute paths separated by ";".
+	document_roots: tuple[Path, ...] = ()
+
+
+def _parse_document_roots(raw: str) -> tuple[Path, ...]:
+	roots = tuple(Path(part.strip()) for part in raw.split(";") if part.strip())
+	for root in roots:
+		if not root.is_absolute():
+			raise ConfigError(f"SWITCHBOARD_DOCUMENT_ROOTS needs absolute paths separated by ';', got: {root}")
+	return roots
 
 
 def load_config(dotenv_path: str | Path | None = None) -> Config:
@@ -125,6 +136,7 @@ def load_config(dotenv_path: str | Path | None = None) -> Config:
 		conversation_idle_end_days=int(os.environ.get("SWITCHBOARD_CONVERSATION_IDLE_END_DAYS", "14")),
 		admin_notification_retention_hours=int(os.environ.get("SWITCHBOARD_ADMIN_NOTIFICATION_RETENTION_HOURS", "168")),
 		console_log_retention_days=int(os.environ.get("SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS", "30")),
+		document_roots=_parse_document_roots(os.environ.get("SWITCHBOARD_DOCUMENT_ROOTS", "")),
 	)
 	require_token_for_nonloopback(cfg.host, cfg.auth_token)
 	return cfg

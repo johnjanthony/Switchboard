@@ -10,7 +10,7 @@ import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, parseInboxBody, requestHeaders } from './client'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
-import { absolutePosix, escapesText, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, readRanges, readsInSession, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
+import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
 import type { ModFile } from './fingerprint'
 import { fromBase64, modFingerprint } from './fingerprint'
 import type { Handoff } from './handoff'
@@ -759,21 +759,42 @@ async function answerIfAway($: EngineInterface, questions: readonly AskQuestion[
 // and the call carries its bytes; the server checks the name and size and
 // uploads them. Answers the fields to add to the call, or a refusal.
 
+// The folders a document may come from, links followed: the nearest one at or
+// above the cwd that holds a .git (else the cwd), and the listed scratch folders.
+async function documentFolders($: EngineInterface, cwd: string): Promise<string[]> {
+	const root = (await $.fs.stat(cwd, { resolve: true })).realPath
+	if (root === undefined) throw new Error(`${cwd} has no real path`)
+	let repo = root
+	for (const folder of selfAndParents(root)) {
+		const isRepo = await $.fs.stat(absolutePosix(folder, '.git')).then(() => true, () => false)
+		if (!isRepo) continue
+		repo = folder
+		break
+	}
+	const folders = [repo]
+	for (const listed of documentRoots(await $.env.get('SWITCHBOARD_DOCUMENT_ROOTS'))) {
+		const real = await $.fs.stat(listed, { resolve: true }).then(stat => stat.realPath, () => undefined)
+		if (real === undefined) $.ui.log(`switchboard: scratch folder ${listed} not found, so nothing is sent from it`, { to: 'debug' })
+		else folders.push(real)
+	}
+	return folders
+}
+
 async function documentFromSession($: EngineInterface, path: string, cwd: string): Promise<{ deny: string } | { fields: Record<string, string> }> {
 	const target = absolutePosix(cwd, path)
 	const root = absolutePosix(cwd, '.')
-	if (!isInside(root, target)) return { deny: escapesText(path) }
+	const folders = await documentFolders($, root)
 	let stat: FsStat
 	try {
 		stat = await $.fs.stat(target, { resolve: true })
 	} catch {
-		return { deny: notFoundText(path) }
+		// Only a path inside the allowed folders learns that nothing is there.
+		return { deny: [root, ...folders].some(folder => isInside(folder, target)) ? notFoundText(path) : outsideText(path) }
 	}
 	const real = stat.realPath
 	if (real === undefined) return { deny: notFoundText(path) }
-	// Held again where links lead, each side resolved the same way.
-	const realRoot = (await $.fs.stat(root, { resolve: true })).realPath
-	if (realRoot === undefined || !isInside(realRoot, real)) return { deny: escapesText(path) }
+	// Judged where links lead, each side resolved the same way.
+	if (!folders.some(folder => isInside(folder, real))) return { deny: outsideText(path) }
 	if (stat.kind !== 'file') return { deny: notFileText(path) }
 	if (stat.size > MAX_DOCUMENT_BYTES) return { deny: tooLargeText(stat.size) }
 	let base64 = ''
