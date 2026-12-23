@@ -417,18 +417,18 @@ async def dispatch_session_stop_commands(session_registry, backend, logger, supe
 
 
 async def dispatch_pr_commands(pr_inbox, backend, logger, supervisor):
-	"""Watch /pr_commands for what the phone's pull request screen asks of the
-	PR bridge.
+	"""Watch /pr_commands for what the phone's pull request and usage screens
+	ask of the PR bridge.
 
 	command shape: {"action", "args" (a JSON object as text), "issued_at"}, or
-	{"action": "refresh", "issued_at"}. It waits in memory for the bridge's next
+	{"action": "refresh" or "auto_refresh", "issued_at"}. It waits in memory for the bridge's next
 	poll; what cannot go there is said on the phone, under the entry's id."""
-	from server.pr_inbox import ACTIONS, tell_result
+	from server.pr_inbox import ACTIONS, REFRESHES, tell_result
 
 	async def _handle(cmd: dict, command_id: str):
 		action = cmd.get("action")
-		if action == "refresh":
-			pr_inbox.push_refresh()
+		if action in REFRESHES:
+			pr_inbox.push_refresh(action)
 			supervisor.record_success()
 			return
 		try:

@@ -681,6 +681,10 @@ class FirebaseBackend(
 		"""Publish the pull request lists as the PR bridge read them."""
 		await asyncio.to_thread(lambda: db.reference("pr_inbox").set(node))
 
+	async def write_pr_auto(self, node: dict) -> None:
+		"""Publish the auto mode's switches, limits and team for the phone's usage page."""
+		await asyncio.to_thread(lambda: db.reference("pr_auto").set(node))
+
 	async def write_pr_bridge_alive(self, alive: bool) -> None:
 		await asyncio.to_thread(lambda: db.reference("pr_inbox/bridge_alive").set(alive))
 

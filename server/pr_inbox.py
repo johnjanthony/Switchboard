@@ -25,9 +25,11 @@ BRIDGE_SILENT_SECONDS = 120.0
 MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 # A press made offline must not merge or post hours later.
 PRESS_TTL_SECONDS = 60.0
-_PRESSES = frozenset({"triage", "approve", "send", "resolve"})
-# Everything the phone may ask about a round (bridge/presses.js carries them out).
+_PRESSES = frozenset({"triage", "approve", "send", "resolve", "auto_switch", "auto_limit", "auto_resume"})
+# Everything the phone may ask about a round (bridge/presses.js carries it out) or change on its usage page (bridge/auto-write.js).
 ACTIONS = _PRESSES | {"rule", "answer", "recommended", "ask", "edit", "strike", "retry", "drop", "yes"}
+# What only asks for a fresh read: of the lists, and of the usage page alone.
+REFRESHES = ("refresh", "auto_refresh")
 RESULT_STATES = frozenset({"done", "refused", "failed"})
 _NO_BRIDGE = "The PR bridge on your PC is not running, so nothing was done."
 # How many ids to remember of what was pushed, and of commands handed out.
@@ -48,7 +50,7 @@ class PrInbox:
 		self._clock = clock
 		self._started = clock()
 		self._last_poll: float | None = None
-		self._refresh = False
+		self._refreshes: set[str] = set()
 		self._commit: str | None = None
 		self._mirrored_alive: bool | None = None
 		self._heard: str | None = None
@@ -59,6 +61,8 @@ class PrInbox:
 		# Each round's body as last written, by node; None until this process
 		# has learned what the last one left there.
 		self._rounds: dict[str, str] | None = None
+		# The usage page as last written.
+		self._auto: str | None = None
 		self.rounds_lock = asyncio.Lock()
 
 	def touch(self) -> None:
@@ -68,8 +72,8 @@ class PrInbox:
 		since = self._started if self._last_poll is None else self._last_poll
 		return self._clock() - since <= BRIDGE_SILENT_SECONDS
 
-	def push_refresh(self) -> None:
-		self._refresh = True
+	def push_refresh(self, action: str = "refresh") -> None:
+		self._refreshes.add(action)
 
 	def refusal(self, action: str, issued_at) -> str | None:
 		"""Why a command must not be carried out now, or None. A press whose
@@ -97,11 +101,11 @@ class PrInbox:
 
 	def take_commands(self) -> list[dict]:
 		"""What waits for the bridge, each handed out once and never again."""
-		refresh, self._refresh = self._refresh, False
+		asked, self._refreshes = self._refreshes, set()
 		taken, self._queue = self._queue, []
 		for command in taken:
 			_remember(self._handed, command["id"])
-		return ([{"action": "refresh"}] if refresh else []) + taken
+		return [{"action": action} for action in REFRESHES if action in asked] + taken
 
 	def was_handed(self, command_id: str) -> bool:
 		return command_id in self._handed
@@ -136,6 +140,15 @@ class PrInbox:
 			if changes:
 				await backend.update_pr_rounds(changes)
 			self._rounds = now
+
+	async def mirror_auto(self, auto: dict, backend) -> None:
+		"""Write the usage page when it changed. It has a node of its own, which
+		only a phone with that page open listens to."""
+		body = json.dumps(auto, ensure_ascii=False)
+		if body == self._auto:
+			return
+		await backend.write_pr_auto({"body": body})
+		self._auto = body
 
 	def took(self, snapshot: dict) -> None:
 		"""A snapshot was mirrored, with bridge_alive true in it."""
@@ -220,6 +233,9 @@ def snapshot_problem(body) -> str | None:
 		return "announce is not text"
 	if announce and not isinstance(body.get("announce_id"), str):
 		return "an announcement needs an id"
+	auto = body.get("auto")
+	if auto is not None and not (isinstance(auto, dict) and auto.get("v") == 1):
+		return "the usage page is not one"
 	return _rounds_problem(body.get("rounds"), body.get("events", []), body.get("held_sessions"))
 
 
@@ -251,6 +267,8 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 			return JSONResponse({"error": problem}, status_code=400)
 		announce, announce_id = body.pop("announce", None), body.pop("announce_id", None)
 		rounds, events = body.pop("rounds", None), body.pop("events", [])
+		# None from a bridge that has not read it, or is older than it.
+		auto = body.pop("auto", None)
 		# Before the mirror, which can take a while: the session may be ending its turn now.
 		inbox.hold(body.pop("held_sessions", None))
 		try:
@@ -258,6 +276,8 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 			# which says nothing of the ones there.
 			if rounds is not None:
 				await inbox.mirror_rounds(rounds, backend)
+			if auto is not None:
+				await inbox.mirror_auto(auto, backend)
 			await backend.write_pr_inbox({
 				"body": json.dumps(body, ensure_ascii=False), "waiting": body["waiting"],
 				"published_at": now_iso(), "bridge_alive": True,

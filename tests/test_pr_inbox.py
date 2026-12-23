@@ -41,7 +41,7 @@ def _snapshot(**over):
 
 def _app(*, away=False, inbox=None, peer="127.0.0.1", **backend_over):
 	backend = MagicMock(
-		write_pr_inbox=AsyncMock(), write_pr_bridge_alive=AsyncMock(), send_pr_push=AsyncMock(),
+		write_pr_inbox=AsyncMock(), write_pr_bridge_alive=AsyncMock(), send_pr_push=AsyncMock(), write_pr_auto=AsyncMock(),
 		update_pr_rounds=AsyncMock(), list_pr_round_nodes=AsyncMock(return_value=[]), write_pr_result=AsyncMock(),
 	)
 	for name, value in backend_over.items():
@@ -403,7 +403,7 @@ async def test_a_command_is_handed_out_once_with_its_id():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("action", ["triage", "approve", "send", "resolve"])
+@pytest.mark.parametrize("action", ["triage", "approve", "send", "resolve", "auto_switch", "auto_limit", "auto_resume"])
 async def test_a_press_older_than_a_minute_is_refused_on_arrival(action):
 	inbox = PrInbox()
 	logger = await _dispatch(inbox, _command(action, 61))
@@ -537,13 +537,15 @@ async def test_the_rounds_and_results_are_written_where_the_phone_looks(monkeypa
 	monkeypatch.setattr(fb.db, "reference", _Ref)
 	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
 	await backend.update_pr_rounds({"DM-7": None})
+	await backend.write_pr_auto({"body": "{}"})
 	await backend.write_pr_result("c1", "done", "Saved.")
 	await backend.delete_pr_results(["c1"])
 	assert await backend.list_pr_round_nodes() == ["DM-7"]
 	assert await backend.list_pr_results() == {"c1": {"at": "x"}}
 	assert calls[0] == ("update", "pr_rounds", {"DM-7": None})
-	assert calls[1][:2] == ("set", "pr_results/c1") and calls[1][2]["state"] == "done" and calls[1][2]["at"]
-	assert calls[2] == ("update", "pr_results", {"c1": None})
+	assert calls[1] == ("set", "pr_auto", {"body": "{}"})
+	assert calls[2][:2] == ("set", "pr_results/c1") and calls[2][2]["state"] == "done" and calls[2][2]["at"]
+	assert calls[3] == ("update", "pr_results", {"c1": None})
 
 
 @pytest.mark.asyncio
@@ -604,3 +606,55 @@ def test_a_held_session_may_end_its_turn_in_away_mode():
 	client = TestClient(app)
 	assert client.get("/sessions/s1/inbox").json()["pending_ask"] is True
 	assert client.get("/sessions/s2/inbox").json()["pending_ask"] is False
+
+
+AUTO = {"v": 1, "read_at": "t1", "pane_open": True, "reviews": None, "triage": None, "team": None, "errors": {"settings": None, "cerebro": None}}
+
+
+def test_the_usage_page_is_written_beside_the_lists_and_only_when_it_changed():
+	a = _app()
+	for auto in (AUTO, AUTO, {**AUTO, "pane_open": False}):
+		assert a.client.post("/pr/snapshot", json=_snapshot(auto=auto)).status_code == 200
+	written = [json.loads(c.args[0]["body"]) for c in a.backend.write_pr_auto.await_args_list]
+	assert written == [AUTO, {**AUTO, "pane_open": False}]
+	assert "auto" not in json.loads(a.backend.write_pr_inbox.await_args.args[0]["body"])
+
+
+@pytest.mark.parametrize("over", [{}, {"auto": None}])
+def test_a_snapshot_with_no_usage_page_leaves_the_last_one(over):
+	"""An older bridge sends none, and a bridge that has not read it yet sends null."""
+	a = _app()
+	assert a.client.post("/pr/snapshot", json=_snapshot(**over)).status_code == 200
+	a.backend.write_pr_auto.assert_not_awaited()
+
+
+def test_a_usage_page_that_was_not_mirrored_is_written_again():
+	a = _app(write_pr_auto=AsyncMock(side_effect=[RuntimeError("away"), None]))
+	assert a.client.post("/pr/snapshot", json=_snapshot(auto=AUTO)).status_code == 503
+	a.backend.write_pr_inbox.assert_not_awaited()
+	assert a.client.post("/pr/snapshot", json=_snapshot(auto=AUTO)).status_code == 200
+	assert a.backend.write_pr_auto.await_count == 2
+
+
+@pytest.mark.parametrize("bad", [[], "x", 3, {"v": 2}])
+def test_a_usage_page_of_a_bad_shape_is_refused(bad):
+	a = _app()
+	assert a.client.post("/pr/snapshot", json=_snapshot(auto=bad)).status_code == 400
+	a.backend.write_pr_auto.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_the_pages_refresh_reaches_the_bridge_once_and_apart_from_the_lists():
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, *[{"action": "auto_refresh", "issued_at": _ago(0)}] * 2)
+	assert inbox.take_commands() == [{"action": "auto_refresh"}] and logger.results == []
+	assert inbox.take_commands() == []
+
+
+@pytest.mark.asyncio
+async def test_a_change_from_the_page_is_handed_out_once_with_what_it_asks():
+	inbox = PrInbox()
+	await _dispatch(inbox, _command("auto_limit", args='{"set": "review", "window": "five_hour", "cushion": 10}'))
+	(command,) = inbox.take_commands()
+	assert (command["id"], command["action"], command["args"]) == ("c1", "auto_limit", {"set": "review", "window": "five_hour", "cushion": 10})
+	assert inbox.take_commands() == []
