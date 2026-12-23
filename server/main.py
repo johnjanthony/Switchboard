@@ -61,7 +61,7 @@ from server.rate_limiter import RateLimiter
 from server.firebase import FirebaseBackend
 from server.firebase_supervisor import LoopSupervisor
 from server.rules_audit import audit_rtdb_rules
-from server.pr_inbox import PrInbox, build_pr_commands_route, build_pr_snapshot_route
+from server.pr_inbox import PrInbox, build_pr_commands_route, build_pr_result_route, build_pr_snapshot_route
 from server.quota_store import QuotaStore
 from server.session_commands import parse_commands
 from server.telemetry import parse_telemetry
@@ -1317,6 +1317,7 @@ async def _run(config: Config) -> None:
 		methods=["POST"],
 	)
 	app.add_route("/pr/commands", build_pr_commands_route(pr_inbox, backend, logger), methods=["GET"])
+	app.add_route("/pr/commands/{id}/result", build_pr_result_route(pr_inbox, backend, logger), methods=["POST"])
 	app.add_route(
 		"/session_start",
 		_with_route_limit(
@@ -1479,6 +1480,7 @@ async def _run(config: Config) -> None:
 			idle_end_days=config.conversation_idle_end_days,
 			console_log_dir=_Path(config.log_path).parent,
 			console_log_days=config.console_log_retention_days,
+			prune_pr_results=True,
 		)
 	)
 	presence_task = asyncio.create_task(dispatch_presence(backend, loop_sups["dispatch_presence"]))

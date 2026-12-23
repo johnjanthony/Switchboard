@@ -1,22 +1,39 @@
-"""The phone's pull request lists, as the PR bridge (bridge/) reads them from
-cerebro. The service has neither John's Bitbucket sign-in nor his files, so the
-bridge, which runs as him, posts one snapshot here; it is mirrored to RTDB
-`pr_inbox`, and the bridge's polls collect what the phone asked for."""
+"""The phone's pull request lists and respond rounds, as the PR bridge (bridge/)
+reads them from cerebro. The service has neither John's Bitbucket sign-in nor
+his files, so the bridge, which runs as him, posts one snapshot here; the lists
+are mirrored to RTDB `pr_inbox` and each round to `pr_rounds/<key>`. The
+bridge's polls collect what the phone asked for, and it posts what became of
+each press, mirrored to `pr_results/<id>`."""
 
 from __future__ import annotations
 
+import asyncio
 import json
+import re
 import time
 import uuid
+from collections import OrderedDict
 
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 from server.clock import now_iso
+from server.command_freshness import COMMAND_TTL_SECONDS, command_age_seconds
 
 # A bridge that has not polled for this long is taken for gone; it polls every 2 s.
 BRIDGE_SILENT_SECONDS = 120.0
-MAX_SNAPSHOT_BYTES = 1024 * 1024
+MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
+# A press made offline must not merge or post hours later.
+PRESS_TTL_SECONDS = 60.0
+_PRESSES = frozenset({"triage", "approve", "send", "resolve"})
+# Everything the phone may ask about a round (bridge/presses.js carries them out).
+ACTIONS = _PRESSES | {"rule", "answer", "recommended", "ask", "edit", "strike", "retry", "drop", "yes"}
+RESULT_STATES = frozenset({"done", "refused", "failed"})
+_NO_BRIDGE = "The PR bridge on your PC is not running, so nothing was done."
+# How many ids to remember of what was pushed, and of commands handed out.
+_REMEMBERED = 500
+# A round's key: a ticket or a pull request, as cerebro spells it.
+_KEY = re.compile(r"[A-Za-z0-9._-]+")
 
 _LISTS = ("mine", "asked", "bot")
 _LOOPBACK = frozenset({"127.0.0.1", "::1"})
@@ -35,6 +52,13 @@ class PrInbox:
 		self._commit: str | None = None
 		self._mirrored_alive: bool | None = None
 		self._heard: str | None = None
+		self._queue: list[dict] = []
+		self._handed: OrderedDict[str, None] = OrderedDict()
+		self._events: OrderedDict[str, None] = OrderedDict()
+		# Each round's body as last written, by node; None until this process
+		# has learned what the last one left there.
+		self._rounds: dict[str, str] | None = None
+		self.rounds_lock = asyncio.Lock()
 
 	def touch(self) -> None:
 		self._last_poll = self._clock()
@@ -46,9 +70,59 @@ class PrInbox:
 	def push_refresh(self) -> None:
 		self._refresh = True
 
+	def refusal(self, action: str, issued_at) -> str | None:
+		"""Why a command must not be carried out now, or None. A press whose
+		time cannot be read is refused: it may be hours old."""
+		if not self.alive():
+			return _NO_BRIDGE
+		age = command_age_seconds(issued_at)
+		press = action in _PRESSES
+		if age is None:
+			return "It was pressed at an unknown time, so nothing was done. Press again." if press else None
+		if press and age < -PRESS_TTL_SECONDS:
+			return "Your phone's clock is ahead of your PC's by more than a minute, so nothing was done."
+		if age > (PRESS_TTL_SECONDS if press else COMMAND_TTL_SECONDS):
+			return f"It was pressed {round(age)} s ago, so nothing was done. Press again."
+		return None
+
+	def push_command(self, command_id: str, action: str, args: dict, issued_at) -> None:
+		self._queue.append({"id": command_id, "action": action, "args": args, "issued_at": issued_at})
+
+	def expire(self) -> list[tuple[str, str]]:
+		"""Drop what waited too long for the bridge's poll: each id, with why."""
+		judged = [(c, self.refusal(c["action"], c["issued_at"])) for c in self._queue]
+		self._queue = [c for c, why in judged if why is None]
+		return [(c["id"], why) for c, why in judged if why is not None]
+
 	def take_commands(self) -> list[dict]:
+		"""What waits for the bridge, each handed out once and never again."""
 		refresh, self._refresh = self._refresh, False
-		return [{"action": "refresh"}] if refresh else []
+		taken, self._queue = self._queue, []
+		for command in taken:
+			_remember(self._handed, command["id"])
+		return ([{"action": "refresh"}] if refresh else []) + taken
+
+	def was_handed(self, command_id: str) -> bool:
+		return command_id in self._handed
+
+	def settled(self, command_id: str) -> None:
+		self._handed.pop(command_id, None)
+
+	async def mirror_rounds(self, rounds: dict[str, dict], backend) -> None:
+		"""Write the rounds that changed and delete those no longer reported."""
+		async with self.rounds_lock:
+			held = self._rounds
+			if held is None:
+				held = dict.fromkeys(await backend.list_pr_round_nodes(), "")
+			now = {_node(key): json.dumps(body, ensure_ascii=False) for key, body in rounds.items()}
+			changes: dict[str, dict | None] = {node: None for node in held if node not in now}
+			for key, body in rounds.items():
+				node = _node(key)
+				if held.get(node) != now[node]:
+					changes[node] = {"body": now[node], "round": body["round"], "rev": body.get("rev", 0)}
+			if changes:
+				await backend.update_pr_rounds(changes)
+			self._rounds = now
 
 	def took(self, snapshot: dict) -> None:
 		"""A snapshot was mirrored, with bridge_alive true in it."""
@@ -63,6 +137,13 @@ class PrInbox:
 		self._heard = announce_id
 		return True
 
+	def first_event(self, event_id: str) -> bool:
+		"""As first_hearing, for what a round needs: several can be new at once."""
+		if event_id in self._events:
+			return False
+		_remember(self._events, event_id)
+		return True
+
 	async def mirror_alive(self, backend) -> None:
 		"""Write bridge_alive when it changed since the last write that worked."""
 		alive = self.alive()
@@ -74,6 +155,32 @@ class PrInbox:
 	def health(self) -> dict:
 		polled = None if self._last_poll is None else round(self._clock() - self._last_poll, 1)
 		return {"alive": self.alive(), "last_poll_seconds": polled, "cerebro_commit": self._commit}
+
+
+def _remember(ids: OrderedDict, new: str) -> None:
+	ids[new] = None
+	while len(ids) > _REMEMBERED:
+		ids.popitem(last=False)
+
+
+def _node(key: str) -> str:
+	"""A round's RTDB node: a key may hold a dot, which RTDB refuses, and never a comma."""
+	return key.replace(".", ",")
+
+
+def _rounds_problem(rounds, events) -> str | None:
+	if rounds is not None:
+		if not isinstance(rounds, dict):
+			return "rounds are neither an object nor null"
+		for key, body in rounds.items():
+			if not _KEY.fullmatch(key) or not isinstance(body, dict) or type(body.get("round")) is not int:
+				return f"round {key!r} is not one"
+	if not isinstance(events, list):
+		return "events are not a list"
+	for event in events:
+		if not isinstance(event, dict) or any(not isinstance(event.get(name), str) for name in ("id", "key", "text")):
+			return "an event needs an id, a key and a text"
+	return None
 
 
 def snapshot_problem(body) -> str | None:
@@ -98,7 +205,7 @@ def snapshot_problem(body) -> str | None:
 		return "announce is not text"
 	if announce and not isinstance(body.get("announce_id"), str):
 		return "an announcement needs an id"
-	return None
+	return _rounds_problem(body.get("rounds"), body.get("events", []))
 
 
 def _from_elsewhere(request: Request) -> JSONResponse | None:
@@ -110,9 +217,9 @@ def _from_elsewhere(request: Request) -> JSONResponse | None:
 
 
 def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
-	"""POST /pr/snapshot - the lists for the phone, and what newly waits on John,
-	which is pushed only in away mode. The bridge takes 200 to mean it was
-	announced, so a failed mirror answers 503 before anything is pushed."""
+	"""POST /pr/snapshot - the lists and rounds for the phone, and what newly waits
+	on John, which is pushed only in away mode. The bridge takes 200 to mean it
+	was announced, so a failed mirror answers 503 before anything is pushed."""
 	async def snapshot(request: Request):
 		refused = _from_elsewhere(request)
 		if refused is not None:
@@ -128,7 +235,12 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 		if problem is not None:
 			return JSONResponse({"error": problem}, status_code=400)
 		announce, announce_id = body.pop("announce", None), body.pop("announce_id", None)
+		rounds, events = body.pop("rounds", None), body.pop("events", [])
 		try:
+			# First, so a line that opens a round finds it. Null: not read yet,
+			# which says nothing of the ones there.
+			if rounds is not None:
+				await inbox.mirror_rounds(rounds, backend)
 			await backend.write_pr_inbox({
 				"body": json.dumps(body, ensure_ascii=False), "waiting": body["waiting"],
 				"published_at": now_iso(), "bridge_alive": True,
@@ -140,6 +252,14 @@ def build_pr_snapshot_route(inbox: PrInbox, registry, backend, logger):
 		if announce and inbox.first_hearing(announce_id) and registry.global_away_mode:
 			try:
 				await backend.send_pr_push(announce, announce_id)
+			except Exception as exc:
+				await logger.surface_error(f"pr_push_error: {exc}")
+		for event in events:
+			if not inbox.first_event(event["id"]) or not registry.global_away_mode:
+				continue
+			key = event["key"]
+			try:
+				await backend.send_pr_push(event["text"].removeprefix(f"{key}: "), event["id"], title=key, target=f"round:{key}")
 			except Exception as exc:
 				await logger.surface_error(f"pr_push_error: {exc}")
 		return JSONResponse({"ok": True})
@@ -158,5 +278,44 @@ def build_pr_commands_route(inbox: PrInbox, backend, logger):
 			await inbox.mirror_alive(backend)
 		except Exception as exc:
 			await logger.surface_error(f"pr_bridge_alive_write_error: {exc}")
+		for command_id, why in inbox.expire():
+			await tell_result(backend, logger, command_id, "refused", why)
 		return JSONResponse({"instance": inbox.instance, "commands": inbox.take_commands()})
 	return commands
+
+
+async def tell_result(backend, logger, command_id: str, state: str, text: str) -> None:
+	"""Tell the phone what became of a command that never reached the bridge."""
+	await logger.info(f"pr_command_{state}: id={command_id} {text}")
+	try:
+		await backend.write_pr_result(command_id, state, text)
+	except Exception as exc:
+		await logger.surface_error(f"pr_result_write_error: {exc}")
+
+
+def build_pr_result_route(inbox: PrInbox, backend, logger):
+	"""POST /pr/commands/{id}/result - what became of a command the bridge was
+	handed. One it was not handed is 404, and so is a second result: the bridge
+	then stops sending it."""
+	async def result(request: Request):
+		refused = _from_elsewhere(request)
+		if refused is not None:
+			return refused
+		command_id = request.path_params["id"]
+		if not inbox.was_handed(command_id):
+			return JSONResponse({"error": "unknown command"}, status_code=404)
+		try:
+			body = json.loads(await request.body())
+		except ValueError:
+			return JSONResponse({"error": "not JSON"}, status_code=400)
+		if not isinstance(body, dict) or body.get("state") not in RESULT_STATES or not isinstance(body.get("text"), str):
+			return JSONResponse({"error": "not a result"}, status_code=400)
+		try:
+			await backend.write_pr_result(command_id, body["state"], body["text"])
+		except Exception as exc:
+			await logger.surface_error(f"pr_result_write_error: {exc}")
+			return JSONResponse({"error": "not mirrored"}, status_code=503)
+		inbox.settled(command_id)
+		await logger.info(f"pr_command_{body['state']}: id={command_id} {body['text']}")
+		return JSONResponse({"ok": True})
+	return result

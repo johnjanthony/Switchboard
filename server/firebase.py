@@ -684,16 +684,38 @@ class FirebaseBackend(
 	async def write_pr_bridge_alive(self, alive: bool) -> None:
 		await asyncio.to_thread(lambda: db.reference("pr_inbox/bridge_alive").set(alive))
 
-	async def send_pr_push(self, body: str, announce_id: str) -> None:
-		"""Tell the phone what newly waits on John; a tap opens the lists. No
-		conversation is involved, so nothing is written but the notification. A
+	async def update_pr_rounds(self, changes: dict[str, dict | None]) -> None:
+		"""Write or, for None, delete the respond rounds the phone can open."""
+		await asyncio.to_thread(lambda: db.reference("pr_rounds").update(changes))
+
+	async def list_pr_round_nodes(self) -> list[str]:
+		found = await asyncio.to_thread(lambda: db.reference("pr_rounds").get(shallow=True))
+		return list(found) if isinstance(found, dict) else []
+
+	async def write_pr_result(self, command_id: str, state: str, text: str) -> None:
+		"""What became of something the phone asked of a round, under the
+		entry's own id."""
+		from server.clock import now_iso
+		node = {"state": state, "text": text, "at": now_iso()}
+		await asyncio.to_thread(lambda: db.reference(f"pr_results/{command_id}").set(node))
+
+	async def list_pr_results(self) -> dict:
+		found = await asyncio.to_thread(lambda: db.reference("pr_results").get())
+		return found if isinstance(found, dict) else {}
+
+	async def delete_pr_results(self, ids) -> None:
+		await asyncio.to_thread(lambda: db.reference("pr_results").update({i: None for i in ids}))
+
+	async def send_pr_push(self, body: str, announce_id: str, *, title: str = "Pull requests", target: str = "list") -> None:
+		"""Tell the phone what newly waits on John; a tap opens the lists, or
+		the round `target` names (`round:<key>`). No conversation is involved, so nothing is written but the notification. A
 		repeat of the same announcement replaces it on the phone."""
 		raw = body.encode("utf-8")
 		if len(raw) > _PR_PUSH_MAX_BYTES:
 			body = raw[:_PR_PUSH_MAX_BYTES].decode("utf-8", "ignore") + "..."
 		data = {
-			"sb_message_type": "pr", "title": "Pull requests", "body": body,
-			"pr_target": "list", "message_id": f"pr-{announce_id}",
+			"sb_message_type": "pr", "title": title, "body": body,
+			"pr_target": target, "message_id": f"pr-{announce_id}",
 		}
 		msg = messaging.Message(topic="notifications", data=data, android=messaging.AndroidConfig(priority="high"))
 		await asyncio.to_thread(lambda: messaging.send(msg))
@@ -1205,7 +1227,9 @@ class FirebaseBackend(
 	async def start_pr_command_listener(self, handler) -> None:
 		"""Listen for entries under /pr_commands. At-most-once: an entry is
 		deleted before it runs, so a restart never repeats one."""
-		self._start_command_listener("pr_commands", handler, delete_before_dispatch=True, stale_notice=False)
+		self._start_command_listener(
+			"pr_commands", handler, delete_before_dispatch=True, stale_notice=False, pass_command_id=True,
+		)
 
 	async def start_handoff_command_listener(self, handler) -> None:
 		"""Listen for entries under /handoff_commands; dispatch handler(cmd_dict)

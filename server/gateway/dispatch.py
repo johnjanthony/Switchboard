@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from server.console_logs import prune_rotated_logs
 from server.registry import Registry
@@ -419,13 +420,29 @@ async def dispatch_pr_commands(pr_inbox, backend, logger, supervisor):
 	"""Watch /pr_commands for what the phone's pull request screen asks of the
 	PR bridge.
 
-	command shape: {"action": "refresh", "issued_at"}. It waits in memory for the
-	bridge's next poll."""
-	async def _handle(cmd: dict):
-		if cmd.get("action") == "refresh":
+	command shape: {"action", "args" (a JSON object as text), "issued_at"}, or
+	{"action": "refresh", "issued_at"}. It waits in memory for the bridge's next
+	poll; what cannot go there is said on the phone, under the entry's id."""
+	from server.pr_inbox import ACTIONS, tell_result
+
+	async def _handle(cmd: dict, command_id: str):
+		action = cmd.get("action")
+		if action == "refresh":
 			pr_inbox.push_refresh()
+			supervisor.record_success()
+			return
+		try:
+			args = json.loads(cmd.get("args"))
+		except (TypeError, ValueError):
+			args = None
+		if action not in ACTIONS or not isinstance(args, dict):
+			await logger.surface_error(f"pr_command_unknown: id={command_id} action={action!r}")
+			await tell_result(backend, logger, command_id, "failed", "Your PC could not read what the phone asked for, so nothing was done.")
+		elif (why := pr_inbox.refusal(action, cmd.get("issued_at"))) is not None:
+			await tell_result(backend, logger, command_id, "refused", why)
 		else:
-			await logger.surface_error(f"pr_command_unknown: {cmd}")
+			await logger.info(f"pr_command: id={command_id} action={action} key={args.get('key')}")
+			pr_inbox.push_command(command_id, action, args, cmd.get("issued_at"))
 		supervisor.record_success()
 
 	await backend.start_pr_command_listener(_handle)
@@ -1028,15 +1045,30 @@ async def _prune_admin_notifications_once(backend, logger, *, retention_hours, n
 	return stale
 
 
+async def _prune_pr_results_once(backend, *, now_ts=None) -> list[str]:
+	"""Delete what became of the phone's presses once it is an hour old: the
+	phone reads each within seconds. One with no readable time goes too."""
+	now = now_ts if now_ts is not None else time.time()
+	stale = []
+	for result_id, entry in (await backend.list_pr_results()).items():
+		epoch = _parse_iso_to_epoch(entry.get("at")) if isinstance(entry, dict) else None
+		if epoch is None or now - epoch > 3600:
+			stale.append(result_id)
+	if stale:
+		await backend.delete_pr_results(stale)
+	return stale
+
+
 async def dispatch_conversation_sweep(
 	registry, backend, logger, supervisor, *,
 	retention_hours, admin_retention_hours, interval: float = 3600.0, idle_end_days: int = 0,
-	console_log_dir=None, console_log_days: int = 0,
+	console_log_dir=None, console_log_days: int = 0, prune_pr_results: bool = False,
 ):
 	"""Hourly retention judge: delete ended conversations past their horizon
 	(and their Storage blobs), end Active conversations nobody has been in for
-	idle_end_days (0 disables), then prune admin_notifications and
-	NSSM's rotated console logs past their own windows. Runs a pass immediately at startup, then hourly. Each pass is
+	idle_end_days (0 disables), then prune admin_notifications,
+	NSSM's rotated console logs and the outcomes of the phone's presses past
+	their own windows. Runs a pass immediately at startup, then hourly. Each pass is
 	isolated - a failure in one records a crash but does not skip the others.
 	The idle pass runs after the deletion pass so one tick never ends and
 	deletes the same conversation."""
@@ -1078,6 +1110,14 @@ async def dispatch_conversation_sweep(
 				logs = await asyncio.to_thread(prune_rotated_logs, console_log_dir, days=console_log_days, now_ts=time.time())
 				if logs.files or logs.in_use:
 					await logger.info(f"console_logs_pruned: files={logs.files} mb={logs.size / 1048576:.0f} in_use={logs.in_use}")
+		except asyncio.CancelledError:
+			raise
+		except Exception as exc:
+			ok = False
+			await supervisor.record_crash(exc)
+		try:
+			if prune_pr_results:
+				await _prune_pr_results_once(backend)
 		except asyncio.CancelledError:
 			raise
 		except Exception as exc:

@@ -9,7 +9,11 @@ import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
-from server.pr_inbox import BRIDGE_SILENT_SECONDS, MAX_SNAPSHOT_BYTES, PrInbox, build_pr_commands_route, build_pr_snapshot_route
+from datetime import datetime, timedelta, timezone
+
+from server.pr_inbox import (
+	BRIDGE_SILENT_SECONDS, MAX_SNAPSHOT_BYTES, PrInbox, build_pr_commands_route, build_pr_result_route, build_pr_snapshot_route,
+)
 
 
 class _Clock:
@@ -38,6 +42,7 @@ def _snapshot(**over):
 def _app(*, away=False, inbox=None, peer="127.0.0.1", **backend_over):
 	backend = MagicMock(
 		write_pr_inbox=AsyncMock(), write_pr_bridge_alive=AsyncMock(), send_pr_push=AsyncMock(),
+		update_pr_rounds=AsyncMock(), list_pr_round_nodes=AsyncMock(return_value=[]), write_pr_result=AsyncMock(),
 	)
 	for name, value in backend_over.items():
 		setattr(backend, name, value)
@@ -47,6 +52,7 @@ def _app(*, away=False, inbox=None, peer="127.0.0.1", **backend_over):
 	app = Starlette()
 	app.add_route("/pr/snapshot", build_pr_snapshot_route(inbox, registry, backend, logger), methods=["POST"])
 	app.add_route("/pr/commands", build_pr_commands_route(inbox, backend, logger), methods=["GET"])
+	app.add_route("/pr/commands/{id}/result", build_pr_result_route(inbox, backend, logger), methods=["POST"])
 	return types.SimpleNamespace(
 		client=TestClient(app, client=(peer, 50000), raise_server_exceptions=False), backend=backend, logger=logger, inbox=inbox,
 	)
@@ -156,26 +162,30 @@ def test_a_refresh_reaches_the_bridge_once():
 
 
 def test_no_http_route_creates_a_command():
-	assert _app().client.post("/pr/commands", json={"action": "refresh"}).status_code == 405
+	a = _app()
+	assert a.client.post("/pr/commands", json={"action": "refresh"}).status_code == 405
+	a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "x", "action": "approve", "args": {"key": "DM-7"}})
+	assert a.client.get("/pr/commands").json()["commands"] == []
 
 
 async def _dispatch(inbox, *commands):
 	from server.gateway.dispatch import dispatch_pr_commands
 	logger = types.SimpleNamespace(info=AsyncMock(), surface_error=AsyncMock())
-	backend = MagicMock(send_text=AsyncMock())
+	backend = MagicMock(send_text=AsyncMock(), write_pr_result=AsyncMock())
 
 	async def listen(handler):
-		for cmd in commands:
-			await handler(cmd)
+		for n, cmd in enumerate(commands, 1):
+			await handler(cmd, command_id=f"c{n}")
 	backend.start_pr_command_listener = listen
 	await dispatch_pr_commands(inbox, backend, logger, MagicMock())
+	logger.results = [c.args for c in backend.write_pr_result.await_args_list]
 	return logger
 
 
 @pytest.mark.asyncio
 async def test_the_phones_refresh_is_queued_and_an_unknown_action_is_logged_and_dropped():
 	inbox = PrInbox()
-	logger = await _dispatch(inbox, {"action": "approve", "issued_at": "x"}, {"issued_at": "x"})
+	logger = await _dispatch(inbox, {"action": "merge everything", "issued_at": "x"}, {"issued_at": "x"})
 	assert inbox.take_commands() == []
 	assert logger.surface_error.await_count == 2
 	await _dispatch(inbox, {"action": "refresh", "issued_at": "x"})
@@ -274,4 +284,271 @@ async def test_the_phones_commands_are_deleted_before_they_run():
 	backend._start_command_listener = MagicMock()
 	handler = AsyncMock()
 	await backend.start_pr_command_listener(handler)
-	backend._start_command_listener.assert_called_once_with("pr_commands", handler, delete_before_dispatch=True, stale_notice=False)
+	backend._start_command_listener.assert_called_once_with("pr_commands", handler, delete_before_dispatch=True, stale_notice=False, pass_command_id=True)
+
+
+def _round(**over):
+	return {"v": 1, "key": "DM-7", "round": 1, "rev": 7, "phase": "triage-ready", "rows": [], **over}
+
+
+def _written(a):
+	return [c.args[0] for c in a.backend.update_pr_rounds.await_args_list]
+
+
+def test_a_round_is_written_once_until_it_changes():
+	a = _app()
+	both = {"DM-7": _round(), "DM-8": _round(key="DM-8")}
+	assert a.client.post("/pr/snapshot", json=_snapshot(rounds=both)).status_code == 200
+	a.client.post("/pr/snapshot", json=_snapshot(rounds=both))
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={**both, "DM-7": _round(rev=8)}))
+	first, second = _written(a)
+	assert sorted(first) == ["DM-7", "DM-8"] and list(second) == ["DM-7"]
+	assert (second["DM-7"]["round"], second["DM-7"]["rev"]) == (1, 8)
+	assert json.loads(second["DM-7"]["body"]) == _round(rev=8)
+
+
+def test_the_lists_do_not_carry_the_rounds():
+	a = _app()
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={"DM-7": _round()}, events=[{"id": "e", "key": "DM-7", "text": "x"}]))
+	body = json.loads(a.backend.write_pr_inbox.await_args.args[0]["body"])
+	assert "rounds" not in body and "events" not in body
+
+
+def test_a_round_no_longer_reported_is_deleted():
+	a = _app()
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={"DM-7": _round()}))
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={}))
+	assert _written(a)[-1] == {"DM-7": None}
+
+
+def test_a_restarted_service_deletes_what_the_last_one_left():
+	a = _app(list_pr_round_nodes=AsyncMock(return_value=["DM-7", "DM-6"]))
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={"DM-7": _round()}))
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={"DM-7": _round()}))
+	(changes,) = _written(a)
+	assert changes["DM-6"] is None and changes["DM-7"]["rev"] == 7
+	a.backend.list_pr_round_nodes.assert_awaited_once()
+
+
+@pytest.mark.parametrize("over", [{"rounds": None}, {}])
+def test_rounds_not_read_yet_leave_the_ones_there(over):
+	a = _app(list_pr_round_nodes=AsyncMock(return_value=["DM-7"]))
+	assert a.client.post("/pr/snapshot", json=_snapshot(**over)).status_code == 200
+	a.backend.update_pr_rounds.assert_not_awaited()
+
+
+def test_a_key_with_a_dot_is_a_legal_node():
+	a = _app()
+	a.client.post("/pr/snapshot", json=_snapshot(rounds={"DM-my.repo-7": _round(key="DM-my.repo-7")}))
+	assert list(_written(a)[0]) == ["DM-my,repo-7"]
+
+
+def test_rounds_that_were_not_mirrored_are_written_again():
+	a = _app(update_pr_rounds=AsyncMock(side_effect=[RuntimeError("rtdb"), None]))
+	body = _snapshot(rounds={"DM-7": _round()})
+	assert a.client.post("/pr/snapshot", json=body).status_code == 503
+	a.backend.write_pr_inbox.assert_not_awaited()
+	assert a.client.post("/pr/snapshot", json=body).status_code == 200
+	assert list(_written(a)[1]) == ["DM-7"]
+
+
+@pytest.mark.parametrize("bad", [
+	{"rounds": []}, {"rounds": {"DM-7": "x"}}, {"rounds": {"a/b": _round()}}, {"rounds": {"DM-7": _round(round="1")}},
+	{"events": {}}, {"events": [{"id": "e"}]}, {"events": [{"id": "e", "key": "DM-7", "text": 5}]},
+])
+def test_bad_rounds_or_events_are_refused(bad):
+	a = _app(away=True)
+	assert a.client.post("/pr/snapshot", json=_snapshot(**bad)).status_code == 400
+	a.backend.update_pr_rounds.assert_not_awaited()
+
+
+EVENT = {"id": "triage:DM-7#1", "key": "DM-7", "text": "DM-7: the triage is ready"}
+
+
+def test_events_are_pushed_once_and_only_in_away_mode():
+	a = _app(away=True)
+	for _ in range(2):
+		assert a.client.post("/pr/snapshot", json=_snapshot(events=[EVENT, {**EVENT, "id": "failed:DM-7#1#t"}])).status_code == 200
+	calls = a.backend.send_pr_push.await_args_list
+	assert [c.args[1] for c in calls] == ["triage:DM-7#1", "failed:DM-7#1#t"]
+	assert calls[0].args[0] == "the triage is ready" and calls[0].kwargs == {"title": "DM-7", "target": "round:DM-7"}
+	desk = _app(away=False)
+	desk.client.post("/pr/snapshot", json=_snapshot(events=[EVENT]))
+	desk.backend.send_pr_push.assert_not_awaited()
+
+
+def test_an_event_whose_push_fails_does_not_stop_the_next():
+	a = _app(away=True, send_pr_push=AsyncMock(side_effect=[RuntimeError("fcm"), None]))
+	assert a.client.post("/pr/snapshot", json=_snapshot(events=[EVENT, {**EVENT, "id": "e2"}])).status_code == 200
+	assert a.backend.send_pr_push.await_count == 2
+
+
+def _ago(seconds):
+	return (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+
+
+def _command(action="approve", seconds=1, args='{"key": "DM-7", "pins": {"@plan": 3}}'):
+	return {"action": action, "args": args, "issued_at": _ago(seconds)}
+
+
+@pytest.mark.asyncio
+async def test_a_command_is_handed_out_once_with_its_id():
+	inbox = PrInbox()
+	await _dispatch(inbox, _command())
+	a = _app(inbox=inbox)
+	(command,) = a.client.get("/pr/commands").json()["commands"]
+	assert command["id"] == "c1" and command["action"] == "approve" and command["args"] == {"key": "DM-7", "pins": {"@plan": 3}}
+	assert command["issued_at"]
+	assert a.client.get("/pr/commands").json()["commands"] == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["triage", "approve", "send", "resolve"])
+async def test_a_press_older_than_a_minute_is_refused_on_arrival(action):
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, _command(action, 61))
+	assert inbox.take_commands() == []
+	((command_id, state, text),) = logger.results
+	assert (command_id, state) == ("c1", "refused") and "pressed 61 s ago" in text and "nothing was done" in text
+
+
+@pytest.mark.asyncio
+async def test_a_press_with_no_readable_time_is_refused():
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, {**_command(), "issued_at": "nonsense"}, {k: v for k, v in _command().items() if k != "issued_at"})
+	assert inbox.take_commands() == [] and [r[1] for r in logger.results] == ["refused", "refused"]
+
+
+@pytest.mark.asyncio
+async def test_an_edit_five_minutes_old_goes_through():
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, _command("edit", 300))
+	assert len(inbox.take_commands()) == 1 and logger.results == []
+
+
+def test_a_press_that_waited_too_long_for_the_bridge_is_refused_at_hand_out():
+	inbox = PrInbox()
+	inbox.push_command("c1", "send", {"key": "DM-7"}, _ago(75))
+	inbox.push_command("c2", "edit", {"key": "DM-7"}, _ago(75))
+	a = _app(inbox=inbox)
+	assert [c["id"] for c in a.client.get("/pr/commands").json()["commands"]] == ["c2"]
+	a.backend.write_pr_result.assert_awaited_once()
+	assert a.backend.write_pr_result.await_args.args[:2] == ("c1", "refused")
+
+
+@pytest.mark.asyncio
+async def test_a_press_with_no_bridge_is_refused_at_once():
+	clock = _Clock()
+	inbox = PrInbox(clock=clock)
+	clock.t += BRIDGE_SILENT_SECONDS + 1
+	logger = await _dispatch(inbox, _command())
+	assert inbox.take_commands() == []
+	assert logger.results == [("c1", "refused", "The PR bridge on your PC is not running, so nothing was done.")]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("args", ["{", "[]", None, '"x"'])
+async def test_a_command_that_cannot_be_read_is_said_on_the_phone(args):
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, _command(args=args), _command(action="merge everything"))
+	assert inbox.take_commands() == [] and [r[1] for r in logger.results] == ["failed", "failed"]
+	assert logger.surface_error.await_count == 2
+
+
+def _handed(**over):
+	inbox = PrInbox()
+	inbox.push_command("c1", "edit", {"key": "DM-7"}, _ago(1))
+	a = _app(inbox=inbox, **over)
+	a.client.get("/pr/commands")
+	return a
+
+
+def test_a_result_is_written_for_the_phone_once():
+	a = _handed()
+	assert a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "Saved."}).status_code == 200
+	a.backend.write_pr_result.assert_awaited_once_with("c1", "done", "Saved.")
+	assert a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "Saved."}).status_code == 404
+
+
+def test_a_result_that_was_not_mirrored_can_be_sent_again():
+	a = _handed(write_pr_result=AsyncMock(side_effect=[RuntimeError("rtdb"), None]))
+	assert a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "x"}).status_code == 503
+	assert a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "x"}).status_code == 200
+
+
+def test_a_result_for_an_unknown_id_or_of_a_bad_shape_is_refused():
+	a = _handed()
+	assert a.client.post("/pr/commands/zz/result", json={"state": "done", "text": "x"}).status_code == 404
+	for bad in ({"state": "maybe", "text": "x"}, {"state": "done"}, ["x"]):
+		assert a.client.post("/pr/commands/c1/result", json=bad).status_code == 400
+	assert a.client.post("/pr/commands/c1/result", content=b"{").status_code == 400
+	a.backend.write_pr_result.assert_not_awaited()
+
+
+def test_the_result_route_is_loopback_only():
+	inbox = PrInbox()
+	inbox.push_command("c1", "edit", {}, _ago(1))
+	inbox.take_commands()
+	a = _app(inbox=inbox, peer="172.20.0.5")
+	assert a.client.post("/pr/commands/c1/result", json={"state": "done", "text": "x"}).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_results_are_pruned_after_an_hour():
+	from server.gateway.dispatch import _prune_pr_results_once
+	backend = MagicMock(delete_pr_results=AsyncMock(), list_pr_results=AsyncMock(return_value={
+		"old": {"at": _ago(3700)}, "new": {"at": _ago(3500)}, "odd": {"text": "no time"},
+	}))
+	assert sorted(await _prune_pr_results_once(backend)) == ["odd", "old"]
+	assert sorted(backend.delete_pr_results.await_args.args[0]) == ["odd", "old"]
+	backend.list_pr_results.return_value = {}
+	assert await _prune_pr_results_once(backend) == []
+	backend.delete_pr_results.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_a_push_for_a_round_opens_it(monkeypatch):
+	from server import firebase as fb
+	sent = []
+	monkeypatch.setattr(fb.messaging, "send", sent.append)
+	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
+	await backend.send_pr_push("the triage is ready", "triage:DM-7#1", title="DM-7", target="round:DM-7")
+	assert (sent[0].data["title"], sent[0].data["pr_target"], sent[0].data["message_id"]) == ("DM-7", "round:DM-7", "pr-triage:DM-7#1")
+
+
+@pytest.mark.asyncio
+async def test_the_rounds_and_results_are_written_where_the_phone_looks(monkeypatch):
+	from server import firebase as fb
+	calls = []
+
+	class _Ref:
+		def __init__(self, path):
+			self.path = path
+
+		def set(self, value):
+			calls.append(("set", self.path, value))
+
+		def update(self, value):
+			calls.append(("update", self.path, value))
+
+		def get(self, shallow=False):
+			calls.append(("get", self.path, shallow))
+			return {"DM-7": True} if shallow else {"c1": {"at": "x"}}
+	monkeypatch.setattr(fb.db, "reference", _Ref)
+	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
+	await backend.update_pr_rounds({"DM-7": None})
+	await backend.write_pr_result("c1", "done", "Saved.")
+	await backend.delete_pr_results(["c1"])
+	assert await backend.list_pr_round_nodes() == ["DM-7"]
+	assert await backend.list_pr_results() == {"c1": {"at": "x"}}
+	assert calls[0] == ("update", "pr_rounds", {"DM-7": None})
+	assert calls[1][:2] == ("set", "pr_results/c1") and calls[1][2]["state"] == "done" and calls[1][2]["at"]
+	assert calls[2] == ("update", "pr_results", {"c1": None})
+
+
+@pytest.mark.asyncio
+async def test_a_press_from_a_phone_whose_clock_is_ahead_is_refused():
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, _command("resolve", -90), _command("resolve", -5))
+	assert [c["id"] for c in inbox.take_commands()] == ["c2"]
+	assert "clock" in logger.results[0][2]
