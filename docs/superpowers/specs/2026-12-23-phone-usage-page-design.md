@@ -191,4 +191,6 @@ One line for reviews and one for triage. The first of these that applies:
 
 ## Checked live, 2026-12-23
 
-On the emulator, through Firebase, the service and the bridge, on a scratch copy of the settings: three quick taps on a limit went out as one change; a second round of taps showed at once; Review's pair stopped and resumed; Triage and Send turned off and on, Send after its question; a change to the file at the desk showed within 5 s; a tap followed at once by leaving the page still went out. Each change was in the file within 3 s. The real settings file was not touched.
+On the emulator, through Firebase, the service and the bridge, on a scratch copy of the settings: three quick taps on a limit went out as one change; a second round of taps showed at once; Review's pair stopped and resumed; Triage and Send turned off and on, Send after its question; a change to the file at the desk showed within 5 s; a tap followed at once by leaving the page still went out. Each change was in the file within 3 s. The real settings file was not touched. With the bridge stopped, the page kept the usage figures and said why nothing could be changed.
+
+Then, with a pane of John's open and running the mode: he compared the page with the pane's boxes and they agreed. On his go, on the real settings, one limit was moved and moved back and each switch turned off and on. Every change held in about 2 s, the running session kept the mode, and the file ended as it began.
