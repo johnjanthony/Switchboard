@@ -16,10 +16,11 @@ John cannot reach Bitbucket from his phone, so the phone has to show what he nee
 1. All three of the pane's lists, and an equivalent of the new triage, the work on the CER-143 branch included.
 2. Resolve, which merges pull requests, is included.
 3. Phone only. Operator gets nothing.
-4. The two review lists are read-only, with no links to Bitbucket.
+4. The two review lists are read-only, with no links to Bitbucket, until stage C.
 5. An Approve on the phone sends the replies too when automatic sending (the pane's Respond) is on, as an Approve in the pane or a yes in chat does.
 6. A round shows what the pane shows. The code around a comment, and the fixes' diffs, are a possible later enhancement.
 7. Notifications only in away mode.
+8. Two more stages after B: acting on findings (C), and the pane's usage and Team boxes (D). Each gets a design of its own before it is planned; this document covers A and B.
 
 ## Goals
 
@@ -27,10 +28,11 @@ John cannot reach Bitbucket from his phone, so the phone has to show what he nee
 - Take a round from its triage to resolved from the phone, with the pane's own checks.
 - Hear about it when something newly needs John while he is away.
 
-## Non-goals
+## Non-goals (stages A and B)
 
-- Starting a review, ruling on findings or sending them. The review lists only show.
-- The pane's auto mode (but see Approve in section 1), usage box, Team box, and handing a round off.
+- Starting a review, ruling on findings or sending them: stage C. Until then the review lists only show.
+- The usage box and the Team box: stage D.
+- The pane's auto mode (but see Approve in section 1), and handing a round off.
 - Showing code: the lines a comment is on, or a fix's diff (decision 6).
 - Writing anything to Bitbucket from Switchboard. The work session does that, as today.
 
@@ -42,7 +44,7 @@ John cannot reach Bitbucket from his phone, so the phone has to show what he nee
 
 ## Facts the design rests on
 
-Checked 2026-12-22 on John's machine unless marked otherwise. cerebro's Windows clone was on the CER-117 branch, its WSL clone on CER-143.
+Checked 2026-12-22 on John's machine unless marked otherwise. cerebro's Windows clone was on the CER-117 branch, its WSL clone on CER-143. The Windows clone moved to CER-143 later that day, with John's yes.
 
 - **Rounds are files both environments share.** `C:\Users\JohnAnthony\.cache\triage-store` holds one JSON file per round; the WSL tool answers the same folder. 91 round files, the median 35 KB and the largest 104 KB.
 - **The store tool computes the hard parts.** `triage-store-tool show` answers each press's label, whether it can be made and why not, and the revisions ("pins") the press has to match. A press on a round that has changed since is refused.
@@ -64,7 +66,7 @@ Checked 2026-12-22 on John's machine unless marked otherwise. cerebro's Windows 
 
 John approved the first with this document.
 
-For the lists' logic, the program bundles cerebro's own TypeScript instead of repeating it in Python. The cleaner long-term answer is a cerebro command that prints the drawn rows. That is worth a CER ticket if the bundle turns out to break often.
+For the lists' logic, the program bundles cerebro's own TypeScript instead of repeating it. The cleaner long-term answer is a cerebro command that prints the drawn rows. That is worth a CER ticket if the bundle turns out to break often.
 
 ## Design
 
@@ -80,11 +82,11 @@ cerebro tools and round files
 
 ### 1. The bridge
 
-A Python program in `bridge/`, started at John's logon by a scheduled task, `SwitchboardPrBridge`, which starts it again if it has stopped. It finds cerebro through Claude Code's list of marketplaces, and `SWITCHBOARD_CEREBRO_ROOT` overrides that. It imports none of cerebro's Python: every read and write goes through a tool's command line and JSON.
+A Node program in `bridge/`, started at John's logon by a scheduled task, `SwitchboardPrBridge`, which starts it again if it has stopped. It finds cerebro through Claude Code's list of marketplaces, and `SWITCHBOARD_CEREBRO_ROOT` overrides that. Node, because the rules it needs are cerebro's own TypeScript functions, which it can then call directly. It imports none of cerebro's Python: every read and write goes through a tool's command line and JSON.
 
-**Lists.** Every 5 minutes, and when John pulls to refresh, it makes the reads the pane makes: the two queues, the two session listings, the pull requests Jira lists for each ticket, and the ticket's other pull requests. Without the Jira read, tickets are grouped from Bitbucket alone and the phone says so. Where the pane saved a newer answer less than 5 minutes ago, it uses that and skips the read. It never writes the pane's saved answers or cerebro's store as part of a list read.
+**Lists.** Every 5 minutes, and when John pulls to refresh, it makes the reads the pane makes: the two queues, the two session listings, the pull requests Jira lists for each ticket, and the ticket's other pull requests. Without the Jira read, tickets are grouped from Bitbucket alone and the phone says so. It never writes the pane's saved answers or cerebro's store as part of a list read.
 
-A Node script then produces the rows. It is bundled from cerebro's own functions for joining, hiding, sorting and wording rows (`queue-join.ts`, `queue.tsx`, `my-work.tsx`, `round-state.ts`), and bundled again whenever those files change. If the bundle or a row's shape fails, the phone keeps the last lists, with the time they were read and the reason. They are never shown as current.
+The rows come from code bundled from cerebro's own functions for joining, hiding, sorting and wording rows (`queue-join.ts`, `queue.tsx`, `my-work.tsx`, `round-state.ts`), and bundled again whenever those files change. If the bundle or a row's shape fails, the phone keeps the last lists, with the time they were read and the reason. They are never shown as current.
 
 **Rounds.** It looks at the `rounds` and `relay` folders every 2 s and, on a change, reads the newest round of each ticket that is not over, plus the newest sent round of each ticket. A sent round stays until a newer one starts, its pull requests are all merged or declined, or 7 days have passed, so John can always read the report after a Send.
 
@@ -217,10 +219,13 @@ His global CLAUDE.md, and cerebro's skill text where it says so, count a press i
 
 Both stages need CER-117 in the cerebro clone the bridge reads, which John's Windows clone has now and master does not. Switching that clone to master before CER-117 merges would stop the lists, and the phone would say why.
 
-- **A: the lists.** Bridge, service, the three lists with each round's state, their notifications.
+- **A: the lists.** Bridge, service, the three lists with each round's state, and the notifications for pull requests that newly wait on John. A round's own notifications come with B, when he can act on them.
 - **B: triage.** Before any phone work, a spike makes one relay request from a plain program for a throwaway ticket, once for each environment, and confirms the work session wakes. If it does not, the design comes back to John.
 
-Each stage gets its own plan and is usable by itself.
+- **C: act on findings.** Start a review, read its findings, rule on them, send them. Needs its own design.
+- **D: the usage and Team boxes.** Needs its own design.
+
+Order (John, 2026-12-22): A, B, D, C. Each stage gets its own plan and is usable by itself.
 
 ## Left to the builder
 
