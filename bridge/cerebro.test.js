@@ -103,15 +103,39 @@ test('runTool answers the JSON a tool prints, non-ASCII intact', async () => {
 
 test('runTool returns the last stderr line on a failure', async () => {
 	const root = await stubTool('import sys\nsys.stderr.write("Traceback\\n  File\\nValueError: no token\\n\\n")\nsys.exit(3)\n')
-	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'ValueError: no token' })
+	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'ValueError: no token', code: 3 })
 })
 
 test('runTool says so when a tool prints something else', async () => {
 	const root = await stubTool('print("hello")\n')
-	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'tool.py did not answer JSON' })
+	assert.deepEqual(await runTool(root, 'tool.py', []), { error: 'tool.py did not answer JSON', code: 0 })
 })
 
 test('runTool gives up after its timeout', async () => {
 	const root = await stubTool('import time\ntime.sleep(30)\n')
-	assert.deepEqual(await runTool(root, 'tool.py', [], { timeoutMs: 1000 }), { error: 'timed out after 1 s' })
+	assert.deepEqual(await runTool(root, 'tool.py', [], { timeoutMs: 1000 }), { error: 'timed out after 1 s', code: null })
+})
+
+test('standard input reaches the tool as UTF-8, and a tool given none reads an empty one', async () => {
+	const root = await stubTool('import json, sys\nd = sys.stdin.buffer.read()\nprint(json.dumps({"n": len(d), "t": d.decode("utf-8")}))\n')
+	const text = 'café $(x) "q" 🚀\n<b>'
+	assert.deepEqual(await runTool(root, 'tool.py', [], { stdin: text }), { json: { n: Buffer.byteLength(text), t: text } })
+	assert.deepEqual(await runTool(root, 'tool.py', []), { json: { n: 0, t: '' } })
+})
+
+test('a tool never sees the Claude session the bridge may have been started from', async () => {
+	const root = await stubTool('import json, os\nprint(json.dumps(sorted(k for k in os.environ if k.startswith("CLAUDE"))))\n')
+	const before = process.env.CLAUDE_CODE_SESSION_ID
+	process.env.CLAUDE_CODE_SESSION_ID = 'someone'
+	try {
+		assert.deepEqual(await runTool(root, 'tool.py', []), { json: [] })
+	} finally {
+		if (before === undefined) delete process.env.CLAUDE_CODE_SESSION_ID
+		else process.env.CLAUDE_CODE_SESSION_ID = before
+	}
+})
+
+test('a tool that ends without reading its input is judged by its exit', async () => {
+	const root = await stubTool('import sys\nsys.stderr.write("refused\\n")\nsys.exit(4)\n')
+	assert.deepEqual(await runTool(root, 'tool.py', [], { stdin: 'x'.repeat(200_000) }), { error: 'refused', code: 4 })
 })

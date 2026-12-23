@@ -175,3 +175,48 @@ test('a title with quotes, emoji and < is unchanged', opts, () => {
 	const { lists } = build({ live: answer({ open: [queuePr(1, { title, ticket: null, tickets: [] })] }) })
 	assert.equal(lists.asked[0].prs[0].title, title)
 })
+
+const triaged = (over, rounds) => build({ records: {}, ...over }, rounds).lists.mine
+const record = (over = {}) => ({ record: { key: 'DM-7', session_id: 'owner-1', cwd: '/home/jo/work/x', env: 'WSL', at: 'x', handing_off: null, ...over } })
+
+test('a ticket\'s triage takes its hidden pull requests too, and names its session', opts, () => {
+	const my_work = [workPr(7), workPr(8, { tickets: ['DM-7'], draft: true }), workPr(9)]
+	const [item] = triaged({ live: answer({ my_work }), records: { 'DM-7': record() } }).filter(i => i.round_key === 'DM-7')
+	assert.deepEqual(item.triage, { key: 'DM-7', prs: ['DM/rpdmx/7', 'DM/rpdmx/8'], target: { env: 'WSL', name: 'x', running: true }, receiver: true, offer: [], why: null })
+	assert.equal(item.round_open, false)
+})
+
+test('a ticket no session has worked offers the environments a cerebro session is open in', opts, () => {
+	const live = answer({ my_work: [workPr(7)] })
+	assert.deepEqual(triaged({ live, records: { 'DM-7': null } })[0].triage.offer, ['WIN', 'WSL'])
+	const quiet = buildLists(rules, raw({ live, records: { 'DM-7': null } }), { rounds: [], relay: relay(), error: null },
+		{ WIN: { at: relay().beats.WIN, seenAt: NOW - 600_000 } }, NOW).lists.mine[0].triage
+	assert.deepEqual([quiet.offer, quiet.why], [['WSL'], null])
+})
+
+test('a pull request with no ticket and no session says why its triage cannot start here', opts, () => {
+	const live = answer({ my_work: [workPr(7, { tickets: [], title: 'No ticket', from_branch: 'x' })] })
+	const [item] = triaged({ live, records: { 'DM-rpdmx-7': null } })
+	assert.deepEqual([item.triage.key, item.triage.offer, item.triage.why], ['DM-rpdmx-7', [], 'No session has worked this pull request. Start its triage at your desk.'])
+})
+
+test('a session record that could not be read says so', opts, () => {
+	const [item] = triaged({ live: answer({ my_work: [workPr(7)] }), records: { 'DM-7': { error: 'locked' } } })
+	assert.deepEqual([item.triage.target, item.triage.offer, item.triage.why], [null, [], 'Its session could not be read: locked'])
+})
+
+test('only a row the pane would start a triage on offers one, and one with a round opens it', opts, () => {
+	const live = answer({ my_work: [workPr(7), workPr(8, { waiting_on: 'reviewers' })] })
+	const items = triaged({ live, records: { 'DM-7': record() } }, [round('DM-7', 'triage-ready')])
+	assert.deepEqual(items.map(i => [i.round_key, i.triage, i.round_open]).sort(), [['DM-7', null, true], ['DM-8', null, false]])
+	assert.equal(build({ live: answer({ open: [queuePr(1)] }) }).lists.asked[0].triage, null)
+})
+
+test('a requested round the bridge woke a busy session for is starting, not stalled', opts, () => {
+	const busy = relay()
+	busy.live.WSL[0].status = 'busy'
+	const rounds = [round('DM-7', 'requested', { owner: null, at_work: true, updated_at: '2026-12-22T17:50:00Z' })]
+	const at = woken => buildLists(rules, raw({ live: answer({ my_work: [workPr(7)] }) }), { rounds, relay: busy, error: null }, {}, NOW, woken).lists.mine[0].status
+	assert.match(at({}), /not picked up/)
+	assert.match(at({ 'DM-7': { sessionId: 'owner-1', env: 'WSL' } }), /^starting/)
+})

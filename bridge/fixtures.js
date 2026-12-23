@@ -51,3 +51,36 @@ export const relay = () => ({
 	requests: [], beats: { WIN: '2026-12-22T17:59:50Z', WSL: '2026-12-22T17:59:50Z' },
 	live: { WIN: [], WSL: [{ sessionId: 'owner-1', kind: 'interactive', status: 'idle', waitingFor: null, cwd: '/home/jo/work/x', id: null, name: 'x' }] },
 })
+
+/** One whole round as `show` answers it, a triage waiting on the person unless `over` says otherwise. */
+export const whole = (key, phase = 'triage-ready', over = {}) => ({
+	version: 1, key, round: 1, rev: 7, mode: 'pane', phase, created_at: '2026-12-22T17:30:00Z', updated_at: '2026-12-22T17:59:00Z',
+	owner: { session_id: 'owner-1', env: 'WSL', cwd: '/home/jo/work/x' }, handoff: null, failure: null,
+	prs: [{
+		pr: 'DM/rpdmx/7', title: 'DM-7 - Fix the reader', url: 'https://example.com/7', source_branch: 'bugfix/DM-7', target_branch: 'next-gen',
+		checkout: '/home/jo/work/x', hold: true, hold_struck: false, stop: null, ahead: [{ sha: 'a1b2c3d', subject: 'earlier' }],
+	}],
+	pushes: [{ pr: 'DM/rpdmx/7', branch: 'bugfix/DM-7' }], cherry_picks: [],
+	rows: [{
+		id: 'T1', rev: 2, pr: 'DM/rpdmx/7', thread: 20214, task: 20215, reviewer: 'alee', bot: false, ask: 'null check before the cast',
+		comment: 'Can this be null?', verdict: 'fix', reasoning: 'It can.', plan: 'Check first.', defer: null, rereview: null, twin: null, gone: false,
+	}],
+	plan_rev: 3, rulings: {}, questions: [], queries: [], notes: [], batch: null, presses: { triage: { by: 'person', at: '2026-12-22T17:30:00Z' } },
+	report: null, report_rev: 0,
+	view: {
+		rows: [{ id: 'T1', effective: 'fix', overruled: false, ruling_stale: false, needs_verdict: false }], threads: [], open_questions: [], open_queries: [],
+		pins: { approve: { T1: 2, '@plan': 3 }, send: { '@plan': 3 }, resolve: { '@report': 0 } },
+		labels: { approve: 'APPROVED: 1 fix, pushes 1 branch', send: null, resolve: null },
+		can_press: { approve: { ok: true }, send: { ok: false, why: 'no reply batch yet' }, resolve: { ok: false, why: 'no report yet' } },
+		auto_sendable: false, auto_send_reasons: ['no reply batch yet'], at_work: false, earlier: [],
+	},
+	...over,
+})
+
+/** A relay request made by the bridge, as `relay-list` gives it. */
+export const request = (key, over = {}) => ({
+	key, id: 'req-1', env: 'WSL', what: 'triage approved', manual: true, may_resume: false, allow_edits: null,
+	target: { session_id: 'owner-1', cwd: '/home/jo/work/x' }, picked: false, pinned: ['DM/rpdmx/7'], round: 1, phase: 'approved',
+	requested_at: '2026-12-22T17:59:30Z', requested_by: { session_id: null, env: 'WIN' }, claimed: null, next: null, result: null,
+	passed: [], passes: {}, pass_why: null, passed_at: null, ...over,
+})

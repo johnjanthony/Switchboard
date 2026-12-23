@@ -1,11 +1,14 @@
 // The three lists as the findings pane draws them, from one cycle's reads. Which rows show, their order, their words and
 // whose move it is are all cerebro's functions (`rules`); this only arranges their answers for the phone.
 
+import { sessionShown } from './rounds.js'
+
 // The round glyphs that mean the round waits on the person.
 const YOURS = new Set(['triage', 'yours', 'send', 'retry', 'resolve'])
 const ACTIONS = { review: 'Review', 're-review': 'Re-review', finish: 'Finish' }
 // The environment the bridge runs in, as cerebro names it.
 const HERE = 'WIN'
+const ENVS = ['WIN', 'WSL']
 
 const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -46,12 +49,32 @@ function reviewItems(rules, rows, nowMs, whole = false) {
 		const shown = members.map(drawn)
 		const prs = members.map((r, i) => line(r.pr, { title: r.title ?? '', author: r.author, verdict: verdictOf(r.verdict), status: shown[i].status, tone: shown[i].tone, at: r.activityAt }))
 		const own = item.kind === 'pr' ? shown[0] : { status: `${members.length} PRs`, tone: null }
-		return { kind: item.kind, key: item.key ?? null, status: own.status, tone: own.tone, yours: shown.some(s => s.yours), round_key: null, prs }
+		return { kind: item.kind, key: item.key ?? null, status: own.status, tone: own.tone, yours: shown.some(s => s.yours), round_key: null, round_open: false, triage: null, prs }
 	})
 }
 
+/**
+ * What starting a triage on `key` would take: the pull requests drawn, then your others on the ticket, which the round
+ * answers too; the session that would work it, or with none the environments one can be started in; and why it cannot be
+ * started from here. `record`: the session read for the key (readAll's `records`).
+ */
+function triageOf(rules, key, drawn, work, record, relay, seen, nowMs) {
+	const id = p => `${p.project}/${p.repo}/${p.id}`
+	const byTicket = !rules.isPrKey(key)
+	const prs = [...new Set([...drawn, ...(byTicket ? work.filter(p => (p.tickets ?? []).includes(key)) : [])].map(id))]
+	const known = record?.record ?? null
+	const { session, receiver } = sessionShown(rules, rules.targetOf(null, known, 'triage'), relay, seen, nowMs)
+	const failed = record?.error !== undefined
+	const offer = known === null && !failed && byTicket && relay !== null ? ENVS.filter(env => rules.beatFresh(relay.beats, env, nowMs, seen)) : []
+	const why = failed ? `Its session could not be read: ${record.error}`
+		: known !== null || offer.length > 0 ? null
+		: byTicket ? 'No session has worked this ticket, and no cerebro session is open on your PC to start one.'
+		: 'No session has worked this pull request. Start its triage at your desk.'
+	return { key, prs, target: session, receiver, offer, why }
+}
+
 /** Your own PRs' lines, each with where its round stands; `all`: with your drafts, parked PRs and those with no reviewers. */
-function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
+function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 	const work = raw.live.my_work ?? []
 	const { rounds, relay } = roundsRead
 	// Asked for as another environment's, so sessions listed by a beat long gone count as none, not as still running.
@@ -62,7 +85,7 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
 	const needsPerson = rules.needsPersonKeys(botRows)
 	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, p.review_bot_listed !== false && needsPerson.has(rules.myWorkKey(p)))
 	const itemsOf = rows => {
-		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges })
+		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges, woken })
 		return rules.groupMyWork(rows, open).map(item => {
 			const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
 			const key = item.key ?? rules.roundKeyOf(item.row, rows, open)
@@ -72,7 +95,8 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
 			return {
 				kind: item.kind, key: item.key ?? null, status: own.text, tone: own.tone,
 				yours: drawn === null ? members.some(m => m.row.waiting_on === 'me') : YOURS.has(drawn.glyph),
-				round_key: key,
+				round_key: key, round_open: drawn?.press === 'open' || drawn?.title === 'open',
+				triage: drawn?.press === 'triage' ? triageOf(rules, key, members.map(m => m.row), work, raw.records?.[key], relay, seen, nowMs) : null,
 				prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
 			}
 		})
@@ -85,9 +109,9 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs) {
 /**
  * The lists for the phone, how many rows each hides, each list with those rows in it (`all`, null when it hides none), how many things wait on the person, and what the pane would announce
  * (`moves`, null while your own queue could not be read). A list whose read failed is null. `seen`: the relay beats as
- * this bridge first saw them, handed back for the next call.
+ * this bridge first saw them, handed back for the next call. `woken`: the session the bridge last woke for each round key.
  */
-export function buildLists(rules, raw, roundsRead, seen, nowMs) {
+export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 	const beats = roundsRead.relay === null ? seen : rules.noteBeats(seen, roundsRead.relay.beats, nowMs)
 	const me = raw.live?.me
 	const botRows = raw.bot === null ? [] : rules.joinQueue(kept(rules, raw.botSessions ?? [], raw.bot, true), raw.bot, raw.jira,
@@ -105,7 +129,7 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs) {
 	if (raw.bot !== null) review('bot')
 	if (raw.live === null) return { lists, all, hidden, waiting: 0, moves: null, seen: beats }
 	review('asked')
-	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs)
+	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs, woken)
 	lists.mine = own.items
 	hidden.mine = own.hidden
 	all.mine = own.all

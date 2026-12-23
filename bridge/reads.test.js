@@ -31,7 +31,7 @@ test('only the allowed commands run', opts, async () => {
 		'merge-check': { state: 'OPEN', draft: false, can_merge: true, conflicted: false, vetoes: [], to_branch: 'next-gen', gated: false, needs_work_unanswered: [], mine: true },
 	})
 	await readAll(run, rules, [offered], NOW)
-	assert.deepEqual([...new Set(calls.map(c => c[1]))].sort(), ['bot-queue', 'dev-prs', 'merge-check', 'review-queue', 'sessions'])
+	assert.deepEqual([...new Set(calls.map(c => c[1]))].sort(), ['bot-queue', 'dev-prs', 'merge-check', 'review-queue', 'session', 'sessions'])
 })
 
 test('stored sessions are asked about, but not ones whose PR is over or unreadable', opts, async () => {
@@ -110,4 +110,19 @@ test('the rounds and the relay are read together, each failure said', opts, asyn
 	assert.deepEqual([read.rounds.length, read.error], [1, null])
 	const bad = await readRounds(fakeRun({ list: { error: 'locked' }, 'relay-list': relay() }).run)
 	assert.deepEqual(bad, { rounds: null, relay: null, error: 'locked' })
+})
+
+test('the session of each ticket that waits on you is read, none and a failure told apart', opts, async () => {
+	const my_work = [workPr(7), workPr(8), workPr(9), workPr(6, { waiting_on: 'reviewers' })]
+	const { run, calls } = fakeRun({ ...base(), 'review-queue': answer({ my_work }) })
+	const records = { 'DM-7': { json: { key: 'DM-7', session_id: 's' } }, 'DM-8': { error: 'no session recorded', code: 2 }, 'DM-9': { error: 'locked', code: 3 } }
+	const asked = []
+	const raw = await readAll(async (tool, args, options) => {
+		if (args[0] !== 'session') return run(tool, args, options)
+		asked.push(args[1])
+		return records[args[1]]
+	}, rules, [], NOW)
+	assert.deepEqual(asked.sort(), ['DM-7', 'DM-8', 'DM-9'])
+	assert.deepEqual(raw.records, { 'DM-7': { record: { key: 'DM-7', session_id: 's' } }, 'DM-8': null, 'DM-9': { error: 'locked' } })
+	assert.ok(calls.length > 0)
 })

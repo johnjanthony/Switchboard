@@ -15,8 +15,11 @@ export const EXPORTS = {
 	'queue-join': ['joinQueue', 'splitSections', 'withBotStanding', 'writeBacks'],
 	queue: ['queueRows', 'groupRows', 'queueAction', 'findingsShown', 'claimedHidden'],
 	'my-work': ['myWorkRows', 'groupMyWork', 'rowMove', 'ticketMove', 'memberTitle', 'needsPersonKeys', 'teammatesAtWork'],
-	'round-state': ['rowRounds', 'roundKeyOf', 'openRoundKeys', 'roundKept', 'myWorkKey'],
-	dispatch: ['noteBeats', 'liveThere'],
+	'round-state': ['rowRounds', 'roundKeyOf', 'openRoundKeys', 'roundKept', 'myWorkKey', 'isPrKey'],
+	dispatch: [
+		'noteBeats', 'liveThere', 'stallOf', 'targetOf', 'handingOffFor', 'chatHold', 'workspaceRefusal', 'relayOf', 'relayLine', 'beatFresh', 'asksOf', 'isOver',
+	],
+	'triage-view': ['pressLine', 'relayShown', 'verdictLive', 'rowProblem', 'handoffShown'],
 	resolvable: ['mergeAgrees', 'resolveKey'],
 	notify: ['actionable', 'entered', 'notificationBody'],
 	'session-arg': ['sessionRef'],
@@ -73,11 +76,20 @@ export async function loadRules(root, cacheDir) {
 	return { rules, fingerprint: print }
 }
 
-/** Runs one of cerebro's tools and answers its JSON, or why there is none. Never rejects. */
-export function runTool(root, tool, args, { timeoutMs = 60_000 } = {}) {
+/** The environment a tool runs in: with no Claude session's id, which a store command would record as the one asking. */
+function toolEnv() {
+	const kept = Object.entries(process.env).filter(([name]) => !name.toUpperCase().startsWith('CLAUDE'))
+	return { ...Object.fromEntries(kept), PYTHONIOENCODING: 'utf-8' }
+}
+
+/**
+ * Runs one of cerebro's tools and answers `{ json }`, or `{ error, code }`: why there is none and the tool's exit code,
+ * null when it did not exit by itself. `stdin` is the text it reads. Never rejects.
+ */
+export function runTool(root, tool, args, { timeoutMs = 60_000, stdin = '' } = {}) {
 	return new Promise(resolve => {
 		const child = spawn('python', [join(root, 'tools', tool), ...args], {
-			windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, PYTHONIOENCODING: 'utf-8' },
+			windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'], env: toolEnv(),
 		})
 		const out = []
 		const err = []
@@ -90,19 +102,22 @@ export function runTool(root, tool, args, { timeoutMs = 60_000 } = {}) {
 		child.stderr.on('data', d => err.push(d))
 		child.on('error', e => {
 			clearTimeout(timer)
-			resolve({ error: e.message })
+			resolve({ error: e.message, code: null })
 		})
+		// A tool may refuse and exit before it reads its input; its exit says what happened.
+		child.stdin.on('error', () => {})
+		child.stdin.end(stdin, 'utf8')
 		child.on('close', code => {
 			clearTimeout(timer)
-			if (late) return resolve({ error: `timed out after ${timeoutMs / 1000} s` })
+			if (late) return resolve({ error: `timed out after ${timeoutMs / 1000} s`, code: null })
 			if (code !== 0) {
 				const lines = Buffer.concat(err).toString('utf8').split(/\r?\n/).map(l => l.trim()).filter(l => l !== '')
-				return resolve({ error: lines.at(-1) ?? `${tool} exited ${code}` })
+				return resolve({ error: lines.at(-1) ?? `${tool} exited ${code}`, code })
 			}
 			try {
 				resolve({ json: JSON.parse(Buffer.concat(out).toString('utf8')) })
 			} catch {
-				resolve({ error: `${tool} did not answer JSON` })
+				resolve({ error: `${tool} did not answer JSON`, code })
 			}
 		})
 	})

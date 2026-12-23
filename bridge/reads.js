@@ -5,6 +5,10 @@ const FINDINGS = 'findings-store-tool/findings_store_tool.py'
 const BITBUCKET = 'bitbucket-tool/bitbucket_tool.py'
 const JIRA = 'jira-tool/jira_tool.py'
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
+const TICKET = 'ticket-tool/ticket_tool.py'
+
+// The exit code cerebro's tools give for something that is not there.
+const NOT_FOUND = 2
 
 const idOf = p => `${p.project}/${p.repo}/${p.id}`
 
@@ -16,7 +20,8 @@ function checks(sessions) {
 
 /**
  * One cycle: your queue and your own PRs (`live`), the review bot's (`bot`), the sessions behind both, what Jira lists
- * for the tickets, and whether each round that offers resolve could merge. `rounds`: the newest round of each ticket, or
+ * for the tickets, the work session recorded for each ticket that waits on you (`records`), and whether each round that
+ * offers resolve could merge. `rounds`: the newest round of each ticket, or
  * null. `run(tool, args, options)` answers `{ json }` or `{ error }`.
  */
 export async function readAll(run, rules, rounds, nowMs) {
@@ -40,14 +45,27 @@ export async function readAll(run, rules, rounds, nowMs) {
 	let { live } = mine
 	let jira = {}
 	let merges = {}
+	let records = {}
 	if (live !== null) {
-		const [tickets, checked] = await Promise.all([readTickets(run, rules, live, nowMs), readMerges(run, rules, rounds, live.my_work ?? [])])
+		const work = live.my_work ?? []
+		const [tickets, checked, sessions] = await Promise.all([readTickets(run, rules, live, nowMs), readMerges(run, rules, rounds, work), readRecords(run, rules, work)])
 		live = tickets.live
 		jira = tickets.jira
 		errors.jira = tickets.error
 		merges = checked
+		records = sessions
 	}
-	return { sessions: mine.sessions, botSessions: bot.sessions, live, bot: bot.bot, jira, merges, errors }
+	return { sessions: mine.sessions, botSessions: bot.sessions, live, bot: bot.bot, jira, merges, records, errors }
+}
+
+/** The session recorded for each key a triage could start on: `{ record }`, null with none, or `{ error }`. */
+async function readRecords(run, rules, work) {
+	const keys = [...new Set(work.filter(p => p.waiting_on === 'me').map(p => rules.roundKeyOf(p, work)))]
+	return Object.fromEntries(await Promise.all(keys.map(async key => {
+		const read = await run(TICKET, ['session', key, '--format', 'json'])
+		if (read.error === undefined) return [key, { record: read.json }]
+		return [key, read.code === NOT_FOUND ? null : { error: read.error }]
+	})))
 }
 
 /** What Jira lists for the tickets of `live`, and `live` with the open PRs among them it had not mentioned. */
