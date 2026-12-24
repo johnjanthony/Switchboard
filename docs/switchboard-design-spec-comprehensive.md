@@ -838,11 +838,12 @@ Target picker. List of every Active conversation except the long-pressed source.
 
 ### 12.6 FCM channels
 
-Four notification channels at two `IMPORTANCE` levels:
+Five notification channels at two `IMPORTANCE` levels:
 - **Questions** (`IMPORTANCE_HIGH`) — `ask_human` questions; banner + sound.
 - **Documents** (`IMPORTANCE_DEFAULT`) — `send_document_human`.
 - **Updates** (`IMPORTANCE_DEFAULT`) — the default bucket for everything else, including agent-status updates and collab-relay pushes (`post_agent_message`, `message_and_await_agent`), not only `notify_human`.
 - **In the car** (`IMPORTANCE_HIGH`) — what would go to Documents or Updates, while the phone is connected to a car. Android Auto announces only high importance; anything less just raises the count on its screen (seen in the Desktop Head Unit, 2026-12-23).
+- **Listening** (`IMPORTANCE_DEFAULT`, no sound) — the document being read aloud in the car, so that a thought about it can be sent (§12.9).
 
 FCM tap deep-links to Page B for the referenced conversation and scrolls to the specific message.
 
@@ -859,6 +860,14 @@ There is no watch app. A paired Wear OS watch shows the phone's notifications th
 A separate screen (`sessions` nav destination, reached from Page A's overflow menu), listing the raw session roster rather than conversations: a LIVE section and a collapsible "RECENTLY ENDED (n)" section, per-session needs-attention marking with acknowledgment, a multi-select CONVENE mode that gathers chosen sessions into one conversation (flow semantics: §2.5), and a per-row menu ("Convene into…" / "Details" / "Resume…"). This is where `resume_session` (§9.1) originates. Supporting pure policy lives in the shared `SessionBoardPolicy` module. Each row's first line carries the session's model chip (§10.4).
 
 ---
+
+### 12.9 Listening to documents
+
+Documents (`.md`, `.markdown`, `.txt`) and messages over 800 characters join a list on the phone when their push arrives (`ListenStore`, the newest 30 for 14 days); `FetchTextWorker` gets the full text. `ListenService`, a Media3 library service, offers the list to Android Auto in two tabs and plays an entry as one track per heading (`tracksOf`), a long section in parts of at most 1,300 characters. `SpeechRenderer` makes a track's audio with the phone's own voice when the player opens it, which for the next track is while the current one plays; a voice that needs the network is never used. `SectionPlayer` moves next and previous by section (by part in a document of one section) and words the errors. The place and the heading last heard are kept per entry. The service turns away apps that are neither this one, the system or trusted by it, Android Auto, nor Google's assistants.
+
+While a car is connected, playing a document posts its message again on the Listening channel, once per drive, and a reply to it names the section (§2.6). When Android Auto connects to the player, questions still open are posted again; those the server does not list are passed over, and all are posted when the server cannot be reached within 10 seconds.
+
+On the phone, a document's row has **Listen** (then Fetching, Listening) and Android's media controls show the player.
 
 ## 13. Operational
 

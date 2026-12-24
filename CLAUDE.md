@@ -119,12 +119,15 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     fcm/MessageNotifier.kt   Conversation messages as messaging notifications, which Android Auto reads aloud and takes replies to
     reply/                   Replies to notifications: ReplyPolicy (pure wording and shapes), ReplyService (the buttons), ReplyOutbox (kept on disk), ReplyWorkers (sending, and telling John)
     speech/SpeechText.kt     Pure: markdown as speech
+    JsonListFile.kt          A list kept in one file, replaced in one step (replies, open questions, the things to listen to)
+    listen/                  The audio player for documents: Tracks and ListenPolicy (pure), ListenStore (the list on disk), FetchTextWorker, SpeechRenderer and SpeechDataSource (tracks spoken into files as the player opens them), SectionPlayer, ListenTree (the car's lists), ListenService (Media3), ListenControl (the app's own hold on it)
     network/Models.kt        Data classes (@PropertyName annotated): ConversationSummary/Member/Row, RegistrySession, widget DTOs
   app/src/main/java/io/github/johnjanthony/switchboard/
     MainActivity.kt          NavHost (conversation list / chat / sessions board / markdown viewer) + dialog hoisting
-    fcm/SwitchboardFirebaseMessagingService.kt  Push notifications (four channels, one for the car, tap-to-conversation; a question's notification clears when the question ends)
+    fcm/SwitchboardFirebaseMessagingService.kt  Push notifications (five channels, two for the car, tap-to-conversation; a question's notification clears when the question ends)
     ui/                      Compose screens + composables (ConversationListScreen, SessionsBoardScreen, sheets, row composables)
     ui/theme/                Material3 dark "console" theme (Brass/Jade/Coral palette)
+  app/src/androidTest/       ListenServiceTest (the player with the emulator's real voice) and FakeCar (stands in for Android Auto's "a car is connected")
   app/build.gradle           Markwon, Firebase, Compose dependencies
 watchtower/                  Windows client (.NET 9 / WinForms taskbar widget) — "Switchboard Watchtower"
   Switchboard.Watchtower.sln
@@ -238,6 +241,18 @@ Every push that carries a conversation becomes a messaging notification on the p
 - **These entries stay valid for 24 h,** every other command for 10 minutes. Replies of one conversation are handled one at a time, in the order they were sent.
 - **Newer Android keeps a notification that was replied to** and ignores the app's cancel until it is posted again (seen on the emulator's Android 17; `MessageNotifier.clear` handles it). In the car that is left alone, so that a second thought can be said to the same message.
 - **Testing without buzzing John's phone:** real pushes go to FCM topics, which his phone is on too. Send `push_data(...)` to the emulator's own token instead (`shared_prefs/com.google.android.gms.appid.xml`, readable with `run-as`). An emulator started from a snapshot can sit on a dead push connection; airplane mode on and off wakes it.
+
+### Listening to documents
+
+The phone app is an audio player too, on the phone (**Listen** beside a document) and in Android Auto (tabs Documents and Messages). Design: the same spec as above; plan-level decisions are in its "As built: stage 2".
+
+- **What is on the list:** every `.md`, `.markdown` and `.txt` document pushed to the phone, and every message over 800 characters; the newest 30, for 14 days, in app-private storage outside Android's backup (`noBackupFilesDir/listen`, a folder per entry). Background work fetches the text; audio is made only when the player opens a track, and dropped again.
+- **A track is a section,** or a part of at most 1,300 characters of a long one, so that the first sound comes within about 3 seconds. The player opens the next track while one plays, and that is the read-ahead. Next and previous skip over parts, except in a document of one section, where they go by its parts.
+- **Nothing goes to a speech service:** a default voice that needs the network gives way to one on the phone in the same language, or to an error that says so.
+- **The message to answer** ("You are listening to ...") goes out only while a car is connected, once per document and drive, on the silent Listening channel. The section in the reply's note is `ListenStore.section`, the heading last heard.
+- **Open questions** (`OpenQuestions`) are posted again when Android Auto connects to the player, after a look at the server's `pending_questions`. One not listed there is passed over, not forgotten.
+- **Never read with `get()` what a push has just told of.** Where the app keeps a conversation in step, `get()` answers from the phone's own copy, which lags after a cold start, and says that nothing is there. It failed new documents 3 times out of 3 on the emulator. Use `awaitExisting` (`DatabaseReads.kt`).
+- **Checks on the emulator:** build `:app:assembleDebug :app:assembleDebugAndroidTest`, `adb install -r -t` both, then `adb shell am instrument -w io.github.johnjanthony.switchboard.test/androidx.test.runner.AndroidJUnitRunner` (about 30 s). Never Gradle's `connectedAndroidTest`, which uninstalls the app and with it the sign-in. With the test APK installed, `adb shell content update --uri content://androidx.car.app.connection --bind CarConnectionState:i:2` puts the app in the car.
 
 ## Architectural constraints (decided)
 

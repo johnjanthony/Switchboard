@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-23
 **Status:** approved by John 2026-12-23, after a reviewer agent read it against the code. The delivery mechanism under Replies and Server, and how a long section starts quickly, were changed with the build plans the same day.
-**Built:** stage 1, on 2026-12-23 (see As built, at the end). Stages 2 to 4 are open.
+**Built:** stages 1 and 2, on 2026-12-23 (see As built, at the end). Stage 2 has been checked on the emulator only. Stages 3 and 4 are open.
 **Backlog:** T-013 (Android Auto messaging-style integration). Its voice-spawn stretch stays out.
 **Replaces for this surface:** `docs/Multi-Surface Voice and Summary Integration.md`, SB-04 to SB-08.
 **Evidence:** a throwaway app run on John's phone (Pixel 11 Pro Fold, Android 17, Android Auto 18.3) against Google's Desktop Head Unit 2.1 on 2026-12-23. Source and simulator: `C:\Work\Claude-Scratch\T-013-auto-spike`. "Measured" below means seen there.
@@ -212,3 +212,18 @@ What differs from the design above, or was learned. The mechanics are in `CLAUDE
 - **Everything is announced in the car** through a high-importance channel used only there. Android Auto merely counts anything lower.
 - **The notice about an unconfirmed reply** comes 10 minutes after it was spoken, or up to about 17 while the phone dozes.
 - **Checked** on the emulator, and in the Desktop Head Unit with John's phone. The car's voice itself, a watch, and a real car were not.
+
+## As built: stage 2 (2026-12-23)
+
+What differs from the design above, or was learned. The mechanics are in `CLAUDE.md`, "Listening to documents".
+
+- **Checked on the emulator only.** Android Auto was stood in for by a test provider that says a car is connected. Open until the car simulator: whether the "You are listening to" message shows in the car from a silent channel, and whether questions come back when Android Auto opens the player.
+- **What stands before the first heading** is shown under the document's name, but the name is not spoken: a long message is called by its own opening words.
+- **A document picked before its text has arrived** says so, and starts by itself if the text comes within 20 seconds. Later it only stands ready.
+- **Play with nothing loaded** goes on with what he last listened to.
+- **The check of open questions** may take up to 15 seconds: 10 to reach the server, since a cold app needed more than 3 once, and 5 to be sure that a question is gone.
+- **A document without headings** is moved through by its parts, since it has no sections to go to.
+- **A document that could not be downloaded** is tried again when he picks it.
+- **The message to answer** stays when the car marks it as read, and comes with the next track if the car is connected while a document already plays.
+- **Only Android Auto, Google's assistants, the system and what it trusts** may open the player, since its lists show what agents wrote.
+- **Not handled:** a block of settings at the top of a markdown file (front matter) is read out as a heading.
