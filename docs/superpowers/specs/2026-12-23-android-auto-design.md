@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-23
 **Status:** approved by John 2026-12-23, after a reviewer agent read it against the code. The delivery mechanism under Replies and Server, and how a long section starts quickly, were changed with the build plans the same day.
+**Built:** stage 1, on 2026-12-23 (see As built, at the end). Stages 2 to 4 are open.
 **Backlog:** T-013 (Android Auto messaging-style integration). Its voice-spawn stretch stays out.
 **Replaces for this surface:** `docs/Multi-Surface Voice and Summary Integration.md`, SB-04 to SB-08.
 **Evidence:** a throwaway app run on John's phone (Pixel 11 Pro Fold, Android 17, Android Auto 18.3) against Google's Desktop Head Unit 2.1 on 2026-12-23. Source and simulator: `C:\Work\Claude-Scratch\T-013-auto-spike`. "Measured" below means seen there.
@@ -199,3 +200,15 @@ Shown to John on 2026-12-23 and approved with the design.
 5. Every reply to a notification goes to one agent, not only replies to documents.
 6. The wording and limits under Permission requests.
 7. Android's backup is turned off for the whole app. Reinstalling on a new phone then starts from a fresh sign-in, with the conversations still in Firebase.
+
+## As built: stage 1 (2026-12-23)
+
+What differs from the design above, or was learned. The mechanics are in `CLAUDE.md`, "Replies from notifications".
+
+- **An agent is there only if it checks in.** The roster says "idle" for minutes after a crash or a reboot, so a reply waits up to 35 seconds for the session's next inbox poll, and is held when none comes.
+- **A relaunched agent counts as the one he answered,** also when joining gave it a number ("Claude Win 2"), if it came after the first one's last sign of life and is the only one.
+- **What he adds to his own permission answer** is not passed on, and he is told that he had already answered.
+- **"Okay" from a notification allows nothing** (see Permission requests).
+- **Everything is announced in the car** through a high-importance channel used only there. Android Auto merely counts anything lower.
+- **The notice about an unconfirmed reply** comes 10 minutes after it was spoken, or up to about 17 while the phone dozes.
+- **Checked** on the emulator, and in the Desktop Head Unit with John's phone. The car's voice itself, a watch, and a real car were not.
