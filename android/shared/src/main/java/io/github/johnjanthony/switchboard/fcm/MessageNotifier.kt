@@ -125,6 +125,9 @@ object MessageNotifier {
 		return Action.Builder(android.R.drawable.ic_menu_send, "Reply", intent)
 			.setSemanticAction(Action.SEMANTIC_ACTION_REPLY)
 			.setShowsUserInterface(false)
+			// Android Auto would offer answers of its own in place of the Reply button, and a "Yes"
+			// that it made up must not be one tap away on a permission request.
+			.setAllowGeneratedReplies(false)
 			.addRemoteInput(input)
 			.build()
 	}
