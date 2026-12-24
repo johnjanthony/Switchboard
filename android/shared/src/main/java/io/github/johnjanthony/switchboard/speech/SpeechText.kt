@@ -16,6 +16,7 @@ import org.commonmark.node.Heading
 import org.commonmark.node.HtmlBlock
 import org.commonmark.node.HtmlInline
 import org.commonmark.node.IndentedCodeBlock
+import org.commonmark.node.Node
 import org.commonmark.node.Paragraph
 import org.commonmark.node.SoftLineBreak
 import org.commonmark.node.Text
@@ -36,6 +37,25 @@ fun speechParts(text: String, format: String, maxLength: Int = 3500, skipBlocks:
 	return lines.map { it.trim() }.filter { it.isNotEmpty() }.flatMap { splitAtWords(it, maxLength) }
 }
 
+/** What stands under one heading. [heading] is null for what comes before the first. */
+data class SpokenSection(val heading: String?, val parts: List<String>)
+
+/**
+ * A document's sections, each with its parts to speak, code and tables announced as not read.
+ * Parts are not limited in length. Only markdown has headings, and only one that stands on its
+ * own is one: not one in a quotation, and not a comment in a code block.
+ */
+fun speechSections(text: String, format: String): List<SpokenSection> {
+	if (format != "markdown") return listOf(SpokenSection(null, speechParts(text, format, Int.MAX_VALUE)))
+	val sections = mutableListOf(SpokenSection(null, emptyList()))
+	for (node in generateSequence(parser.parse(text).firstChild) { it.next }) {
+		val parts = spokenLines(node, skipBlocks = true).map { it.trim() }.filter { it.isNotEmpty() }
+		if (node is Heading && parts.isNotEmpty()) sections.add(SpokenSection(parts.joinToString(" "), emptyList()))
+		else sections[sections.lastIndex] = sections.last().let { it.copy(parts = it.parts + parts) }
+	}
+	return sections.filter { it.heading != null || it.parts.isNotEmpty() }
+}
+
 /** What a document is called aloud: its file name in words, without a leading date. */
 fun documentTitle(filename: String): String {
 	val name = filename.substringBeforeLast('.').replace(Regex("^\\d{4}-\\d{2}-\\d{2}[-_ ]+"), "")
@@ -44,13 +64,15 @@ fun documentTitle(filename: String): String {
 	return name.split('-', '_', ' ').filter { it.isNotEmpty() }.joinToString(" ").replaceFirstChar { it.uppercase() }
 }
 
-private fun markdownLines(text: String, skipBlocks: Boolean): List<String> {
+private fun markdownLines(text: String, skipBlocks: Boolean): List<String> = spokenLines(parser.parse(text), skipBlocks)
+
+private fun spokenLines(root: Node, skipBlocks: Boolean): List<String> {
 	val out = StringBuilder()
 	fun codeBlock(code: String) {
 		if (skipBlocks) out.append("Code block, ${counted(code.trimEnd('\n').lines().size, "line")}, not read.") else out.append(code)
 		out.append('\n')
 	}
-	parser.parse(text).accept(object : AbstractVisitor() {
+	root.accept(object : AbstractVisitor() {
 		override fun visit(node: Text) { out.append(node.literal) }
 		override fun visit(node: Code) { out.append(node.literal) }
 		override fun visit(node: SoftLineBreak) { out.append(' ') }
@@ -98,7 +120,7 @@ private fun bodyRows(table: TableBlock): Int {
 	return generateSequence(body.firstChild) { it.next }.count { it is TableRow }
 }
 
-private fun splitAtWords(line: String, maxLength: Int): List<String> {
+internal fun splitAtWords(line: String, maxLength: Int): List<String> {
 	val parts = mutableListOf<String>()
 	var rest = line
 	while (rest.length > maxLength) {
