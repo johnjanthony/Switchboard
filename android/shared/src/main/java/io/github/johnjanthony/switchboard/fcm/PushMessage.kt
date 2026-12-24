@@ -55,7 +55,8 @@ private fun parseSuggestions(json: String?): List<String> = try {
 	emptyList()
 }
 
-private const val READ_WHOLE_CHARS = 800
+/** A longer message is only begun in the car, and joins the list to listen to. */
+const val READ_WHOLE_CHARS = 800
 private const val OPENING_CHARS = 300
 
 /**

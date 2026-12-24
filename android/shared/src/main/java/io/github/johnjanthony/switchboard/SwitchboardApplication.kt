@@ -7,6 +7,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.messaging.FirebaseMessaging
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
+import io.github.johnjanthony.switchboard.listen.resumeFetches
 import io.github.johnjanthony.switchboard.reply.resumeReplies
 import kotlin.concurrent.thread
 
@@ -25,7 +26,10 @@ class SwitchboardApplication : Application() {
 		// wiped them.
 		FirebaseMessaging.getInstance().subscribeToTopic("questions")
 		FirebaseMessaging.getInstance().subscribeToTopic("notifications")
-		thread(name = "resume-replies") { resumeReplies(this) }
+		thread(name = "resume-replies") {
+			resumeReplies(this)
+			resumeFetches(this)
+		}
 
 		// Track whole-app foreground state so the shared view model can gate
 		// server-visible side effects (unread zeroing) on the user actually

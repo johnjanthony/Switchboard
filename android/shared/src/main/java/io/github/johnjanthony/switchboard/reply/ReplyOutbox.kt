@@ -2,51 +2,25 @@ package io.github.johnjanthony.switchboard.reply
 
 import android.content.Context
 import android.util.Log
-import org.json.JSONArray
+import io.github.johnjanthony.switchboard.JsonListFile
+import io.github.johnjanthony.switchboard.stringOrNull
 import org.json.JSONObject
 import java.io.File
-import java.io.FileOutputStream
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
 
-/**
- * John's replies until the server has accounted for them, oldest first. Each change replaces the
- * whole file in one step, so a process that dies leaves the last good one.
- */
-class ReplyOutbox(private val file: File, private val log: (String) -> Unit = { Log.e("Switchboard", it) }) {
+/** John's replies until the server has accounted for them, oldest first. */
+class ReplyOutbox(file: File, log: (String) -> Unit = { Log.e("Switchboard", it) }) {
+	private val stored = JsonListFile(file, "The stored replies", ::toJson, ::fromJson, log)
 
 	fun add(reply: OutboxReply) = change { it + reply }
 
-	fun all(): List<OutboxReply> = synchronized(LOCK) { read() }
+	fun all(): List<OutboxReply> = synchronized(LOCK) { stored.read() }
 
 	/** Replaces the stored reply of the same key; nothing if it is gone. */
-	fun update(reply: OutboxReply) = change { stored -> stored.map { if (it.key == reply.key) reply else it } }
+	fun update(reply: OutboxReply) = change { all -> all.map { if (it.key == reply.key) reply else it } }
 
-	fun remove(key: String) = change { stored -> stored.filterNot { it.key == key } }
+	fun remove(key: String) = change { all -> all.filterNot { it.key == key } }
 
-	private fun change(edit: (List<OutboxReply>) -> List<OutboxReply>) = synchronized(LOCK) {
-		val json = JSONArray(edit(read()).map(::toJson)).toString()
-		val temporary = File(file.path + ".tmp")
-		FileOutputStream(temporary).use {
-			it.write(json.toByteArray())
-			it.fd.sync()
-		}
-		Files.move(temporary.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
-		Unit
-	}
-
-	private fun read(): List<OutboxReply> {
-		if (!file.exists()) return emptyList()
-		return try {
-			val array = JSONArray(file.readText())
-			List(array.length()) { fromJson(array.getJSONObject(it)) }
-		} catch (e: Exception) {
-			val aside = File("${file.path}.damaged-${System.currentTimeMillis()}")
-			Files.move(file.toPath(), aside.toPath())
-			log("The stored replies could not be read and were set aside as ${aside.name}: $e")
-			emptyList()
-		}
-	}
+	private fun change(edit: (List<OutboxReply>) -> List<OutboxReply>) = synchronized(LOCK) { stored.write(edit(stored.read())) }
 
 	companion object {
 		// The service and the workers each open the outbox.
@@ -82,5 +56,3 @@ private fun fromJson(json: JSONObject): OutboxReply {
 		shownId = json.getString("shownId"),
 	)
 }
-
-private fun JSONObject.stringOrNull(name: String): String? = if (has(name)) getString(name) else null

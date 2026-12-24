@@ -9,6 +9,9 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import io.github.johnjanthony.switchboard.listen.ListenStore
+import io.github.johnjanthony.switchboard.listen.entryFor
+import io.github.johnjanthony.switchboard.listen.fetchText
 
 /**
  * FCM handling for the phone app; the subclass supplies the activity a
@@ -94,6 +97,10 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		val push = parsePush(remoteMessage.data)
 		if (push != null) {
 			MessageNotifier.post(this, push)
+			entryFor(push, System.currentTimeMillis())?.let {
+				ListenStore.of(this).add(it)
+				fetchText(this, it.messageId)
+			}
 		} else {
 			showNotification(title, body, convId, messageId, messageType, remoteMessage.data["pr_target"])
 		}
