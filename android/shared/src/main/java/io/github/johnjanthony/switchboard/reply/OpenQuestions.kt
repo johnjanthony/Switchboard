@@ -9,11 +9,11 @@ import io.github.johnjanthony.switchboard.awaitDatabase
 import io.github.johnjanthony.switchboard.awaitExisting
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
 import io.github.johnjanthony.switchboard.fcm.PushMessage
-import io.github.johnjanthony.switchboard.stringOrNull
+import io.github.johnjanthony.switchboard.fcm.pushFromJson
+import io.github.johnjanthony.switchboard.fcm.pushToJson
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
@@ -79,30 +79,6 @@ private suspend fun isListed(push: PushMessage): Boolean = try {
 	true
 }
 
-private fun toJson(kept: Kept): JSONObject = with(kept.push) {
-	JSONObject().put("atMs", kept.atMs)
-		.put("convId", convId).put("messageId", messageId).put("type", type).put("sender", sender)
-		.putOpt("conversationTitle", conversationTitle).putOpt("title", title).put("body", body).put("format", format).put("cut", cut)
-		.putOpt("spoken", spoken).put("suggestions", JSONArray(suggestions)).putOpt("requestId", requestId)
-		.putOpt("sessionId", sessionId).putOpt("filename", filename)
-}
+private fun toJson(kept: Kept): JSONObject = pushToJson(kept.push).put("atMs", kept.atMs)
 
-private fun fromJson(json: JSONObject) = Kept(
-	PushMessage(
-		convId = json.getString("convId"),
-		messageId = json.getString("messageId"),
-		type = json.getString("type"),
-		sender = json.getString("sender"),
-		conversationTitle = json.stringOrNull("conversationTitle"),
-		title = json.stringOrNull("title"),
-		body = json.getString("body"),
-		format = json.getString("format"),
-		cut = json.getBoolean("cut"),
-		spoken = json.stringOrNull("spoken"),
-		suggestions = json.getJSONArray("suggestions").let { array -> List(array.length()) { array.getString(it) } },
-		requestId = json.stringOrNull("requestId"),
-		sessionId = json.stringOrNull("sessionId"),
-		filename = json.stringOrNull("filename"),
-	),
-	json.getLong("atMs"),
-)
+private fun fromJson(json: JSONObject) = Kept(pushFromJson(json), json.getLong("atMs"))

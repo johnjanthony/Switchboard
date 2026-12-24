@@ -2,6 +2,7 @@ package io.github.johnjanthony.switchboard.listen
 
 import io.github.johnjanthony.switchboard.fcm.PushMessage
 import io.github.johnjanthony.switchboard.fcm.READ_WHOLE_CHARS
+import io.github.johnjanthony.switchboard.fcm.isApproval
 import io.github.johnjanthony.switchboard.speech.documentTitle
 import io.github.johnjanthony.switchboard.speech.speechParts
 import java.nio.ByteBuffer
@@ -46,7 +47,7 @@ fun entryFor(push: PushMessage, nowMs: Long): ListenEntry? {
 		val filename = push.filename ?: return null
 		return entry(ListenKind.DOCUMENT, documentTitle(filename), textFormat(filename) ?: return null)
 	}
-	if (push.spoken != null || push.requestId?.startsWith("apr-") == true) return null
+	if (push.spoken != null || isApproval(push.requestId)) return null
 	if (!push.cut && push.body.length <= READ_WHOLE_CHARS) return null
 	return entry(ListenKind.MESSAGE, openingWords(push), push.format)
 }

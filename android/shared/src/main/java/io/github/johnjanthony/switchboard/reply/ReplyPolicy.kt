@@ -1,6 +1,7 @@
 package io.github.johnjanthony.switchboard.reply
 
 import io.github.johnjanthony.switchboard.fcm.PushMessage
+import io.github.johnjanthony.switchboard.fcm.isApproval
 import io.github.johnjanthony.switchboard.speech.documentTitle
 
 /** The message a reply answers. [document] is the title of the document it sent, if it sent one. */
@@ -19,15 +20,12 @@ fun replyTo(push: PushMessage) = ReplyTo(
 	document = if (push.type == "document") push.filename?.let(::documentTitle) else null,
 )
 
-// The id prefix of the server's approval cards (server/approvals.py).
-private const val APPROVAL_PREFIX = "apr-"
-
 /**
  * What the agent is told about a reply beside its words. Nothing for a permission request,
  * whose answer must be the bare words: a note around a yes would turn it into a no.
  */
 fun replyNote(to: ReplyTo, inCar: Boolean, section: String? = null): String? {
-	if (to.requestId?.startsWith(APPROVAL_PREFIX) == true) return null
+	if (isApproval(to.requestId)) return null
 	val about = to.document?.let { "\"$it\"" + if (section != null) ", section \"$section\"" else "" }
 	return when {
 		inCar -> "Dictated in the car${if (about != null) " while listening to $about" else ""}. " +
