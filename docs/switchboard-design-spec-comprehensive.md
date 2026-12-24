@@ -565,7 +565,7 @@ message_commands/<push_id>/     # phone/Operator → server (free-form human mes
   reply_to                      {message_id, type, request_id?, session_id?, sender}
 
 reply_results/<push_id>/        # server → phone: the receipt of such a reply, under its entry's id; deleted after 48 h
-  state                         "delivered" | "held" | "answered" | "ended" | "failed"
+  state                         "delivered" | "held" | "answered" | "unclear" | "ended" | "failed"
   at                            (iso-8601)
 
 held_replies/<cli_session_id>/<push_id>/  # server only: what John said to a session that is not running; at most 14 days

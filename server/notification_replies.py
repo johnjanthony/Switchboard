@@ -15,6 +15,7 @@ import re
 import time
 from datetime import datetime, timezone
 
+from server.approval_card import is_only_okay
 from server.command_freshness import command_age_seconds
 from server.inbound import NOTICE_PREFIX, deliver_to_session
 from server.session_registry import TERMINAL_STATES
@@ -23,6 +24,8 @@ DELIVERED, HELD, FAILED = "delivered", "held", "failed"
 # A permission request that was over: decided by an earlier reply of John's, or
 # ended some other way.
 ANSWERED, ENDED = "answered", "ended"
+# An "okay" to one that is still open, which neither allows nor denies it.
+UNCLEAR = "unclear"
 
 INSTEAD_PREFIX = (
 	"[John sent this instead of answering your open question, which is now closed. "
@@ -81,6 +84,8 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 		# The bare words: a note around them would turn a yes into a denial.
 		if approvals.answered(request_id):
 			return ANSWERED
+		if approvals.is_open(request_id) and is_only_okay(text):
+			return UNCLEAR
 		return DELIVERED if await approvals.answer(conversation_id, request_id, text, None) else ENDED
 
 	record = registry.find_by_request_id(conversation_id, request_id) if request_id else None

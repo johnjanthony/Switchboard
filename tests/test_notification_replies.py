@@ -337,6 +337,25 @@ async def test_a_late_yes_never_becomes_a_message(w):
 	assert not other.future.done()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("word", ["Okay", "OK", "ok.", "O.K."])
+async def test_an_okay_does_not_allow_and_leaves_the_request_open(w, word):
+	"""Android Auto puts an "Okay" button of its own under a request it reads out."""
+	approval, card = await _approval(w)
+	await w.send(("-R1", reply(word, type="question", request_id=card)))
+	assert w.backend.receipts["-R1"] == "unclear" and not approval.future.done()
+	assert w.backend.john_rows() == []
+	await w.send(("-R2", reply("Allow", type="question", request_id=card)), ("-R3", reply(word, type="question", request_id=card)))
+	assert approval.future.result().decision == {"behavior": "allow"}
+	assert (w.backend.receipts["-R2"], w.backend.receipts["-R3"]) == ("delivered", "answered")
+
+
+@pytest.mark.asyncio
+async def test_an_okay_to_a_request_that_is_over_says_it_is_over(w):
+	await w.send(("-R1", reply("Okay", type="question", request_id="apr-unknown")))
+	assert w.backend.receipts["-R1"] == "ended"
+
+
 # -- receipts -----------------------------------------------------------------
 
 @pytest.mark.asyncio

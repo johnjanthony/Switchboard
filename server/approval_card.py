@@ -37,13 +37,23 @@ def decide_reply(text: str) -> dict:
 	model reads. Never sets interrupt: the model carries on, and in away mode
 	asks him what to do instead."""
 	reply = (text or "").strip()
-	# Dictation adds its own commas and full stops.
-	word = " ".join(re.sub(r"[.!,]", "", reply.lower()).split())
+	word = _words(reply)
 	if word in _ALLOW_REPLIES:
 		return {"behavior": "allow"}
 	if not reply or word in _DENY_REPLIES:
 		return {"behavior": "deny", "message": DEFAULT_DENY_MESSAGE}
 	return {"behavior": "deny", "message": reply}
+
+
+def is_only_okay(text: str) -> bool:
+	"""An "okay" can mean no more than "I heard it", and Android Auto puts a
+	button of that name under every message it reads out."""
+	return _words(text) in ("ok", "okay")
+
+
+def _words(reply: str) -> str:
+	# Dictation adds its own commas and full stops.
+	return " ".join(re.sub(r"[.!,]", "", reply.lower()).split())
 
 
 def hook_output(decision: dict) -> dict:

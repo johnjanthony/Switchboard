@@ -122,6 +122,7 @@ A request is read as the tool, what the agent says it is for, and the start of w
 
 - **What is not read is said.** At most 300 characters of the command, path or address are read. If there is more, it ends "There are 14 more lines that were not read."
 - **Only a clear yes allows.** The whole reply must be one of the words that allow today (allow, yes, approve, ok and the like) or a short phrase added for speech ("go ahead", "yes, allow it"). Anything else denies, with John's words passed on as the reason, as today. So a misheard sentence denies.
+- **"Okay" is no yes from a notification** (as built, 2026-12-23): Android Auto shows an Okay button of its own under a request it has read out, which the app cannot remove. The request stays open and the car says to say allow or deny.
 - **He confirms it before it counts.** Android Auto shows the transcript and waits for Send.
 - **The reply is sent bare.** The note about the car would turn a yes into a denial.
 - **A yes counts only for the request it answers,** and only while that request is open. A late one is never applied to another request or passed on as a message. John is told that the request had ended.

@@ -50,6 +50,7 @@ class ReplyPolicyTest {
 		assertEquals("Claude Win is not running. Your thought is saved, and it will get it if you resume the session. You said: try the other one", told("held"))
 		assertEquals("That permission request was already over, so this changed nothing. You said: try the other one", told("ended"))
 		assertEquals("You had already answered that permission request, so this was not passed on. You said: try the other one", told("answered"))
+		assertEquals("That was not a clear yes, so the permission request is still open. Say allow or deny. You said: try the other one", told("unclear"))
 		assertEquals("Your reply to Claude Win could not be delivered. You said: try the other one", told("failed"))
 		assertEquals("Your reply to Claude Win has not reached Switchboard yet. It will keep trying for a day. You said: try the other one", told("late"))
 		assertEquals("Your reply to Claude Win did not get through within a day, so it was dropped. You said: try the other one", told("expired"))

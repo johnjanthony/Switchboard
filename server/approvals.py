@@ -156,6 +156,10 @@ class ApprovalRegistry:
 			or request_id.startswith(_CARD_PREFIX)
 		)
 
+	def is_open(self, request_id: str) -> bool:
+		"""True for a card that still waits for John's answer."""
+		return request_id in self._by_card
+
 	def answered(self, request_id: str) -> bool:
 		"""True for a card that John's own reply decided, while it is remembered."""
 		return self._recent_cards.get(request_id, False)
