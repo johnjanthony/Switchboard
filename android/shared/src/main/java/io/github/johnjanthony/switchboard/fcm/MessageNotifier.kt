@@ -9,9 +9,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationCompat.Action
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
-import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_DOCUMENTS
+import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_CAR
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_QUESTIONS
-import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_UPDATES
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.EXTRA_AGENT_ID
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.EXTRA_MESSAGE_ID
 import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ
@@ -38,15 +37,17 @@ object MessageNotifier {
 	private val john: Person = Person.Builder().setName("John").setKey("john").build()
 
 	/** Call off the main thread: it asks whether a car is connected. */
-	fun post(context: Context, push: PushMessage, silent: Boolean = false) =
-		show(context, push, replyTo(push), channelFor(push.type), silent)
+	fun post(context: Context, push: PushMessage, silent: Boolean = false) {
+		val inCar = isCarConnected(context)
+		show(context, push, replyTo(push), channelFor(push.type, inCar), inCar, silent)
+	}
 
 	/**
 	 * What became of a reply, from Switchboard itself. Answering it answers the same message
 	 * again. It goes out as loud as a question: in the car nothing else says that a reply failed.
 	 */
 	fun postNotice(context: Context, key: String, to: ReplyTo, text: String) =
-		show(context, PushMessage(to.convId, noticeId(key), body = text), to, CHANNEL_QUESTIONS, silent = false)
+		show(context, PushMessage(to.convId, noticeId(key), body = text), to, CHANNEL_QUESTIONS, isCarConnected(context), silent = false)
 
 	fun cancel(context: Context, messageId: String) = manager(context).cancel(notificationIdFor(messageId, messageId))
 
@@ -77,10 +78,10 @@ object MessageNotifier {
 
 	private fun noticeId(key: String) = "notice-$key"
 
-	private fun show(context: Context, push: PushMessage, to: ReplyTo, channel: String, silent: Boolean) {
+	private fun show(context: Context, push: PushMessage, to: ReplyTo, channel: String, inCar: Boolean, silent: Boolean) {
 		BaseSwitchboardMessagingService.ensureChannels(context)
 		val id = notificationIdFor(push.messageId, push.body)
-		val text = notificationText(push, isCarConnected(context))
+		val text = notificationText(push, inCar)
 		val sender = Person.Builder().setName(push.sender).setKey(push.sessionId ?: push.sender).build()
 		// The title tells two agents of one name apart. Alone it would only repeat the sender.
 		val title = push.conversationTitle?.takeIf { it != push.sender }
@@ -94,7 +95,7 @@ object MessageNotifier {
 			.setStyle(style)
 			.setAutoCancel(true)
 			.setSilent(silent)
-			.setPriority(if (channel == CHANNEL_QUESTIONS) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
+			.setPriority(if (channel == CHANNEL_QUESTIONS || channel == CHANNEL_CAR) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
 			.setContentIntent(openIntent(context, push, id))
 			.addAction(replyAction(context, to, push, id))
 			.addInvisibleAction(markReadAction(context, push, id))
@@ -103,12 +104,6 @@ object MessageNotifier {
 	}
 
 	private fun manager(context: Context) = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-
-	private fun channelFor(type: String) = when (type) {
-		"question" -> CHANNEL_QUESTIONS
-		"document" -> CHANNEL_DOCUMENTS
-		else -> CHANNEL_UPDATES
-	}
 
 	private fun openIntent(context: Context, push: PushMessage, id: Int): PendingIntent {
 		val intent = Intent()

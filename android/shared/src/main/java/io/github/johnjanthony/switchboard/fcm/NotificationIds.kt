@@ -19,3 +19,11 @@ fun notificationIdFor(messageId: String?, fallback: String): Int =
  */
 fun dismissedMessageId(data: Map<String, String>): String? =
 	if (data["sb_message_type"] == "dismiss") data["message_id"] else null
+
+/** The channel, and so how loudly, a conversation message is posted. */
+fun channelFor(type: String, inCar: Boolean): String = when {
+	type == "question" -> BaseSwitchboardMessagingService.CHANNEL_QUESTIONS
+	inCar -> BaseSwitchboardMessagingService.CHANNEL_CAR
+	type == "document" -> BaseSwitchboardMessagingService.CHANNEL_DOCUMENTS
+	else -> BaseSwitchboardMessagingService.CHANNEL_UPDATES
+}

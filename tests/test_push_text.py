@@ -55,6 +55,16 @@ def test_a_very_long_conversation_title_does_not_crowd_out_the_message():
 	assert len(data["body"]) == 900 and len(data["conversation_title"]) == 120
 
 
+def test_a_conversation_not_named_yet_is_called_by_its_folder():
+	"""The car reads the title aloud, and a new conversation's is "sender · path"."""
+	def title(conversation_title, sender="Claude Win"):
+		return push_data(BASE, title="t", body="b", sender=sender, conversation_title=conversation_title).get("conversation_title")
+	assert title("Claude Win · C:\\Work\\Switchboard") == "Switchboard"
+	assert title("Claude WSL · /home/x/work/cerebro/", sender="Claude WSL") == "cerebro"
+	assert title("Claude Win · ") is None
+	assert title("Fix undo · part 2") == "Fix undo · part 2"
+
+
 def test_a_lone_surrogate_does_not_stop_the_push():
 	data = push_data(BASE, title="t", body="a" + chr(0xD83D) + "b", sender="A")
 	assert data["body"] == "a?b"

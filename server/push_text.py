@@ -4,6 +4,7 @@ what the car reads aloud, from this alone, without a database read."""
 from __future__ import annotations
 
 import json
+import re
 
 MAX_BODY_CHARS = 1000
 # FCM refuses a payload over 4096 bytes. The rest is left for what FCM adds.
@@ -29,7 +30,7 @@ def push_data(
 	body. `spoken` is never shortened: it ends by saying what was not read."""
 	data = {**base, "title": title, "sender": sender, "format": format, "body": body[:MAX_BODY_CHARS]}
 	optional = {
-		"conversation_title": conversation_title[:_MAX_CONVERSATION_TITLE_CHARS] if conversation_title else None,
+		"conversation_title": _said_title(conversation_title, sender),
 		"session_id": session_id,
 		"suggestions": json.dumps(list(suggestions), ensure_ascii=False) if suggestions else None,
 		"filename": filename,
@@ -49,6 +50,15 @@ def push_data(
 		keep = max(0, len(whole) - (_size(data) - MAX_DATA_BYTES))
 		data["body"] = whole[:keep].decode("utf-8", "ignore")
 	return data
+
+
+def _said_title(title: str | None, sender: str) -> str | None:
+	"""The car reads the title aloud. A conversation that has no name yet is
+	called "<sender> · <folder path>", of which only the folder is worth hearing."""
+	placeholder = f"{sender} · "
+	if title and title.startswith(placeholder):
+		title = re.split(r"[\\/]", title[len(placeholder):].rstrip("\\/"))[-1]
+	return title[:_MAX_CONVERSATION_TITLE_CHARS] if title else None
 
 
 def _size(data: dict[str, str]) -> int:

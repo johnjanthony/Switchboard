@@ -35,6 +35,15 @@ class NotificationIdsTest {
 	}
 
 	@Test
+	fun `in the car every message is loud enough to be announced`() {
+		assertEquals("switchboard_questions", channelFor("question", inCar = true))
+		for (type in listOf("notify", "document", "agent_msg")) assertEquals("switchboard_car", channelFor(type, inCar = true))
+		assertEquals("switchboard_questions", channelFor("question", inCar = false))
+		assertEquals("switchboard_documents", channelFor("document", inCar = false))
+		assertEquals("switchboard_updates", channelFor("notify", inCar = false))
+	}
+
+	@Test
 	fun `a dismiss without a message id cancels nothing`() {
 		assertNull(dismissedMessageId(mapOf("sb_message_type" to "dismiss", "conv_id" to "conv-1")))
 	}

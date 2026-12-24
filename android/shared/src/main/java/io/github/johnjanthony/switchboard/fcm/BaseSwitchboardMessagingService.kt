@@ -21,6 +21,9 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		const val CHANNEL_QUESTIONS = "switchboard_questions"
 		const val CHANNEL_DOCUMENTS = "switchboard_documents"
 		const val CHANNEL_UPDATES = "switchboard_updates"
+		// Android Auto announces only what comes in at high importance; anything less
+		// just raises the count on its screen.
+		const val CHANNEL_CAR = "switchboard_car"
 		// Values intentionally match the server's FCM data keys (server/firebase.py).
 		// When the app is in foreground, our showNotification() attaches these as
 		// intent extras. When the app is in background/killed, Android handles the
@@ -48,6 +51,11 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 				manager.createNotificationChannel(
 					NotificationChannel(CHANNEL_UPDATES, "Updates", NotificationManager.IMPORTANCE_DEFAULT).apply {
 						description = "Agent status updates and collab relay messages"
+					}
+				)
+				manager.createNotificationChannel(
+					NotificationChannel(CHANNEL_CAR, "In the car", NotificationManager.IMPORTANCE_HIGH).apply {
+						description = "Updates and documents that arrive while the phone is connected to a car"
 					}
 				)
 			}

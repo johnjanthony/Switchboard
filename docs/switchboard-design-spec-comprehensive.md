@@ -838,10 +838,11 @@ Target picker. List of every Active conversation except the long-pressed source.
 
 ### 12.6 FCM channels
 
-Three notification channels, but only two distinct `IMPORTANCE` levels — Documents and Updates both use `IMPORTANCE_DEFAULT`:
+Four notification channels at two `IMPORTANCE` levels:
 - **Questions** (`IMPORTANCE_HIGH`) — `ask_human` questions; banner + sound.
 - **Documents** (`IMPORTANCE_DEFAULT`) — `send_document_human`.
 - **Updates** (`IMPORTANCE_DEFAULT`) — the default bucket for everything else, including agent-status updates and collab-relay pushes (`post_agent_message`, `message_and_await_agent`), not only `notify_human`.
+- **In the car** (`IMPORTANCE_HIGH`) — what would go to Documents or Updates, while the phone is connected to a car. Android Auto announces only high importance; anything less just raises the count on its screen (seen in the Desktop Head Unit, 2026-12-23).
 
 FCM tap deep-links to Page B for the referenced conversation and scrolls to the specific message.
 

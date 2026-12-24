@@ -122,7 +122,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     network/Models.kt        Data classes (@PropertyName annotated): ConversationSummary/Member/Row, RegistrySession, widget DTOs
   app/src/main/java/io/github/johnjanthony/switchboard/
     MainActivity.kt          NavHost (conversation list / chat / sessions board / markdown viewer) + dialog hoisting
-    fcm/SwitchboardFirebaseMessagingService.kt  Push notifications (three channels, tap-to-conversation; a question's notification clears when the question ends)
+    fcm/SwitchboardFirebaseMessagingService.kt  Push notifications (four channels, one for the car, tap-to-conversation; a question's notification clears when the question ends)
     ui/                      Compose screens + composables (ConversationListScreen, SessionsBoardScreen, sheets, row composables)
     ui/theme/                Material3 dark "console" theme (Brass/Jade/Coral palette)
   app/build.gradle           Markwon, Firebase, Compose dependencies
