@@ -84,7 +84,7 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		// bridging clears the watch's copy.
 		val dismissed = dismissedMessageId(remoteMessage.data)
 		if (dismissed != null) {
-			MessageNotifier.clear(this, dismissed)
+			MessageNotifier.ended(this, dismissed)
 			OpenQuestions.of(this).remove(dismissed)
 			return
 		}

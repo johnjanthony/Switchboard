@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.RemoteInput
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import io.github.johnjanthony.switchboard.fcm.WaitingMessages
 import io.github.johnjanthony.switchboard.listen.ListenStore
 import kotlin.concurrent.thread
 
@@ -32,8 +33,7 @@ class ReplyService : Service() {
 		val to = replyToOf(intent) ?: return
 		val shownId = shownIdOf(intent) ?: to.messageId
 		when (intent.action) {
-			// A question's notification is its only sign on the phone, so it stays.
-			ACTION_MARK_READ -> if (to.type != "question") MessageNotifier.cancel(this, shownId)
+			ACTION_MARK_READ -> markRead(shownId, to)
 			ACTION_REPLY -> {
 				val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.REPLY_KEY)?.toString().orEmpty().trim()
 				// The process may have died after storing it.
@@ -57,6 +57,19 @@ class ReplyService : Service() {
 			MessageNotifier.postNotice(context, to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
 			return
 		}
-		MessageNotifier.cancel(context, shownId)
+		WaitingMessages.of(context).clear(shownId, to.messageId)
+		if (WaitingMessages.of(context).of(shownId).isNotEmpty()) MessageNotifier.refresh(context, shownId) else MessageNotifier.cancel(context, shownId)
+	}
+
+	/** A question stays, as its notification is its only sign on the phone. */
+	private fun markRead(shownId: String, to: ReplyTo) {
+		val waiting = WaitingMessages.of(this)
+		val before = waiting.of(shownId)
+		if (before.isEmpty()) {
+			if (to.type != "question") MessageNotifier.cancel(this, shownId)
+			return
+		}
+		waiting.heard(shownId, to.messageId)
+		if (waiting.of(shownId).size != before.size) MessageNotifier.refresh(this, shownId)
 	}
 }
