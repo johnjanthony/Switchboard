@@ -56,6 +56,9 @@ fun replyCommand(to: ReplyTo, text: String, spokenAtIso: String, note: String?):
 	}
 }
 
+/** Whether a question is dealt with once its reply has come to [state]. "Unclear" leaves it open, and a reply that failed was no answer. */
+fun endsQuestion(state: String): Boolean = state in setOf("delivered", "held", "answered", "ended")
+
 /**
  * What John is told about a reply, with his words, or null when it was delivered. [state] is
  * the server's receipt, or "late" or "expired" when none has come.

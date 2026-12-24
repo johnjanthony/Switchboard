@@ -2,6 +2,8 @@ package io.github.johnjanthony.switchboard.reply
 
 import io.github.johnjanthony.switchboard.fcm.PushMessage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -55,5 +57,10 @@ class ReplyPolicyTest {
 		assertEquals("Your reply to Claude Win has not reached Switchboard yet. It will keep trying for a day. You said: try the other one", told("late"))
 		assertEquals("Your reply to Claude Win did not get through within a day, so it was dropped. You said: try the other one", told("expired"))
 		assertEquals(told("failed"), told("something new"))
+	}
+
+	@Test fun `a question stays open until its answer has counted`() {
+		for (state in listOf("delivered", "held", "answered", "ended")) assertTrue(state, endsQuestion(state))
+		for (state in listOf("unclear", "failed", "late", "expired")) assertFalse(state, endsQuestion(state))
 	}
 }

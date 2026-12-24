@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.RemoteInput
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import io.github.johnjanthony.switchboard.listen.ListenStore
 import kotlin.concurrent.thread
 
 /** Takes the Reply and Mark as read buttons of a message notification. */
@@ -48,7 +49,9 @@ class ReplyService : Service() {
 			return
 		}
 		try {
-			enqueueReply(context, to, text, replyNote(to, isCarConnected(context)), spokenAtMs, shownId)
+			// Where he is in the document now, not when the reply gets through.
+			val section = if (to.document != null) ListenStore.of(context).section(to.messageId) else null
+			enqueueReply(context, to, text, replyNote(to, isCarConnected(context), section), spokenAtMs, shownId)
 		} catch (e: Exception) {
 			Log.e("Switchboard", "A reply could not be stored", e)
 			MessageNotifier.postNotice(context, to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))

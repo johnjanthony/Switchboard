@@ -10,9 +10,12 @@ import androidx.core.app.NotificationCompat.Action
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_CAR
+import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_LISTENING
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_QUESTIONS
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.EXTRA_AGENT_ID
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.EXTRA_MESSAGE_ID
+import io.github.johnjanthony.switchboard.listen.ListenEntry
+import io.github.johnjanthony.switchboard.listen.whereTheRestIs
 import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ
 import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
 import io.github.johnjanthony.switchboard.reply.ReplyTo
@@ -49,6 +52,18 @@ object MessageNotifier {
 	fun postNotice(context: Context, key: String, to: ReplyTo, text: String) =
 		show(context, PushMessage(to.convId, noticeId(key), body = text), to, CHANNEL_QUESTIONS, isCarConnected(context), silent = false)
 
+	/**
+	 * A document's own message once more while he listens to it, so that he can send a thought
+	 * about it. The car goes on taking answers to it.
+	 */
+	fun postListening(context: Context, entry: ListenEntry) {
+		val push = PushMessage(
+			entry.convId, entry.messageId, type = "document", sender = entry.sender, sessionId = entry.sessionId,
+			body = "You are listening to ${entry.title}. Reply to send a thought about it.",
+		)
+		show(context, push, replyTo(push).copy(document = entry.title), CHANNEL_LISTENING, isCarConnected(context), silent = false)
+	}
+
 	fun cancel(context: Context, messageId: String) = manager(context).cancel(notificationIdFor(messageId, messageId))
 
 	/**
@@ -81,7 +96,7 @@ object MessageNotifier {
 	private fun show(context: Context, push: PushMessage, to: ReplyTo, channel: String, inCar: Boolean, silent: Boolean) {
 		BaseSwitchboardMessagingService.ensureChannels(context)
 		val id = notificationIdFor(push.messageId, push.body)
-		val text = notificationText(push, inCar)
+		val text = notificationText(push, inCar, whereTheRestIs(push))
 		val sender = Person.Builder().setName(push.sender).setKey(push.sessionId ?: push.sender).build()
 		// The title tells two agents of one name apart. Alone it would only repeat the sender.
 		val title = push.conversationTitle?.takeIf { it != push.sender }

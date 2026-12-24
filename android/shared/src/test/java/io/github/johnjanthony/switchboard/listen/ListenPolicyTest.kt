@@ -50,6 +50,11 @@ class ListenPolicyTest {
 		assertNull(entryFor(message("a".repeat(900)).copy(type = "question", requestId = "apr-1"), NOW))
 	}
 
+	@Test fun `the car sends him to the list only for what is in it`() {
+		assertEquals("in the Switchboard audio list", whereTheRestIs(message("a".repeat(801))))
+		assertEquals("on your phone", whereTheRestIs(document("a.md").copy(body = "a".repeat(801))))
+	}
+
 	@Test fun `the newest 30 are kept, newest first, for 14 days`() {
 		val entries = List(31) { entry("-O$it", at = NOW - it * MINUTE) }
 		assertEquals(entries.take(30), kept(entries.shuffled(), NOW))

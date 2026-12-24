@@ -210,5 +210,6 @@ private fun tellOutcome(context: Context, reply: OutboxReply, state: String) {
 	val notice = replyNotice(state, reply.to.sender, reply.text)
 	// The message he answered has shown his words until now.
 	if (state != "late") MessageNotifier.clear(context, reply.shownId)
+	if (endsQuestion(state)) OpenQuestions.of(context).remove(reply.to.messageId)
 	if (notice == null) MessageNotifier.cancelNotice(context, reply.key) else MessageNotifier.postNotice(context, reply.key, reply.to, notice)
 }

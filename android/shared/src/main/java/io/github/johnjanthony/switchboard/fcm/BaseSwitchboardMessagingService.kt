@@ -12,6 +12,7 @@ import com.google.firebase.messaging.RemoteMessage
 import io.github.johnjanthony.switchboard.listen.ListenStore
 import io.github.johnjanthony.switchboard.listen.entryFor
 import io.github.johnjanthony.switchboard.listen.fetchText
+import io.github.johnjanthony.switchboard.reply.OpenQuestions
 
 /**
  * FCM handling for the phone app; the subclass supplies the activity a
@@ -27,6 +28,9 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		// Android Auto announces only what comes in at high importance; anything less
 		// just raises the count on its screen.
 		const val CHANNEL_CAR = "switchboard_car"
+		// Shown in the car without a sound over what is being read. Lower importance than this
+		// has not been seen to show there.
+		const val CHANNEL_LISTENING = "switchboard_listening"
 		// Values intentionally match the server's FCM data keys (server/firebase.py).
 		// When the app is in foreground, our showNotification() attaches these as
 		// intent extras. When the app is in background/killed, Android handles the
@@ -61,6 +65,13 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 						description = "Updates and documents that arrive while the phone is connected to a car"
 					}
 				)
+				manager.createNotificationChannel(
+					NotificationChannel(CHANNEL_LISTENING, "Listening", NotificationManager.IMPORTANCE_DEFAULT).apply {
+						description = "The document being read aloud in the car, to send a thought about it. Makes no sound"
+						setSound(null, null)
+						enableVibration(false)
+					}
+				)
 			}
 		}
 	}
@@ -73,6 +84,7 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		// bridging clears the watch's copy.
 		val dismissed = dismissedMessageId(remoteMessage.data)
 		if (dismissed != null) {
+			OpenQuestions.of(this).remove(dismissed)
 			MessageNotifier.clear(this, dismissed)
 			return
 		}
@@ -96,6 +108,7 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 
 		val push = parsePush(remoteMessage.data)
 		if (push != null) {
+			OpenQuestions.of(this).add(push)
 			MessageNotifier.post(this, push)
 			entryFor(push, System.currentTimeMillis())?.let {
 				ListenStore.of(this).add(it)

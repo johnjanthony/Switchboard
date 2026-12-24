@@ -51,6 +51,10 @@ fun entryFor(push: PushMessage, nowMs: Long): ListenEntry? {
 	return entry(ListenKind.MESSAGE, openingWords(push), push.format)
 }
 
+/** Where a message that is only begun in the car can be had in full, as the car says it. */
+fun whereTheRestIs(push: PushMessage): String =
+	if (entryFor(push, 0)?.kind == ListenKind.MESSAGE) "in the Switchboard audio list" else "on your phone"
+
 private fun textFormat(filename: String): String? = when (filename.substringAfterLast('.', "").lowercase()) {
 	"md", "markdown" -> "markdown"
 	"txt" -> "plain"

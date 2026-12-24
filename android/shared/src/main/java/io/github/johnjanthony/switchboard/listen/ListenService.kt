@@ -25,6 +25,10 @@ import com.google.common.collect.ImmutableList
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.SettableFuture
+import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import io.github.johnjanthony.switchboard.reply.DRIVE
+import io.github.johnjanthony.switchboard.reply.isCarConnected
+import io.github.johnjanthony.switchboard.reply.postOpenQuestions
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -47,8 +51,9 @@ private const val PATIENCE_MS = 20_000L
 
 // Android Auto and Google's assistants, which ask for what he names. Android itself, and any app
 // he lets control media, counts as trusted.
+private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
 private val WELCOME = setOf(
-	"com.google.android.projection.gearhead", "com.google.android.googlequicksearchbox", "com.google.android.carassistant",
+	ANDROID_AUTO, "com.google.android.googlequicksearchbox", "com.google.android.carassistant",
 )
 
 /** The audio player for documents and long messages, on the phone and in Android Auto. */
@@ -168,11 +173,20 @@ class ListenService : MediaLibraryService() {
 		DISK.launch { store.setPlace(messageId, index, positionMs, section) }
 	}
 
+	/** In the car: the document's message once more, for his thoughts about it. */
+	private fun offerReply(messageId: String?) {
+		val entry = store.entries.value.firstOrNull { it.messageId == messageId && it.kind == ListenKind.DOCUMENT } ?: return
+		DISK.launch {
+			if (isCarConnected(this@ListenService) && DRIVE.first("listening to $messageId")) MessageNotifier.postListening(this@ListenService, entry)
+		}
+	}
+
 	private inner class Listener : Player.Listener {
 		override fun onIsPlayingChanged(isPlaying: Boolean) {
 			Log.i(TAG, "Listening: playing=$isPlaying at ${player.currentMediaItem?.mediaId} ${player.currentPosition} ms")
 			saving?.cancel()
 			if (player.playbackState != Player.STATE_ENDED) savePlace(player.currentMediaItem, player.currentPosition)
+			if (isPlaying) player.currentMediaItem?.let { offerReply(messageIdOf(it.mediaId)) }
 			if (isPlaying) saving = scope.launch {
 				while (true) {
 					delay(SAVE_EVERY_MS)
@@ -225,6 +239,9 @@ class ListenService : MediaLibraryService() {
 			// The lists show what his agents wrote, which is not for every app on the phone.
 			val welcome = controller.packageName == packageName || controller.isTrusted || controller.packageName in WELCOME
 			Log.i(TAG, "Listening: ${controller.packageName} ${if (welcome) "connected" else "was turned away"}")
+			if (controller.packageName == ANDROID_AUTO) scope.launch(Dispatchers.IO) {
+				if (isCarConnected(this@ListenService) && DRIVE.first("questions")) postOpenQuestions(this@ListenService)
+			}
 			return if (welcome) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
 		}
 

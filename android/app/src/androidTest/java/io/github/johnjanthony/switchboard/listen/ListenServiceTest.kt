@@ -1,8 +1,13 @@
 package io.github.johnjanthony.switchboard.listen
 
 import android.content.ComponentName
+import android.app.Notification
+import android.app.NotificationManager
+import android.content.ContentValues
 import android.content.Context
+import android.net.Uri
 import android.os.SystemClock
+import androidx.core.app.NotificationCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
@@ -10,6 +15,11 @@ import androidx.media3.session.MediaBrowser
 import androidx.media3.session.SessionToken
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.johnjanthony.switchboard.fcm.PushMessage
+import io.github.johnjanthony.switchboard.fcm.notificationIdFor
+import io.github.johnjanthony.switchboard.reply.OpenQuestions
+import io.github.johnjanthony.switchboard.reply.postOpenQuestions
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -75,10 +85,68 @@ class ListenServiceTest {
 		browser = main { MediaBrowser.Builder(context, token).buildAsync() }.get(10, TimeUnit.SECONDS)
 	}
 
-	@After fun leave() = main {
-		browser.stop()
-		browser.clearMediaItems()
-		browser.release()
+	@After fun leave() {
+		main {
+			browser.stop()
+			browser.clearMediaItems()
+			browser.release()
+		}
+		setCar(connected = false)
+	}
+
+	/** See FakeCar. */
+	private fun setCar(connected: Boolean) {
+		val values = ContentValues().apply { put("CarConnectionState", if (connected) 2 else 0) }
+		context.contentResolver.update(Uri.parse("content://androidx.car.app.connection"), values, null, null)
+		SystemClock.sleep(500)
+	}
+
+	private fun shown(messageId: String): Notification? =
+		context.getSystemService(NotificationManager::class.java).activeNotifications.firstOrNull { it.id == notificationIdFor(messageId, "") }?.notification
+
+	private fun textOf(notification: Notification) =
+		NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(notification)!!.messages.last().text.toString()
+
+	@Test fun inTheCarADocumentCanBeAnsweredWhileItPlays() {
+		setCar(connected = true)
+		val id = entry(long, "Usage page")
+		pick(id)
+		waitFor("the message to answer") { shown(id) != null }
+		val notification = shown(id)!!
+		assertEquals("You are listening to Usage page. Reply to send a thought about it.", textOf(notification))
+		assertEquals("switchboard_listening", notification.channelId)
+		val manager = context.getSystemService(NotificationManager::class.java)
+		manager.cancel(notificationIdFor(id, ""))
+		main { browser.pause() }
+		main { browser.play() }
+		waitFor("playing") { browser.isPlaying }
+		SystemClock.sleep(500)
+		assertNull("once per drive", shown(id))
+		setCar(connected = false)
+		setCar(connected = true)
+		main { browser.pause() }
+		waitFor("a pause") { !browser.isPlaying }
+		main { browser.play() }
+		waitFor("the message again on the next drive") { shown(id) != null }
+		manager.cancel(notificationIdFor(id, ""))
+	}
+
+	@Test fun onThePhoneNoMessageComesUp() {
+		val id = entry(short)
+		pick(id)
+		waitFor("playing") { browser.isPlaying }
+		SystemClock.sleep(500)
+		assertNull(shown(id))
+	}
+
+	/** Needs a network and the app signed in. */
+	@Test fun aQuestionTheServerNoLongerListsIsNotAskedAgain() {
+		val questions = OpenQuestions.of(context)
+		val id = "-Oquestion${System.nanoTime()}"
+		questions.add(PushMessage("conv-test", id, type = "question", sender = "Tester", body = "Deploy?", requestId = "test"))
+		runBlocking { postOpenQuestions(context) }
+		assertNull(shown(id))
+		assertTrue(questions.all().none { it.messageId == id })
 	}
 
 	@Test fun startsWithinThreeSecondsAndMovesBySection() {

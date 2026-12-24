@@ -9,6 +9,7 @@ import com.google.firebase.messaging.FirebaseMessaging
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
 import io.github.johnjanthony.switchboard.listen.resumeFetches
 import io.github.johnjanthony.switchboard.reply.resumeReplies
+import io.github.johnjanthony.switchboard.reply.watchDrives
 import kotlin.concurrent.thread
 
 class SwitchboardApplication : Application() {
@@ -26,6 +27,7 @@ class SwitchboardApplication : Application() {
 		// wiped them.
 		FirebaseMessaging.getInstance().subscribeToTopic("questions")
 		FirebaseMessaging.getInstance().subscribeToTopic("notifications")
+		watchDrives(this)
 		thread(name = "resume-replies") {
 			resumeReplies(this)
 			resumeFetches(this)
