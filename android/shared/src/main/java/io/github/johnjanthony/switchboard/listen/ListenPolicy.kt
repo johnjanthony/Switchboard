@@ -55,6 +55,9 @@ fun entryFor(push: PushMessage, nowMs: Long): ListenEntry? {
 fun whereTheRestIs(push: PushMessage): String =
 	if (entryFor(push, 0)?.kind == ListenKind.MESSAGE) "in the Switchboard audio list" else "on your phone"
 
+/** Whether a document can be read aloud. */
+fun canListen(filename: String?): Boolean = filename != null && textFormat(filename) != null
+
 private fun textFormat(filename: String): String? = when (filename.substringAfterLast('.', "").lowercase()) {
 	"md", "markdown" -> "markdown"
 	"txt" -> "plain"

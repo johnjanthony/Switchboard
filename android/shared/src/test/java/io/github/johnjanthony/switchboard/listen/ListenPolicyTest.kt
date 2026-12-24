@@ -2,7 +2,9 @@ package io.github.johnjanthony.switchboard.listen
 
 import io.github.johnjanthony.switchboard.fcm.PushMessage
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 private const val MINUTE = 60_000L
@@ -26,6 +28,11 @@ class ListenPolicyTest {
 		)
 		assertEquals("markdown", entryFor(document("a.markdown"), NOW)?.format)
 		assertEquals("plain", entryFor(document("a.txt"), NOW)?.format)
+	}
+
+	@Test fun `the phone offers to read the same documents`() {
+		for (name in listOf("a.md", "A.MARKDOWN", "notes.txt")) assertTrue(name, canListen(name))
+		for (name in listOf("a.pdf", "a.html", "md", "", null)) assertFalse("$name", canListen(name))
 	}
 
 	@Test fun `any other document does not`() {

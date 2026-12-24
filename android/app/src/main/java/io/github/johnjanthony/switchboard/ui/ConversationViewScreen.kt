@@ -56,6 +56,8 @@ import io.github.johnjanthony.switchboard.QueuedCommand
 import io.github.johnjanthony.switchboard.SeenSend
 import io.github.johnjanthony.switchboard.SlashCommand
 import io.github.johnjanthony.switchboard.SlashCommandPolicy
+import io.github.johnjanthony.switchboard.listen.ListenState
+import io.github.johnjanthony.switchboard.network.ChannelMessage
 import io.github.johnjanthony.switchboard.network.ConversationRow
 import io.github.johnjanthony.switchboard.network.Pending
 import io.github.johnjanthony.switchboard.questionToAnswer
@@ -75,6 +77,8 @@ fun ConversationViewScreen(
 	onSendMessage: (String) -> Unit,
 	onDownloadFile: (url: String, filename: String) -> Unit,
 	onLongPressDownloadFile: (url: String, filename: String) -> Unit,
+	listenState: ListenState? = null,
+	onListen: (msgId: String, message: ChannelMessage) -> Unit = { _, _ -> },
 	onMarkMessageOpened: (msgId: String) -> Unit,
 	onShowTabInfo: () -> Unit,
 	queuedCommands: Map<String, QueuedCommand> = emptyMap(),
@@ -307,6 +311,8 @@ fun ConversationViewScreen(
 								onMarkMessageOpened(msgId)
 							},
 							onDownloadLongClick = onLongPressDownloadFile,
+							listenState = listenState?.takeIf { it.messageId == msgId },
+							onListen = { onListen(msgId, msg) },
 						)
 					}
 					items(pendingSends.size, key = { idx -> "pending:" + pendingSends[idx].key }) { idx ->

@@ -23,6 +23,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Drafts
 import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +49,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.johnjanthony.switchboard.MarkdownText
+import io.github.johnjanthony.switchboard.listen.ListenState
+import io.github.johnjanthony.switchboard.listen.canListen
 import io.github.johnjanthony.switchboard.network.ChannelMessage
 import io.github.johnjanthony.switchboard.ui.theme.SwitchboardTheme
 
@@ -70,6 +74,8 @@ fun MessageBubble(
 	onClick: () -> Unit = {},
 	onDownloadClick: (url: String, filename: String) -> Unit = { _, _ -> },
 	onDownloadLongClick: (url: String, filename: String) -> Unit = { _, _ -> },
+	listenState: ListenState? = null,
+	onListen: () -> Unit = {},
 ) {
 	val isHuman = message.type == "human"
 	val isQuestion = message.type == "question" || message.type == "ask_human"
@@ -163,7 +169,14 @@ fun MessageBubble(
 				)
 				if (!message.url.isNullOrBlank() && !message.filename.isNullOrBlank()) {
 					Spacer(Modifier.height(8.dp))
-					FilePill(message, onDownloadClick, onDownloadLongClick)
+					Row(verticalAlignment = Alignment.CenterVertically) {
+						// A long name gives way, so that Listen stays on the screen.
+						Box(modifier = Modifier.weight(1f, fill = false)) { FilePill(message, onDownloadClick, onDownloadLongClick) }
+						if (canListen(message.filename)) {
+							Spacer(Modifier.width(8.dp))
+							ListenPill(listenState, onListen)
+						}
+					}
 				}
 			}
 		}
@@ -230,6 +243,7 @@ private fun FilePill(
 		) {
 			Text(
 				text = leafName(message.filename!!),
+				modifier = Modifier.weight(1f, fill = false),
 				fontFamily = FontFamily.Monospace,
 				fontSize = 11.5.sp,
 				color = MaterialTheme.colorScheme.onSurface,
@@ -240,6 +254,38 @@ private fun FilePill(
 				contentDescription = if (message.opened) "Opened" else "Unopened",
 				modifier = Modifier.size(15.dp),
 				tint = MaterialTheme.colorScheme.onSurfaceVariant,
+			)
+		}
+	}
+}
+
+/** Reads the document aloud, or pauses it. [state] is null unless the player has this one in hand. */
+@Composable
+private fun ListenPill(state: ListenState?, onListen: () -> Unit) {
+	val color = if (state != null) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+	Surface(
+		onClick = onListen,
+		color = MaterialTheme.colorScheme.surface,
+		border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+		shape = RoundedCornerShape(10.dp),
+	) {
+		Row(modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+			Icon(
+				imageVector = if (state?.waiting == false) Icons.Default.Pause else Icons.Default.PlayArrow,
+				contentDescription = null,
+				modifier = Modifier.size(15.dp),
+				tint = color,
+			)
+			Spacer(Modifier.width(6.dp))
+			Text(
+				text = when (state?.waiting) {
+					null -> "Listen"
+					true -> "Fetching"
+					false -> "Listening"
+				},
+				fontFamily = FontFamily.Monospace,
+				fontSize = 11.5.sp,
+				color = color,
 			)
 		}
 	}

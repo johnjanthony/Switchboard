@@ -55,7 +55,10 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.google.firebase.auth.FirebaseAuth
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
+import io.github.johnjanthony.switchboard.fcm.PushMessage
 import io.github.johnjanthony.switchboard.listen.ListenControl
+import io.github.johnjanthony.switchboard.listen.entryFor
+import kotlinx.coroutines.flow.MutableStateFlow
 import io.github.johnjanthony.switchboard.pickerTargets
 import io.github.johnjanthony.switchboard.shared.GoogleAuthHelper
 import android.widget.Toast
@@ -111,7 +114,7 @@ class MainActivity : ComponentActivity() {
 		if (savedInstanceState == null) takeSpokenRequest(intent)
 		setContent {
 			SwitchboardTheme {
-				SwitchboardNavHost(viewModel, pendingDeepLinkConvId, pendingDeepLinkMessageId, pendingPrTarget)
+				SwitchboardNavHost(viewModel, pendingDeepLinkConvId, pendingDeepLinkMessageId, pendingPrTarget, listenControl.value)
 			}
 		}
 	}
@@ -171,6 +174,7 @@ private fun SwitchboardNavHost(
 	deepLinkConvId: MutableState<String?>,
 	deepLinkMessageId: MutableState<String?>,
 	deepLinkPrTarget: MutableState<String?>,
+	listenControl: ListenControl?,
 ) {
 	val context = androidx.compose.ui.platform.LocalContext.current
 	val navController = rememberNavController()
@@ -198,6 +202,7 @@ private fun SwitchboardNavHost(
 	val cushionDrafts by viewModel.cushionDrafts.values.collectAsState()
 	val registrySessions by viewModel.registrySessions.collectAsState()
 	val sessionAcks by viewModel.sessionAcks.collectAsState()
+	val listenState by (listenControl?.state ?: remember { MutableStateFlow(null) }).collectAsState()
 	var showHidden by remember { mutableStateOf(false) }
 	var showSpawnDialog by remember { mutableStateOf(false) }
 	// T-027 dialogs
@@ -394,6 +399,11 @@ private fun SwitchboardNavHost(
 				onSendMessage = { viewModel.sendMessageToConversation(convId, it) },
 				onDownloadFile = { url, filename -> viewModel.downloadAndOpenFile(context, url, filename) },
 				onLongPressDownloadFile = { url, filename -> viewModel.saveFileToDownloads(context, url, filename) },
+				listenState = listenState,
+				onListen = { msgId, message ->
+					val push = PushMessage(convId, msgId, type = "document", sender = message.sender, filename = message.filename)
+					entryFor(push, System.currentTimeMillis())?.let { listenControl?.toggle(it) }
+				},
 				onMarkMessageOpened = { msgId -> viewModel.markMessageOpened(convId, msgId) },
 				onShowTabInfo = { infoOpen = true },
 				queuedCommands = messageCommands,
