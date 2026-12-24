@@ -35,6 +35,10 @@ dependencies {
     // Replies are sent in the background, with the app closed
     implementation 'androidx.work:work-runtime-ktx:2.12.0'
 
+    // The audio player for documents, on the phone and in the car
+    api 'androidx.media3:media3-session:1.11.2'
+    implementation 'androidx.media3:media3-exoplayer:1.11.2'
+
     // Credential Manager for Google Sign-In
     api "androidx.credentials:credentials:1.6.0"
     api "androidx.credentials:credentials-play-services-auth:1.6.0"
