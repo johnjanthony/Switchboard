@@ -23,13 +23,13 @@ class ListenStoreTest {
 			add(entry("-O1", at = 1).copy(sessionId = "sid-1"))
 			add(entry("-O2", at = 2))
 			setText("-O1", "x".repeat(150))
-			setPlace("-O1", 3, 4500L)
+			setPlace("-O1", 3, 4500L, "Goals")
 			fail("-O2")
 		}
 		assertEquals(
 			listOf(
 				entry("-O2", at = 2).copy(state = TextState.FAILED),
-				entry("-O1", at = 1).copy(sessionId = "sid-1", state = TextState.READY, seconds = 10, track = 3, positionMs = 4500L),
+				entry("-O1", at = 1).copy(sessionId = "sid-1", state = TextState.READY, seconds = 10, track = 3, positionMs = 4500L, section = "Goals", playedAtMs = now),
 			),
 			store().entries.value,
 		)
@@ -41,14 +41,26 @@ class ListenStoreTest {
 		val store = store()
 		store.add(entry("-O1", at = 1))
 		store.add(entry("-O2", at = 2))
-		store.setPlace("-O1", 5, 100L)
+		store.setPlace("-O1", 5, 100L, null)
 		assertEquals(listOf(0, 5), store.entries.value.map { it.track })
+	}
+
+	@Test fun `one heard to its end starts over, and its last section is remembered`() {
+		val store = store()
+		store.add(entry("-O1"))
+		assertNull(store.section("-O1"))
+		store.setPlace("-O1", 5, 100L, "Testing")
+		store.finish("-O1")
+		assertEquals(0, store.entries.value.single().track)
+		assertEquals(0L, store.entries.value.single().positionMs)
+		assertEquals("Testing", store.section("-O1"))
+		assertNull(store.section("-O9"))
 	}
 
 	@Test fun `one that is already there keeps its place`() {
 		val store = store()
 		store.add(entry("-O1"))
-		store.setPlace("-O1", 5, 100L)
+		store.setPlace("-O1", 5, 100L, null)
 		store.add(entry("-O1"))
 		assertEquals(5, store.entries.value.single().track)
 	}

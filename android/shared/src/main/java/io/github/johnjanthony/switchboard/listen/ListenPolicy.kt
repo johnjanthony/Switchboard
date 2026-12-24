@@ -14,7 +14,8 @@ enum class TextState { WAITING, READY, FAILED }
 
 /**
  * Something to listen to: a document an agent sent, or a long message. [seconds] is its length,
- * once its text is there to estimate it from. [track] and [positionMs] are where he stopped.
+ * once its text is there to estimate it from. [track] and [positionMs] are where he stopped,
+ * [section] the heading he last heard, and [playedAtMs] when that was, or 0.
  */
 data class ListenEntry(
 	val messageId: String,
@@ -29,6 +30,8 @@ data class ListenEntry(
 	val state: TextState,
 	val track: Int = 0,
 	val positionMs: Long = 0,
+	val section: String? = null,
+	val playedAtMs: Long = 0,
 )
 
 private const val MAX_ENTRIES = 30

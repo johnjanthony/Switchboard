@@ -44,7 +44,15 @@ class ListenStore(
 
 	fun text(messageId: String): String? = textFile(messageId).takeIf { it.exists() }?.readText()
 
-	fun setPlace(messageId: String, track: Int, positionMs: Long) = edit(messageId) { it.copy(track = track, positionMs = positionMs) }
+	/** He has listened as far as this. [section] is the heading he is under, if there is one. */
+	fun setPlace(messageId: String, track: Int, positionMs: Long, section: String?) =
+		edit(messageId) { it.copy(track = track, positionMs = positionMs, section = section, playedAtMs = now()) }
+
+	/** He has heard all of it, so it starts over next time. The last section still counts as heard. */
+	fun finish(messageId: String) = edit(messageId) { it.copy(track = 0, positionMs = 0) }
+
+	/** The heading last heard from a document. */
+	fun section(messageId: String): String? = current.value.firstOrNull { it.messageId == messageId }?.section
 
 	fun fail(messageId: String) = edit(messageId) { it.copy(state = TextState.FAILED) }
 
@@ -81,6 +89,7 @@ private fun toJson(entry: ListenEntry) = JSONObject()
 	.put("title", entry.title).put("sender", entry.sender).putOpt("sessionId", entry.sessionId)
 	.put("format", entry.format).put("receivedAtMs", entry.receivedAtMs).putOpt("seconds", entry.seconds)
 	.put("state", entry.state.name).put("track", entry.track).put("positionMs", entry.positionMs)
+	.putOpt("section", entry.section).put("playedAtMs", entry.playedAtMs)
 
 private fun fromJson(json: JSONObject) = ListenEntry(
 	messageId = json.getString("messageId"),
@@ -95,4 +104,6 @@ private fun fromJson(json: JSONObject) = ListenEntry(
 	state = TextState.valueOf(json.getString("state")),
 	track = json.getInt("track"),
 	positionMs = json.getLong("positionMs"),
+	section = json.stringOrNull("section"),
+	playedAtMs = json.getLong("playedAtMs"),
 )

@@ -1,10 +1,12 @@
 package io.github.johnjanthony.switchboard
 
 import android.Manifest
+import android.app.SearchManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.MediaStore
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -53,6 +55,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.google.firebase.auth.FirebaseAuth
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
+import io.github.johnjanthony.switchboard.listen.ListenControl
 import io.github.johnjanthony.switchboard.pickerTargets
 import io.github.johnjanthony.switchboard.shared.GoogleAuthHelper
 import android.widget.Toast
@@ -85,6 +88,10 @@ class MainActivity : ComponentActivity() {
 	// Set by a tap on a pull request notification until the UI opens its screen.
 	private val pendingPrTarget = mutableStateOf<String?>(null)
 
+	// Held while the app shows, as is the service it connects to.
+	private val listenControl = mutableStateOf<ListenControl?>(null)
+	private var spokenRequest: String? = null
+
 	private val requestPermissionLauncher = registerForActivityResult(
 		ActivityResultContracts.RequestPermission()
 	) { /* ignored */ }
@@ -100,6 +107,8 @@ class MainActivity : ComponentActivity() {
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)
+		// A recreated activity gets its first intent again, whose request has been met.
+		if (savedInstanceState == null) takeSpokenRequest(intent)
 		setContent {
 			SwitchboardTheme {
 				SwitchboardNavHost(viewModel, pendingDeepLinkConvId, pendingDeepLinkMessageId, pendingPrTarget)
@@ -110,6 +119,7 @@ class MainActivity : ComponentActivity() {
 	override fun onNewIntent(intent: Intent) {
 		super.onNewIntent(intent)
 		setIntent(intent)
+		takeSpokenRequest(intent)
 		val convId = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		val messageId = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
 		if (convId != null) pendingDeepLinkConvId.value = convId
@@ -118,6 +128,30 @@ class MainActivity : ComponentActivity() {
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)
+	}
+
+	override fun onStart() {
+		super.onStart()
+		listenControl.value = ListenControl(applicationContext)
+		playSpokenRequest()
+	}
+
+	override fun onStop() {
+		listenControl.value?.release()
+		listenControl.value = null
+		super.onStop()
+	}
+
+	private fun takeSpokenRequest(intent: Intent) {
+		if (intent.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+		spokenRequest = intent.getStringExtra(SearchManager.QUERY).orEmpty()
+		playSpokenRequest()
+	}
+
+	private fun playSpokenRequest() {
+		val control = listenControl.value ?: return
+		spokenRequest?.let(control::playFromSearch)
+		spokenRequest = null
 	}
 
 	private fun requestNotificationPermission() {

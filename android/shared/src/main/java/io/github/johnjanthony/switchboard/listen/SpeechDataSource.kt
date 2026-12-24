@@ -14,6 +14,11 @@ import java.io.InterruptedIOException
 /** Where the player finds the audio of a track. The file is made when it is first opened. */
 fun trackUri(messageId: String, index: Int): Uri = Uri.parse("speech://$messageId/$index")
 
+/** In place of audio, a sentence the player shows as its error. */
+fun noticeUri(text: String): Uri = Uri.Builder().scheme("speech").authority("notice").appendQueryParameter(SAY, text).build()
+
+private const val SAY = "say"
+
 /**
  * Gives the player a track's audio file, and waits for it to be made if need be. The player opens
  * the next track while one plays, which is what has it ready in time. Runs on the player's
@@ -31,6 +36,7 @@ class SpeechDataSource private constructor(
 	override fun open(dataSpec: DataSpec): Long {
 		transferInitializing(dataSpec)
 		uri = dataSpec.uri
+		dataSpec.uri.getQueryParameter(SAY)?.let { throw SpeechException(it) }
 		val messageId = checkNotNull(dataSpec.uri.authority)
 		val index = checkNotNull(dataSpec.uri.lastPathSegment).toInt()
 		val track = trackAt(messageId, index) ?: throw SpeechException("This document is no longer on the phone.")
