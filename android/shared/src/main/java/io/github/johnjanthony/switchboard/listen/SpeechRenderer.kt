@@ -73,8 +73,9 @@ class SpeechRenderer(private val context: Context, private val folder: (String) 
 		file.parentFile?.mkdirs()
 		val id = runs.incrementAndGet().toString()
 		val ended = CompletableDeferred<Int?>()
-		engine.ended = ended
+		// In this order: late news of the one before must not end this one.
 		engine.utterance = id
+		engine.ended = ended
 		var finished = false
 		try {
 			if (engine.tts.synthesizeToFile(text, null, unfinished, id) != TextToSpeech.SUCCESS) throw failed("it refused the text")

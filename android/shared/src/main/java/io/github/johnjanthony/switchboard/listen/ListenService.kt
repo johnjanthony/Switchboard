@@ -116,7 +116,7 @@ class ListenService : MediaLibraryService() {
 			for (tab in ListenTab.entries) session.notifyChildrenChanged(tab.id, all.count { it.kind == tab.kind }.coerceAtLeast(1), null)
 			val awaited = player.currentMediaItem?.let { awaitedIdOf(it.mediaId) } ?: return@collect
 			val entry = store.entries.value.firstOrNull { it.messageId == awaited }?.takeIf { it.state != TextState.WAITING } ?: return@collect
-			val start = withContext(Dispatchers.IO) { startOf(entry) }
+			val start = withContext(Dispatchers.IO) { startOf(entry, picked = false) }
 			// He may have picked something else meanwhile.
 			if (player.currentMediaItem?.let { awaitedIdOf(it.mediaId) } != awaited) return@collect
 			// Much later it would speak up out of nowhere, so then it only stands ready.
@@ -126,8 +126,14 @@ class ListenService : MediaLibraryService() {
 		}
 	}
 
-	/** All tracks of an entry, from where he stopped, or one item that says why there are none. */
-	private fun startOf(entry: ListenEntry): MediaItemsWithStartPosition {
+	/**
+	 * All tracks of an entry, from where he stopped, or one item that says why there are none.
+	 * One that could not be fetched is tried again when he has [picked] it.
+	 */
+	private fun startOf(asked: ListenEntry, picked: Boolean = true): MediaItemsWithStartPosition {
+		val retry = picked && asked.state == TextState.FAILED
+		if (retry) store.retry(asked.messageId)
+		val entry = if (retry) asked.copy(state = TextState.WAITING) else asked
 		val kind = if (entry.kind == ListenKind.DOCUMENT) "document" else "message"
 		return when (entry.state) {
 			TextState.WAITING -> {
@@ -160,7 +166,7 @@ class ListenService : MediaLibraryService() {
 			}
 		}
 		val messageId = asked?.let { messageIdOf(it.mediaId) }
-		return entries.firstOrNull { it.messageId == messageId }?.let(::startOf) ?: notice("Switchboard", "This is no longer on the phone.")
+		return entries.firstOrNull { it.messageId == messageId }?.let { startOf(it) } ?: notice("Switchboard", "This is no longer on the phone.")
 	}
 
 	/** Remember where he is. A notice, and a document that has ended, have no place. */
@@ -199,6 +205,8 @@ class ListenService : MediaLibraryService() {
 			Log.i(TAG, "Listening: on to ${mediaItem?.mediaId} \"${mediaItem?.mediaMetadata?.title}\"")
 			if (player.playWhenReady) savePlace(mediaItem, player.currentPosition)
 			val messageId = mediaItem?.let { messageIdOf(it.mediaId) } ?: return
+			// The car may have been connected since it began to play.
+			if (player.isPlaying) offerReply(messageId)
 			val index = player.currentMediaItemIndex
 			DISK.launch { renderer.keepNear(messageId, index) }
 		}
@@ -249,10 +257,9 @@ class ListenService : MediaLibraryService() {
 			Futures.immediateFuture(LibraryResult.ofItem(rootItem(), params))
 
 		override fun onGetItem(session: MediaLibrarySession, browser: ControllerInfo, mediaId: String): ListenableFuture<LibraryResult<MediaItem>> {
-			val entry = store.entries.value.firstOrNull { it.messageId == messageIdOf(mediaId) }
-			return Futures.immediateFuture(
-				if (entry == null) LibraryResult.ofError(SessionError.ERROR_BAD_VALUE) else LibraryResult.ofItem(entryItem(entry, System.currentTimeMillis()), null),
-			)
+			val item = folderItem(mediaId)
+				?: store.entries.value.firstOrNull { it.messageId == messageIdOf(mediaId) }?.let { entryItem(it, System.currentTimeMillis()) }
+			return Futures.immediateFuture(if (item == null) LibraryResult.ofError(SessionError.ERROR_BAD_VALUE) else LibraryResult.ofItem(item, null))
 		}
 
 		override fun onGetChildren(
@@ -272,7 +279,7 @@ class ListenService : MediaLibraryService() {
 		override fun onPlaybackResumption(
 			mediaSession: MediaSession, controller: ControllerInfo, isForPlayback: Boolean,
 		): ListenableFuture<MediaItemsWithStartPosition> = inBackground {
-			store.entries.value.filter { it.playedAtMs > 0 }.maxByOrNull { it.playedAtMs }?.let(::startOf) ?: notice("Switchboard", "Nothing to listen to yet.")
+			store.entries.value.filter { it.playedAtMs > 0 }.maxByOrNull { it.playedAtMs }?.let { startOf(it) } ?: notice("Switchboard", "Nothing to listen to yet.")
 		}
 
 		private fun inBackground(work: () -> MediaItemsWithStartPosition): ListenableFuture<MediaItemsWithStartPosition> {

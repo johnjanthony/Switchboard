@@ -7,6 +7,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.net.Uri
 import android.os.SystemClock
+import android.support.v4.media.MediaBrowserCompat
+import android.support.v4.media.MediaMetadataCompat
+import android.support.v4.media.session.MediaControllerCompat
+import android.support.v4.media.session.PlaybackStateCompat
 import androidx.core.app.NotificationCompat
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -22,11 +26,13 @@ import io.github.johnjanthony.switchboard.reply.postOpenQuestions
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
 private const val DAY_MS = 24 * 60 * 60 * 1000L
@@ -115,6 +121,10 @@ class ListenServiceTest {
 		val notification = shown(id)!!
 		assertEquals("You are listening to Usage page. Reply to send a thought about it.", textOf(notification))
 		assertEquals("switchboard_listening", notification.channelId)
+		// The car marks a message as read once it has read it out. He may answer it after that.
+		NotificationCompat.getInvisibleActions(notification).single().actionIntent!!.send()
+		SystemClock.sleep(1000)
+		assertNotNull("still there once read", shown(id))
 		val manager = context.getSystemService(NotificationManager::class.java)
 		manager.cancel(notificationIdFor(id, ""))
 		main { browser.pause() }
@@ -129,6 +139,54 @@ class ListenServiceTest {
 		main { browser.play() }
 		waitFor("the message again on the next drive") { shown(id) != null }
 		manager.cancel(notificationIdFor(id, ""))
+	}
+
+	/** Android Auto speaks Android's older media interface, not Media3's. */
+	@Test fun anOlderClientBrowsesPlaysSearchesAndReadsTheError() {
+		val id = entry(short, "Okapi facts")
+		val gone = entry(null, "Gone", TextState.FAILED)
+		val connected = CountDownLatch(1)
+		val old = main {
+			lateinit var made: MediaBrowserCompat
+			made = MediaBrowserCompat(context, ComponentName(context, ListenService::class.java), object : MediaBrowserCompat.ConnectionCallback() {
+				override fun onConnected() = connected.countDown()
+			}, null)
+			made.also { it.connect() }
+		}
+		assertTrue(connected.await(10, TimeUnit.SECONDS))
+		var lines = emptyList<String>()
+		main {
+			old.subscribe("documents", object : MediaBrowserCompat.SubscriptionCallback() {
+				override fun onChildrenLoaded(parentId: String, children: MutableList<MediaBrowserCompat.MediaItem>) {
+					lines = children.map { "${it.description.title}: ${it.description.subtitle}" }
+				}
+			})
+		}
+		waitFor("the list") { lines.any { it.startsWith("Okapi facts: Tester, 13 days ago, ") } }
+		val controller = main { MediaControllerCompat(context, old.sessionToken) }
+		main { controller.transportControls.playFromMediaId(entryItemId(gone), null) }
+		waitFor("the error in words") { controller.playbackState?.errorMessage == "This document has not downloaded yet." }
+		assertEquals(PlaybackStateCompat.STATE_ERROR, controller.playbackState?.state)
+		main { controller.transportControls.playFromSearch("okapi", null) }
+		waitFor("what he named") { controller.playbackState?.state == PlaybackStateCompat.STATE_PLAYING && title() == "Goals" }
+		assertEquals(id, main { messageIdOf(browser.currentMediaItem!!.mediaId) })
+		main { controller.transportControls.skipToNext() }
+		waitFor("the next section") { controller.metadata?.getString(MediaMetadataCompat.METADATA_KEY_TITLE) == "Testing" }
+		val late = "Late ${System.nanoTime()}"
+		entry(null, late)
+		waitFor("the list to follow") { lines.any { it.startsWith(late) } }
+		main { old.disconnect() }
+	}
+
+	@Test fun aCarThatConnectsWhileItPlaysGetsTheMessageWithTheNextTrack() {
+		val id = entry(short)
+		pick(id)
+		waitFor("playing") { browser.isPlaying }
+		SystemClock.sleep(500)
+		assertNull(shown(id))
+		setCar(connected = true)
+		waitFor("the message to answer") { shown(id) != null }
+		context.getSystemService(NotificationManager::class.java).cancel(notificationIdFor(id, ""))
 	}
 
 	@Test fun onThePhoneNoMessageComesUp() {
@@ -146,7 +204,9 @@ class ListenServiceTest {
 		questions.add(PushMessage("conv-test", id, type = "question", sender = "Tester", body = "Deploy?", requestId = "test"))
 		runBlocking { postOpenQuestions(context) }
 		assertNull(shown(id))
-		assertTrue(questions.all().none { it.messageId == id })
+		// Its end is told by a push of its own, so the phone does not forget it on this evidence.
+		assertTrue(questions.all().any { it.messageId == id })
+		questions.remove(id)
 	}
 
 	@Test fun startsWithinThreeSecondsAndMovesBySection() {
@@ -213,7 +273,10 @@ class ListenServiceTest {
 			waitFor("an error") { browser.playerError != null }
 			return main { browser.playerError?.message }
 		}
-		assertEquals("This document could not be downloaded.", errorFor(entry(null, state = TextState.FAILED)))
+		val failed = entry(null, state = TextState.FAILED)
+		assertEquals("a pick tries it again", "This document has not downloaded yet.", errorFor(failed))
+		store.fail(failed)
+		waitFor("that it failed again") { browser.playerError?.message == "This document could not be downloaded." }
 		assertEquals("There is nothing to read in this document.", errorFor(entry("")))
 		main {
 			browser.setMediaItem(MediaItem.Builder().setRequestMetadata(MediaItem.RequestMetadata.Builder().setSearchQuery("giraffe crossing").build()).build())

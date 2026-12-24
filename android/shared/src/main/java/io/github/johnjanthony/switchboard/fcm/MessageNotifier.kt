@@ -17,6 +17,7 @@ import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Co
 import io.github.johnjanthony.switchboard.listen.ListenEntry
 import io.github.johnjanthony.switchboard.listen.whereTheRestIs
 import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ
+import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ_KEEP
 import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
 import io.github.johnjanthony.switchboard.reply.ReplyTo
 import io.github.johnjanthony.switchboard.reply.isCarConnected
@@ -61,7 +62,7 @@ object MessageNotifier {
 			entry.convId, entry.messageId, type = "document", sender = entry.sender, sessionId = entry.sessionId,
 			body = "You are listening to ${entry.title}. Reply to send a thought about it.",
 		)
-		show(context, push, replyTo(push).copy(document = entry.title), CHANNEL_LISTENING, isCarConnected(context), silent = false)
+		show(context, push, replyTo(push).copy(document = entry.title), CHANNEL_LISTENING, isCarConnected(context), silent = false, readAction = ACTION_MARK_READ_KEEP)
 	}
 
 	fun cancel(context: Context, messageId: String) = manager(context).cancel(notificationIdFor(messageId, messageId))
@@ -93,7 +94,9 @@ object MessageNotifier {
 
 	private fun noticeId(key: String) = "notice-$key"
 
-	private fun show(context: Context, push: PushMessage, to: ReplyTo, channel: String, inCar: Boolean, silent: Boolean) {
+	private fun show(
+		context: Context, push: PushMessage, to: ReplyTo, channel: String, inCar: Boolean, silent: Boolean, readAction: String = ACTION_MARK_READ,
+	) {
 		BaseSwitchboardMessagingService.ensureChannels(context)
 		val id = notificationIdFor(push.messageId, push.body)
 		val text = notificationText(push, inCar, whereTheRestIs(push))
@@ -113,7 +116,7 @@ object MessageNotifier {
 			.setPriority(if (channel == CHANNEL_QUESTIONS || channel == CHANNEL_CAR) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
 			.setContentIntent(openIntent(context, push, id))
 			.addAction(replyAction(context, to, push, id))
-			.addInvisibleAction(markReadAction(context, push, id))
+			.addInvisibleAction(markReadAction(context, push, id, readAction))
 			.build()
 		manager(context).notify(id, notification)
 	}
@@ -147,9 +150,9 @@ object MessageNotifier {
 			.build()
 	}
 
-	private fun markReadAction(context: Context, push: PushMessage, id: Int): Action {
+	private fun markReadAction(context: Context, push: PushMessage, id: Int, action: String): Action {
 		val intent = PendingIntent.getService(
-			context, id, replyIntent(context, ACTION_MARK_READ, replyTo(push), push.messageId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+			context, id, replyIntent(context, action, replyTo(push), push.messageId), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
 		)
 		return Action.Builder(android.R.drawable.ic_menu_view, "Mark as read", intent)
 			.setSemanticAction(Action.SEMANTIC_ACTION_MARK_AS_READ)

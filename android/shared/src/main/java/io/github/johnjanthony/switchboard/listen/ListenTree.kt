@@ -36,6 +36,10 @@ private fun folder(id: String, title: String) = MediaItem.Builder().setMediaId(i
 
 fun rootItem(): MediaItem = folder(ROOT_ID, "Switchboard")
 
+/** The root or a tab by its id. Media3 looks one up before it lets a client follow its lines. */
+fun folderItem(id: String): MediaItem? =
+	if (id == ROOT_ID) rootItem() else ListenTab.entries.firstOrNull { it.id == id }?.let { folder(it.id, it.title) }
+
 /** The lines under [parentId], or null when there is no such list. */
 fun childItems(parentId: String, entries: List<ListenEntry>, nowMs: Long): List<MediaItem>? {
 	if (parentId == ROOT_ID) return ListenTab.entries.map { folder(it.id, it.title) }

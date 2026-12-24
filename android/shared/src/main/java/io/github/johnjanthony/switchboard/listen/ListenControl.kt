@@ -53,12 +53,7 @@ class ListenControl(private val context: Context) {
 	/** Pause it if it is being read, else read it from where he stopped. It joins the list if it is not there. */
 	fun toggle(entry: ListenEntry) {
 		scope.launch {
-			withContext(Dispatchers.IO) {
-				val store = ListenStore.of(context)
-				store.add(entry)
-				// He asks for it again, so it is tried again.
-				if (store.entries.value.any { it.messageId == entry.messageId && it.state == TextState.FAILED }) store.retry(entry.messageId)
-			}
+			withContext(Dispatchers.IO) { ListenStore.of(context).add(entry) }
 			whenConnected { controller ->
 				if (controller.currentMediaItem?.let { messageIdOf(it.mediaId) } == entry.messageId) Util.handlePlayPauseButtonAction(controller)
 				else play(controller, MediaItem.Builder().setMediaId(entryItemId(entry.messageId)).build())

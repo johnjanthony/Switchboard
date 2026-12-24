@@ -2,20 +2,17 @@ package io.github.johnjanthony.switchboard.reply
 
 import android.content.Context
 import android.util.Log
-import com.google.firebase.database.DataSnapshot
-import com.google.firebase.database.DatabaseError
+import com.google.firebase.database.DatabaseException
 import com.google.firebase.database.FirebaseDatabase
-import com.google.firebase.database.ValueEventListener
 import io.github.johnjanthony.switchboard.JsonListFile
+import io.github.johnjanthony.switchboard.awaitDatabase
+import io.github.johnjanthony.switchboard.awaitExisting
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
 import io.github.johnjanthony.switchboard.fcm.PushMessage
 import io.github.johnjanthony.switchboard.stringOrNull
-import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.tasks.await
-import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -24,7 +21,8 @@ private const val TAG = "Switchboard"
 
 // The server lets a question go after this long (conversation retention).
 private const val LIFETIME_MS = 72 * 60 * 60 * 1000L
-private const val CHECK_TIMEOUT_MS = 10_000L
+private const val CONNECT_TIMEOUT_MS = 10_000L
+private const val LOOK_TIMEOUT_MS = 5000L
 
 private data class Kept(val push: PushMessage, val atMs: Long)
 
@@ -58,45 +56,27 @@ class OpenQuestions(file: File, private val now: () -> Long = System::currentTim
 
 /**
  * Posts every question still open once more, so that the car reads it out and takes an answer.
- * One the server no longer lists is dropped. Without word from the server all are posted: a
- * question asked twice does less harm than one he never hears.
+ * One the server does not list is passed over, but not forgotten: its end is told by a push.
+ * Without word from the server all are posted, since a question asked twice does less harm
+ * than one he never hears.
  */
 suspend fun postOpenQuestions(context: Context) {
 	val questions = OpenQuestions.of(context)
-	// His answer may still be on its way.
-	val answered = ReplyOutbox.of(context).all().map { it.to.messageId }
-	val asked = questions.all().filter { it.messageId !in answered }
+	val asked = questions.all()
 	if (asked.isEmpty()) return
-	val ended = withTimeoutOrNull(CHECK_TIMEOUT_MS) {
-		// Without a connection the database would answer from what it last saw.
-		awaitConnection()
-		coroutineScope { asked.map { async { if (isListed(it)) null else it.messageId } }.awaitAll() }.filterNotNull()
-	}
-	Log.i(TAG, "Open questions for the car: ${asked.size}, ended since: ${ended?.size ?: "not known"}")
-	ended?.forEach(questions::remove)
-	asked.filter { it.messageId !in ended.orEmpty() }.forEach { MessageNotifier.post(context, it) }
+	val connected = awaitDatabase(CONNECT_TIMEOUT_MS)
+	val open = if (!connected) asked else coroutineScope { asked.map { async { it.takeIf { isListed(it) } } }.awaitAll() }.filterNotNull()
+	Log.i(TAG, "Open questions for the car: ${open.size} of ${asked.size}, server ${if (connected) "asked" else "out of reach"}")
+	// Some may have ended meanwhile, and his answer to another may still be on its way.
+	val left = questions.all().map { it.messageId } - ReplyOutbox.of(context).all().map { it.to.messageId }.toSet()
+	open.filter { it.messageId in left }.forEach { MessageNotifier.post(context, it) }
 }
 
 private suspend fun isListed(push: PushMessage): Boolean = try {
-	FirebaseDatabase.getInstance().getReference("conversations/${push.convId}/pending_questions/${push.requestId}").get().await().exists()
-} catch (e: com.google.firebase.FirebaseException) {
+	FirebaseDatabase.getInstance().getReference("conversations/${push.convId}/pending_questions/${push.requestId}").awaitExisting(LOOK_TIMEOUT_MS) != null
+} catch (e: DatabaseException) {
 	Log.w(TAG, "Question ${push.requestId} could not be looked up: $e")
 	true
-}
-
-private suspend fun awaitConnection() {
-	val ref = FirebaseDatabase.getInstance().getReference(".info/connected")
-	val connected = CompletableDeferred<Unit>()
-	val listener = object : ValueEventListener {
-		override fun onDataChange(snapshot: DataSnapshot) { if (snapshot.getValue(Boolean::class.java) == true) connected.complete(Unit) }
-		override fun onCancelled(error: DatabaseError) {}
-	}
-	ref.addValueEventListener(listener)
-	try {
-		connected.await()
-	} finally {
-		ref.removeEventListener(listener)
-	}
 }
 
 private fun toJson(kept: Kept): JSONObject = with(kept.push) {

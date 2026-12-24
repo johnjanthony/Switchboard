@@ -6,6 +6,9 @@ import android.content.Intent
 const val ACTION_REPLY = "io.github.johnjanthony.switchboard.REPLY"
 const val ACTION_MARK_READ = "io.github.johnjanthony.switchboard.MARK_READ"
 
+/** Marked as read, but to stay: he may answer it later. */
+const val ACTION_MARK_READ_KEEP = "io.github.johnjanthony.switchboard.MARK_READ_KEEP"
+
 private const val CONV_ID = "conv_id"
 private const val MESSAGE_ID = "message_id"
 private const val TYPE = "type"

@@ -84,8 +84,8 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		// bridging clears the watch's copy.
 		val dismissed = dismissedMessageId(remoteMessage.data)
 		if (dismissed != null) {
-			OpenQuestions.of(this).remove(dismissed)
 			MessageNotifier.clear(this, dismissed)
+			OpenQuestions.of(this).remove(dismissed)
 			return
 		}
 		// Server sends data-only messages so this runs in foreground, background,
@@ -108,8 +108,9 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 
 		val push = parsePush(remoteMessage.data)
 		if (push != null) {
-			OpenQuestions.of(this).add(push)
+			// Before anything is stored, which may fail.
 			MessageNotifier.post(this, push)
+			OpenQuestions.of(this).add(push)
 			entryFor(push, System.currentTimeMillis())?.let {
 				ListenStore.of(this).add(it)
 				fetchText(this, it.messageId)

@@ -13,12 +13,10 @@ import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.database.FirebaseDatabase
+import io.github.johnjanthony.switchboard.awaitExisting
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.TimeoutCancellationException
-import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -28,6 +26,7 @@ private const val TAG = "Switchboard"
 private const val MESSAGE_ID = "message_id"
 private const val READ_TIMEOUT_MS = 20_000L
 private const val RETRY_SECONDS = 30L
+private const val LOOKS = 5
 private const val MAX_BYTES = 5L * 1024 * 1024
 
 /** Get an entry's text in the background, as soon as there is a network. */
@@ -62,9 +61,6 @@ class FetchTextWorker(context: Context, params: WorkerParameters) : CoroutineWor
 			Log.w(TAG, "${entry.messageId} cannot be listened to: ${e.message}")
 			store.fail(entry.messageId)
 			Result.success()
-		} catch (e: TimeoutCancellationException) {
-			Log.w(TAG, "${entry.messageId} waits to be fetched: the database did not answer")
-			Result.retry()
 		} catch (e: CancellationException) {
 			throw e
 		} catch (e: Exception) {
@@ -74,9 +70,9 @@ class FetchTextWorker(context: Context, params: WorkerParameters) : CoroutineWor
 	}
 
 	private suspend fun textFor(entry: ListenEntry): String {
-		val message = withTimeout(READ_TIMEOUT_MS) {
-			FirebaseDatabase.getInstance().getReference("messages/${entry.convId}/${entry.messageId}").get().await()
-		}
+		val message = FirebaseDatabase.getInstance().getReference("messages/${entry.convId}/${entry.messageId}").awaitExisting(READ_TIMEOUT_MS)
+			// The phone's copy of the conversation may lag, so it takes several looks to believe that it is gone.
+			?: throw if (runAttemptCount < LOOKS) IOException("the database has not shown its message yet") else NotThereException("its message is gone")
 		val field = if (entry.kind == ListenKind.DOCUMENT) "url" else "text"
 		val value = message.child(field).getValue(String::class.java) ?: throw NotThereException("its message has no $field")
 		return if (entry.kind == ListenKind.DOCUMENT) withContext(Dispatchers.IO) { download(value) } else value

@@ -31,4 +31,14 @@ class SectionStepTest {
 		assertEquals(0, previousSection(tracks, 1, 0))
 		assertEquals(0, previousSection(tracks, 0, 0))
 	}
+
+	@Test fun `in a document of one section they go by its parts`() {
+		val parts = List(4) { Track(0, it, 4, "Notes", "text") }
+		assertEquals(1, nextSection(parts, 0))
+		assertEquals(3, nextSection(parts, 2))
+		assertNull(nextSection(parts, 3))
+		assertEquals(2, previousSection(parts, 2, 3001))
+		assertEquals(1, previousSection(parts, 2, 3000))
+		assertEquals(0, previousSection(parts, 0, 0))
+	}
 }

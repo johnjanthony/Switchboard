@@ -11,8 +11,12 @@ import com.google.common.util.concurrent.ListenableFuture
 // As music players do: later than this, previous means the start of what is playing.
 private const val UNDER_WAY_MS = 3000L
 
+// A document without headings would have nowhere to go, so there its parts do.
+private fun hasOneSection(tracks: List<Track>) = tracks.isNotEmpty() && tracks.last().section == 0
+
 /** The first track of the section after the one [current] is in, or null in the last. */
 fun nextSection(tracks: List<Track>, current: Int): Int? {
+	if (hasOneSection(tracks)) return (current + 1).takeIf { it in tracks.indices }
 	val section = tracks.getOrNull(current)?.section ?: return null
 	return tracks.indexOfFirst { it.section > section }.takeIf { it >= 0 }
 }
@@ -20,6 +24,7 @@ fun nextSection(tracks: List<Track>, current: Int): Int? {
 /** The start of this section, or of the one before when this one has only begun. */
 fun previousSection(tracks: List<Track>, current: Int, positionMs: Long): Int {
 	val track = tracks.getOrNull(current) ?: return 0
+	if (hasOneSection(tracks)) return if (positionMs > UNDER_WAY_MS) current else maxOf(0, current - 1)
 	val underWay = track.part > 0 || positionMs > UNDER_WAY_MS
 	val section = if (underWay) track.section else maxOf(0, track.section - 1)
 	return tracks.indexOfFirst { it.section == section }
