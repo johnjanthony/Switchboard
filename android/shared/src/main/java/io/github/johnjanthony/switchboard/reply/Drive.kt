@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import kotlinx.coroutines.runBlocking
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
@@ -30,10 +31,21 @@ fun watchDrives(context: Context) {
 	val receiver = object : BroadcastReceiver() {
 		override fun onReceive(context: Context, intent: Intent) {
 			DRIVE.ended()
-			thread(name = "drive") { MessageNotifier.refreshAll(context.applicationContext) }
+			thread(name = "drive") {
+				MessageNotifier.refreshAll(context.applicationContext)
+				runBlocking { postQuestionsOfTheDrive(context.applicationContext) }
+			}
 		}
 	}
 	ContextCompat.registerReceiver(
 		context, receiver, IntentFilter("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"), ContextCompat.RECEIVER_EXPORTED,
 	)
+}
+
+/**
+ * The questions still open when he sets off, once per drive. Android Auto opens the audio player
+ * a moment before it says that a car is connected, so both of them call this.
+ */
+suspend fun postQuestionsOfTheDrive(context: Context) {
+	if (isCarConnected(context) && DRIVE.first("questions")) postOpenQuestions(context)
 }

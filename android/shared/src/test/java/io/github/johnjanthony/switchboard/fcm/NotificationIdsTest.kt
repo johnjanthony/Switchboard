@@ -47,4 +47,12 @@ class NotificationIdsTest {
 	fun `a dismiss without a message id cancels nothing`() {
 		assertNull(dismissedMessageId(mapOf("sb_message_type" to "dismiss", "conv_id" to "conv-1")))
 	}
+
+	@Test fun `a quiet change is not announced in the car`() {
+		// Android Auto announces what comes in at high importance, whatever else the notification says.
+		assertEquals(BaseSwitchboardMessagingService.CHANNEL_UPDATES, channelFor("question", inCar = true, quiet = true))
+		assertEquals(BaseSwitchboardMessagingService.CHANNEL_UPDATES, channelFor("notify", inCar = true, quiet = true))
+		assertEquals("on the phone it stays where it was", BaseSwitchboardMessagingService.CHANNEL_QUESTIONS, channelFor("question", inCar = false, quiet = true))
+		assertEquals(BaseSwitchboardMessagingService.CHANNEL_CAR, channelFor("notify", inCar = true, quiet = false))
+	}
 }

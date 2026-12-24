@@ -13,6 +13,7 @@ import androidx.core.os.bundleOf
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.database.FirebaseDatabase
+import io.github.johnjanthony.switchboard.reply.OpenQuestions
 import io.github.johnjanthony.switchboard.reply.ReplyOutbox
 import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
 import io.github.johnjanthony.switchboard.reply.ReplyTo
@@ -51,7 +52,7 @@ class GroupedNotificationTest {
 
 	/** Android holds updates back that come too fast, and the app then tries again. */
 	private fun waitUntil(what: String, met: () -> Boolean) {
-		val until = SystemClock.elapsedRealtime() + 12_000
+		val until = SystemClock.elapsedRealtime() + 16_000
 		while (!met()) if (SystemClock.elapsedRealtime() > until) throw AssertionError("Never came: $what. Shown: ${texts(group())}")
 	}
 
@@ -219,5 +220,20 @@ class GroupedNotificationTest {
 		WaitingMessages.of(context).clear(groupOf(conv, "Tester"), push("1").messageId)
 		MessageNotifier.clearConversation(context, conv)
 		assertNull(group())
+	}
+
+	/** Offline, where every question the phone knows of is asked again. */
+	@Test fun openQuestionsComeBackWhenACarIsConnected() {
+		FirebaseDatabase.getInstance().goOffline()
+		try {
+			OpenQuestions.of(context).add(push("1", "question"))
+			assertNull(group())
+			setCar(true)
+			waitUntil("the question") { texts(group()) == listOf("Text 1") }
+		} finally {
+			OpenQuestions.of(context).remove(push("1").messageId)
+			setCar(false)
+			FirebaseDatabase.getInstance().goOnline()
+		}
 	}
 }

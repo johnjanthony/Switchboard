@@ -20,8 +20,13 @@ fun notificationIdFor(messageId: String?, fallback: String): Int =
 fun dismissedMessageId(data: Map<String, String>): String? =
 	if (data["sb_message_type"] == "dismiss") data["message_id"] else null
 
-/** The channel, and so how loudly, a conversation message is posted. */
-fun channelFor(type: String, inCar: Boolean): String = when {
+/**
+ * The channel, and so how loudly, a conversation message is posted. A [quiet] change is no news.
+ * In the car it goes to a channel of default importance, since Android Auto announces whatever
+ * comes in at a higher one, and lists the rest.
+ */
+fun channelFor(type: String, inCar: Boolean, quiet: Boolean = false): String = when {
+	inCar && quiet -> BaseSwitchboardMessagingService.CHANNEL_UPDATES
 	type == "question" -> BaseSwitchboardMessagingService.CHANNEL_QUESTIONS
 	inCar -> BaseSwitchboardMessagingService.CHANNEL_CAR
 	type == "document" -> BaseSwitchboardMessagingService.CHANNEL_DOCUMENTS

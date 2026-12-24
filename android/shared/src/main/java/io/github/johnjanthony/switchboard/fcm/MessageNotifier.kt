@@ -141,7 +141,7 @@ object MessageNotifier {
 		val last = waiting.lastOrNull()?.push ?: return clear(context, group)
 		val inCar = isCarConnected(context)
 		val lines = linesFor(waiting, inCar) { textFor(it, inCar) }
-		show(context, group, last, lines, replyTo(last), channelFor(last.type, inCar), quiet, state = stateOf(waiting, inCar))
+		show(context, group, last, lines, replyTo(last), channelFor(last.type, inCar, quiet), quiet, state = stateOf(waiting, inCar))
 		settling.schedule({ settle(context, group, attempt) }, SETTLE_MS, TimeUnit.MILLISECONDS)
 	}
 
