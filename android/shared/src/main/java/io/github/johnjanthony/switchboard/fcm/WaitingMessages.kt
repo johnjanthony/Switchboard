@@ -30,7 +30,10 @@ class WaitingMessages(file: File, private val now: () -> Long = System::currentT
 	/** He has heard [upTo] and what came before it. */
 	fun heard(group: String, upTo: String) = changeGroup(group) { afterHearing(it, upTo) }
 
-	/** He has answered [upTo], or swiped it away with what came before it. */
+	/** He has answered [upTo]. */
+	fun answered(group: String, upTo: String) = changeGroup(group) { afterAnswer(it, upTo) }
+
+	/** He has swiped away [upTo] and what came before it. */
 	fun clear(group: String, upTo: String) = changeGroup(group) { afterClearing(it, upTo) }
 
 	/** He has opened the conversation. Names the groups that had something waiting. */
@@ -39,8 +42,6 @@ class WaitingMessages(file: File, private val now: () -> Long = System::currentT
 		change { all -> all.filterNot { it.push.convId == convId } }
 		groups
 	}
-
-	fun hasAny(convId: String): Boolean = synchronized(LOCK) { fresh().any { it.push.convId == convId } }
 
 	private fun fresh() = stored.read().filter { now() - it.atMs <= LIFETIME_MS }
 

@@ -49,9 +49,7 @@ class WaitingMessagesTest {
 		store.add(push("-2", sender = "Other"))
 		store.clear(group, "-1")
 		assertEquals(emptyList<String>(), store.ids(group))
-		assertTrue(store.hasAny("c1"))
 		store.clear("group:c1/Other", "-2")
-		assertFalse(store.hasAny("c1"))
 	}
 
 	@Test fun `opening a conversation clears all its groups`() {
@@ -60,8 +58,6 @@ class WaitingMessagesTest {
 		store.add(push("-2", sender = "Other"))
 		store.add(push("-3", conv = "c2"))
 		assertEquals(setOf(group, "group:c1/Other"), store.clearConversation("c1").toSet())
-		assertFalse(store.hasAny("c1"))
-		assertTrue(store.hasAny("c2"))
 		assertEquals(emptyList<String>(), store.clearConversation("c1"))
 	}
 

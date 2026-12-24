@@ -10,6 +10,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationCompat.Action
 import androidx.core.app.Person
 import androidx.core.app.RemoteInput
+import androidx.core.os.bundleOf
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_CAR
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_LISTENING
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.CHANNEL_QUESTIONS
@@ -26,6 +27,8 @@ import io.github.johnjanthony.switchboard.reply.isCarConnected
 import io.github.johnjanthony.switchboard.reply.replyIntent
 import io.github.johnjanthony.switchboard.reply.replyTo
 import java.io.IOException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 /**
  * Conversation messages as messaging notifications: those of one agent in one conversation
@@ -45,6 +48,16 @@ object MessageNotifier {
 	private const val KEPT_AFTER_REPLY = 0x00010000
 	private const val CLEAR_ATTEMPTS = 8
 	private const val CLEAR_WAIT_MS = 250L
+	private const val SETTLE_MS = 2000L
+	private const val SETTLE_ATTEMPTS = 5
+
+	// What a notification shows, kept with it.
+	private const val SHOWN_CONV = "switchboard.conversation"
+	private const val SHOWN_GROUP = "switchboard.group"
+	private const val SHOWN_LAST = "switchboard.last"
+	private const val SHOWN_STATE = "switchboard.state"
+
+	private val settling = Executors.newSingleThreadScheduledExecutor()
 
 	private val john: Person = Person.Builder().setName("John").setKey("john").build()
 
@@ -64,8 +77,13 @@ object MessageNotifier {
 		show(context, push.messageId, push, listOf(lineOf(push, inCar)), replyTo(push), channelFor(push.type, inCar))
 	}
 
-	/** A group's notification as it is now, without a sound, or none if nothing is left of it. */
-	@Synchronized fun refresh(context: Context, group: String) = showGroup(context, group, quiet = true)
+	/** A group's notification as it is now, without a sound, or none if nothing is left of it. One that is not showing stays away. */
+	@Synchronized fun refresh(context: Context, group: String) {
+		if (WaitingMessages.of(context).of(group).isEmpty()) clear(context, group) else if (shown(context, group) != null) showGroup(context, group, quiet = true)
+	}
+
+	/** A car was connected or left: what is read aloud is cut to what the car manages, and the phone shows all of it. */
+	@Synchronized fun refreshAll(context: Context) = groupsShown(context).forEach { refresh(context, it) }
 
 	/** A message that has ended, such as a question that was answered elsewhere. */
 	@Synchronized fun ended(context: Context, messageId: String) {
@@ -74,16 +92,73 @@ object MessageNotifier {
 	}
 
 	/** He has opened the conversation, so there is nothing left to tell him about it. */
-	@Synchronized fun clearConversation(context: Context, convId: String) =
-		WaitingMessages.of(context).clearConversation(convId).forEach { refresh(context, it) }
+	@Synchronized fun clearConversation(context: Context, convId: String) {
+		val waiting = WaitingMessages.of(context).clearConversation(convId)
+		// One he answered in the car is still showing, with nothing waiting behind it.
+		(waiting + groupsShown(context, convId)).distinct().forEach { clear(context, it) }
+	}
 
-	private fun showGroup(context: Context, group: String, quiet: Boolean) {
+	/** He has heard the notification [shownId] up to its message [to]. A question stays, as this is its only sign on the phone. */
+	@Synchronized fun heard(context: Context, shownId: String, to: ReplyTo) {
+		val waiting = WaitingMessages.of(context)
+		val before = waiting.of(shownId)
+		if (before.isEmpty()) {
+			if (to.type != "question") cancel(context, shownId)
+			return
+		}
+		waiting.heard(shownId, to.messageId)
+		if (waiting.of(shownId).size != before.size) refresh(context, shownId)
+	}
+
+	/** He has answered it. What came in since, and an earlier question, stay. */
+	@Synchronized fun answered(context: Context, shownId: String, to: ReplyTo) {
+		WaitingMessages.of(context).answered(shownId, to.messageId)
+		showRest(context, shownId)
+	}
+
+	/** He has swiped it away. What came in since stays. */
+	@Synchronized fun swiped(context: Context, shownId: String, to: ReplyTo) {
+		WaitingMessages.of(context).clear(shownId, to.messageId)
+		showRest(context, shownId)
+	}
+
+	private fun showRest(context: Context, shownId: String) =
+		if (WaitingMessages.of(context).of(shownId).isEmpty()) cancel(context, shownId) else refresh(context, shownId)
+
+	/** Whether any message of the conversation shows, a permission request included. */
+	fun isShowing(context: Context, convId: String): Boolean = manager(context).activeNotifications.any { it.notification.extras.getString(SHOWN_CONV) == convId }
+
+	private fun groupsShown(context: Context, convId: String? = null): List<String> =
+		manager(context).activeNotifications.map { it.notification.extras }.filter { convId == null || it.getString(SHOWN_CONV) == convId }.mapNotNull { it.getString(SHOWN_GROUP) }
+
+	private fun shown(context: Context, shownId: String): Notification? {
+		val id = notificationIdFor(shownId, shownId)
+		return manager(context).activeNotifications.firstOrNull { it.id == id && it.tag == null }?.notification
+	}
+
+	private fun showGroup(context: Context, group: String, quiet: Boolean, attempt: Int = 1) {
 		val waiting = WaitingMessages.of(context).of(group)
 		val last = waiting.lastOrNull()?.push ?: return clear(context, group)
 		val inCar = isCarConnected(context)
 		val lines = linesFor(waiting, inCar) { textFor(it, inCar) }
-		show(context, group, last, lines, replyTo(last), channelFor(last.type, inCar), quiet)
+		show(context, group, last, lines, replyTo(last), channelFor(last.type, inCar), quiet, state = stateOf(waiting, inCar))
+		settling.schedule({ settle(context, group, attempt) }, SETTLE_MS, TimeUnit.MILLISECONDS)
 	}
+
+	/**
+	 * Android refuses to update a notification while an app posts many in a short time, as when the
+	 * phone comes back online, and says nothing. So it is looked at again once things are quiet.
+	 */
+	@Synchronized private fun settle(context: Context, group: String, attempt: Int) {
+		val waiting = WaitingMessages.of(context).of(group)
+		val showing = shown(context, group)?.extras ?: return
+		if (waiting.isEmpty() || showing.getInt(SHOWN_STATE) == stateOf(waiting, isCarConnected(context))) return
+		Log.w("Switchboard", "A notification of ${waiting.size} messages was not updated, attempt $attempt")
+		val hasLast = showing.getString(SHOWN_LAST) == waiting.last().push.messageId
+		if (attempt < SETTLE_ATTEMPTS) showGroup(context, group, quiet = hasLast, attempt + 1)
+	}
+
+	private fun stateOf(waiting: List<Waiting>, inCar: Boolean): Int = (waiting.map { it.push.messageId to it.heard } to inCar).hashCode()
 
 	private fun textFor(push: PushMessage, inCar: Boolean) = notificationText(push, inCar, whereTheRestIs(push))
 
@@ -122,8 +197,7 @@ object MessageNotifier {
 		if (WaitingMessages.of(context).of(shownId).isNotEmpty()) return
 		val manager = manager(context)
 		val id = notificationIdFor(shownId, shownId)
-		fun shown() = manager.activeNotifications.firstOrNull { it.id == id && it.tag == null }?.notification
-		val notification = shown() ?: return
+		val notification = shown(context, shownId) ?: return
 		if (notification.flags and KEPT_AFTER_REPLY == 0) return manager.cancel(id)
 		if (isCarConnected(context)) return
 		manager.notify(id, Notification.Builder.recoverBuilder(context, notification).setOnlyAlertOnce(true).build())
@@ -133,7 +207,7 @@ object MessageNotifier {
 			Thread.sleep(CLEAR_WAIT_MS)
 			manager.cancel(id)
 			Thread.sleep(CLEAR_WAIT_MS)
-			if (shown() == null) return
+			if (shown(context, shownId) == null) return
 		}
 	}
 
@@ -144,7 +218,7 @@ object MessageNotifier {
 	/** [shownId] is what the notification is known by: a group, or a message that stands alone. [last] is what a reply answers. */
 	private fun show(
 		context: Context, shownId: String, last: PushMessage, lines: List<Line>, to: ReplyTo, channel: String,
-		quiet: Boolean = false, readAction: String = ACTION_MARK_READ,
+		quiet: Boolean = false, readAction: String = ACTION_MARK_READ, state: Int = 0,
 	) {
 		BaseSwitchboardMessagingService.ensureChannels(context)
 		val sender = Person.Builder().setName(last.sender).setKey(last.sessionId ?: last.sender).build()
@@ -153,6 +227,8 @@ object MessageNotifier {
 		val style = NotificationCompat.MessagingStyle(john).setConversationTitle(title).setGroupConversation(title != null)
 		for (line in lines) style.addMessage(line.text, line.atMs, sender)
 		val buttons = Buttons(context, shownId, last, to)
+		val isGroup = shownId == groupOf(last)
+		val shownAs = bundleOf(SHOWN_CONV to last.convId, SHOWN_GROUP to shownId.takeIf { isGroup }, SHOWN_LAST to last.messageId, SHOWN_STATE to state)
 		val notification = NotificationCompat.Builder(context, channel)
 			.setSmallIcon(android.R.drawable.ic_dialog_info)
 			.setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -162,7 +238,8 @@ object MessageNotifier {
 			.setPriority(if (channel == CHANNEL_QUESTIONS || channel == CHANNEL_CAR) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
 			.setContentIntent(buttons.open())
 			// A permission request that is swiped away is still open, and so is its mark in the app.
-			.setDeleteIntent(if (shownId == groupOf(last)) buttons.cleared() else null)
+			.setDeleteIntent(if (isGroup) buttons.cleared() else null)
+			.addExtras(shownAs)
 			.addAction(buttons.reply())
 			.addInvisibleAction(buttons.markRead(readAction))
 			.build()

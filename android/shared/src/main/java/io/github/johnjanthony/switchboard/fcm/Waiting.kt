@@ -32,7 +32,13 @@ fun afterHearing(all: List<Waiting>, upTo: String): List<Waiting> {
 	return all.mapIndexedNotNull { index, it -> if (index > last) it else if (it.push.type == "question") it.copy(heard = true) else null }
 }
 
-/** After [upTo] and all before it were answered or swiped away. */
+/**
+ * After he has answered [upTo]: all before it goes, but an earlier question stays as heard. The
+ * server ends a question the agent is waiting on, and says so. One asked in the background it does not.
+ */
+fun afterAnswer(all: List<Waiting>, upTo: String): List<Waiting> = afterHearing(all, upTo).filterNot { it.push.messageId == upTo }
+
+/** After [upTo] and all before it were swiped away. */
 fun afterClearing(all: List<Waiting>, upTo: String): List<Waiting> = all.drop(all.indexOfFirst { it.push.messageId == upTo } + 1)
 
 /**
@@ -41,15 +47,32 @@ fun afterClearing(all: List<Waiting>, upTo: String): List<Waiting> = all.drop(al
  */
 fun linesFor(all: List<Waiting>, inCar: Boolean, textOf: (PushMessage) -> String): List<Line> {
 	if (!inCar) return all.takeLast(SHOWN_MESSAGES).map { Line(textOf(it.push), it.atMs) }
-	val fresh = all.filterNot { it.heard }.ifEmpty { all }.map { Line(textOf(it.push), it.atMs) }
+	val unheard = all.filterNot { it.heard }.ifEmpty { all }
 	var chars = 0
-	val read = fresh.takeLastWhile { line ->
+	val read = unheard.map { Line(textOf(it.push), it.atMs) }.takeLastWhile { line ->
 		val isLast = chars == 0
 		chars += line.text.length
 		isLast || chars <= CAR_CHARS
 	}
-	val left = fresh.size - read.size
-	if (left == 0) return read
-	val note = if (left == 1) "1 earlier message is in the app." else "$left earlier messages are in the app."
-	return listOf(Line(note, read.first().atMs)) + read
+	val left = unheard.dropLast(read.size)
+	if (left.isEmpty()) return read
+	return listOf(Line(noteOn(left), read.first().atMs)) + read
+}
+
+/**
+ * Whether swiping [swiped] away clears its conversation's unread mark: not when a message came
+ * after it. [messages] are the conversation's from there on, id to type. Ids sort by time. What he
+ * wrote himself and the server's notes do not count as unread.
+ */
+fun clearsUnread(swiped: String, messages: Map<String, String>): Boolean =
+	messages.none { (id, type) -> id > swiped && type != "human" && type != "system" }
+
+private fun noteOn(left: List<Waiting>): String {
+	val questions = left.count { it.push.type == "question" }
+	if (left.size == 1) return if (questions == 1) "1 earlier message is in the app, a question." else "1 earlier message is in the app."
+	return "${left.size} earlier messages are in the app" + when (questions) {
+		0 -> "."
+		1 -> ", one of them a question."
+		else -> ", $questions of them questions."
+	}
 }

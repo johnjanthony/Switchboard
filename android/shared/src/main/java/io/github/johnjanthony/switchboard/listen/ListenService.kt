@@ -249,7 +249,11 @@ class ListenService : MediaLibraryService() {
 			val welcome = controller.packageName == packageName || controller.isTrusted || controller.packageName in WELCOME
 			Log.i(TAG, "Listening: ${controller.packageName} ${if (welcome) "connected" else "was turned away"}")
 			if (controller.packageName == ANDROID_AUTO) scope.launch(Dispatchers.IO) {
-				if (isCarConnected(this@ListenService) && DRIVE.first("questions")) postOpenQuestions(this@ListenService)
+				if (isCarConnected(this@ListenService) && DRIVE.first("questions")) {
+					// In case the news of the car did not reach the app.
+					MessageNotifier.refreshAll(this@ListenService)
+					postOpenQuestions(this@ListenService)
+				}
 			}
 			return if (welcome) super.onConnect(session, controller) else MediaSession.ConnectionResult.reject()
 		}

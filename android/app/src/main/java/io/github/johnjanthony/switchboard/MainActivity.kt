@@ -127,6 +127,8 @@ class MainActivity : ComponentActivity() {
 		val messageId = intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
 		if (convId != null) pendingDeepLinkConvId.value = convId
 		if (messageId != null) pendingDeepLinkMessageId.value = messageId
+		// It may be the conversation that is on the screen already, which then does not open anew.
+		viewModel.lookAgain()
 		intent.getStringExtra(BaseSwitchboardMessagingService.EXTRA_PR_TARGET)?.let { pendingPrTarget.value = it }
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_AGENT_ID)
 		intent.removeExtra(BaseSwitchboardMessagingService.EXTRA_MESSAGE_ID)
@@ -136,6 +138,7 @@ class MainActivity : ComponentActivity() {
 	override fun onStart() {
 		super.onStart()
 		listenControl.value = ListenControl(applicationContext)
+		viewModel.lookAgain()
 		playSpokenRequest()
 	}
 
@@ -374,7 +377,7 @@ private fun SwitchboardNavHost(
 			DisposableEffect(convId) {
 				viewModel.selectConversation(convId)
 				onDispose {
-					viewModel.clearSelectedChannel()
+					viewModel.leaveConversation(convId)
 				}
 			}
 

@@ -7,7 +7,6 @@ import android.os.IBinder
 import android.util.Log
 import androidx.core.app.RemoteInput
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
-import io.github.johnjanthony.switchboard.fcm.WaitingMessages
 import io.github.johnjanthony.switchboard.fcm.clearUnread
 import io.github.johnjanthony.switchboard.listen.ListenStore
 import kotlin.concurrent.thread
@@ -34,16 +33,16 @@ class ReplyService : Service() {
 		val to = replyToOf(intent) ?: return
 		val shownId = shownIdOf(intent) ?: to.messageId
 		when (intent.action) {
-			ACTION_MARK_READ -> markRead(shownId, to)
+			ACTION_MARK_READ -> MessageNotifier.heard(this, shownId, to)
 			ACTION_CLEARED -> {
-				clearUpTo(shownId, to)
-				clearUnread(this, to.convId)
+				MessageNotifier.swiped(this, shownId, to)
+				clearUnread(this, to.convId, to.messageId)
 			}
 			ACTION_REPLY -> {
 				val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.REPLY_KEY)?.toString().orEmpty().trim()
 				// The process may have died after storing it.
 				val stored = again && ReplyOutbox.of(this).all().any { it.to == to && it.text == text }
-				if (!stored) reply(this, to, text, spokenAtMs, shownId)
+				if (stored) MessageNotifier.answered(this, shownId, to) else reply(this, to, text, spokenAtMs, shownId)
 			}
 		}
 	}
@@ -62,25 +61,6 @@ class ReplyService : Service() {
 			MessageNotifier.postNotice(context, to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
 			return
 		}
-		clearUpTo(shownId, to)
-	}
-
-	/** Done with the message [to] and what came before it. What came in since stays. */
-	private fun clearUpTo(shownId: String, to: ReplyTo) {
-		val waiting = WaitingMessages.of(this)
-		waiting.clear(shownId, to.messageId)
-		if (waiting.of(shownId).isNotEmpty()) MessageNotifier.refresh(this, shownId) else MessageNotifier.cancel(this, shownId)
-	}
-
-	/** A question stays, as its notification is its only sign on the phone. */
-	private fun markRead(shownId: String, to: ReplyTo) {
-		val waiting = WaitingMessages.of(this)
-		val before = waiting.of(shownId)
-		if (before.isEmpty()) {
-			if (to.type != "question") MessageNotifier.cancel(this, shownId)
-			return
-		}
-		waiting.heard(shownId, to.messageId)
-		if (waiting.of(shownId).size != before.size) MessageNotifier.refresh(this, shownId)
+		MessageNotifier.answered(context, shownId, to)
 	}
 }

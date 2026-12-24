@@ -869,10 +869,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		clearNotificationsOf(convId)
 	}
 
-	fun clearSelectedChannel() {
+	/** The app is in front again, and shows the conversation it was left on. */
+	fun lookAgain() {
+		_selectedConversationId.value?.let(::selectConversation)
+	}
+
+	/** [convId] is no longer on the screen. Another may have taken its place already. */
+	fun leaveConversation(convId: String) {
 		// What came in while he was looking at it has been seen as well.
-		_selectedConversationId.value?.takeUnless(::isSyntheticConversation)?.let(::clearNotificationsOf)
-		_selectedConversationId.value = null
+		if (!isSyntheticConversation(convId)) clearNotificationsOf(convId)
+		if (_selectedConversationId.value == convId) _selectedConversationId.value = null
 	}
 
 	private fun clearNotificationsOf(convId: String) {

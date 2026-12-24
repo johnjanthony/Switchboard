@@ -2,6 +2,7 @@ package io.github.johnjanthony.switchboard.reply
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 
 const val ACTION_REPLY = "io.github.johnjanthony.switchboard.REPLY"
 const val ACTION_MARK_READ = "io.github.johnjanthony.switchboard.MARK_READ"
@@ -21,9 +22,13 @@ private const val SENDER = "sender"
 private const val DOCUMENT = "document"
 private const val SHOWN_ID = "shown_id"
 
-/** What a button of the notification [shownId] sends to [ReplyService]. */
+/**
+ * What a button of the notification [shownId] sends to [ReplyService]. Its address differs from
+ * message to message. Android would otherwise take the button of an updated notification for the
+ * same one, and move a reply that is being typed to a message he has not seen.
+ */
 fun replyIntent(context: Context, action: String, to: ReplyTo, shownId: String): Intent =
-	Intent(context, ReplyService::class.java).setAction(action)
+	Intent(context, ReplyService::class.java).setAction(action).setData(Uri.fromParts("switchboard", "$shownId/${to.messageId}", null))
 		.putExtra(CONV_ID, to.convId).putExtra(MESSAGE_ID, to.messageId).putExtra(TYPE, to.type)
 		.putExtra(REQUEST_ID, to.requestId).putExtra(SESSION_ID, to.sessionId)
 		.putExtra(SENDER, to.sender).putExtra(DOCUMENT, to.document).putExtra(SHOWN_ID, shownId)

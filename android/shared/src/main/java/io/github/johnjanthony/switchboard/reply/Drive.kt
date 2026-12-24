@@ -5,7 +5,9 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import androidx.core.content.ContextCompat
+import io.github.johnjanthony.switchboard.fcm.MessageNotifier
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.concurrent.thread
 
 /** What has been done since the car was connected. */
 class OncePerDrive {
@@ -26,7 +28,10 @@ val DRIVE = OncePerDrive()
  */
 fun watchDrives(context: Context) {
 	val receiver = object : BroadcastReceiver() {
-		override fun onReceive(context: Context, intent: Intent) = DRIVE.ended()
+		override fun onReceive(context: Context, intent: Intent) {
+			DRIVE.ended()
+			thread(name = "drive") { MessageNotifier.refreshAll(context.applicationContext) }
+		}
 	}
 	ContextCompat.registerReceiver(
 		context, receiver, IntentFilter("androidx.car.app.connection.action.CAR_CONNECTION_UPDATED"), ContextCompat.RECEIVER_EXPORTED,

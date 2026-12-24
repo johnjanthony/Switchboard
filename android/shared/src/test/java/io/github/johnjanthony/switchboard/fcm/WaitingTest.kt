@@ -1,8 +1,10 @@
 package io.github.johnjanthony.switchboard.fcm
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class WaitingTest {
@@ -72,5 +74,24 @@ class WaitingTest {
 		val lines = linesFor(all, inCar = false) { it.messageId }
 		assertEquals(25, lines.size)
 		assertEquals("-m29", lines.last().text)
+	}
+
+	@Test fun `an answer to a later message leaves an earlier question open`() {
+		val all = listOf(waiting("-1"), waiting("-2", "question"), waiting("-3"), waiting("-4"))
+		assertEquals(listOf("-2 heard", "-4"), ids(afterAnswer(all, "-3")))
+		assertEquals("the answered question itself goes", listOf("-3", "-4"), ids(afterAnswer(all, "-2")))
+		assertEquals(all, afterAnswer(all, "-9"))
+	}
+
+	@Test fun `a question that is left out is named`() {
+		val all = listOf(waiting("-1", "question"), waiting("-2"), waiting("-3"))
+		assertEquals("2 earlier messages are in the app, one of them a question.", texts(all, inCar = true, length = 1000)[0])
+		assertEquals("1 earlier message is in the app, a question.", texts(all, inCar = true, length = 800)[0])
+	}
+
+	@Test fun `a swipe clears the unread mark unless something came after it`() {
+		assertTrue(clearsUnread("-M2", mapOf("-M1" to "notify", "-M2" to "question")))
+		assertFalse(clearsUnread("-M2", mapOf("-M2" to "question", "-M3" to "notify")))
+		assertTrue("what he wrote himself, and what the server notes, count for nothing", clearsUnread("-M2", mapOf("-M3" to "human", "-M4" to "system")))
 	}
 }

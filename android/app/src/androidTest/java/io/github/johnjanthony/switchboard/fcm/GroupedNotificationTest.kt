@@ -3,8 +3,10 @@ package io.github.johnjanthony.switchboard.fcm
 import android.app.Notification
 import android.app.NotificationManager
 import android.app.RemoteInput
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.os.bundleOf
@@ -12,9 +14,13 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import com.google.firebase.database.FirebaseDatabase
 import io.github.johnjanthony.switchboard.reply.ReplyOutbox
+import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
 import io.github.johnjanthony.switchboard.reply.ReplyTo
+import io.github.johnjanthony.switchboard.reply.replyIntent
+import io.github.johnjanthony.switchboard.reply.replyTo
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
@@ -43,6 +49,14 @@ class GroupedNotificationTest {
 	private fun texts(notification: Notification?) =
 		notification?.let { NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(it) }?.messages?.map { it.text.toString() }
 
+	/** Android holds updates back that come too fast, and the app then tries again. */
+	private fun waitUntil(what: String, met: () -> Boolean) {
+		val until = SystemClock.elapsedRealtime() + 12_000
+		while (!met()) if (SystemClock.elapsedRealtime() > until) throw AssertionError("Never came: $what. Shown: ${texts(group())}")
+	}
+
+	private fun assertShows(expected: List<String>, sender: String = "Tester") = waitUntil("$expected") { texts(group(sender)) == expected }
+
 	private fun markRead(notification: Notification) {
 		NotificationCompat.getInvisibleActions(notification).single().actionIntent!!.send()
 		SystemClock.sleep(800)
@@ -56,16 +70,16 @@ class GroupedNotificationTest {
 	@Test fun messagesOfOneAgentAreOneNotification() {
 		send("1"); send("2", "question"); send("3")
 		send("4", sender = "Other")
-		assertEquals(listOf("Text 1", "Text 2", "Text 3"), texts(group()))
-		assertEquals(listOf("Text 4"), texts(group("Other")))
+		assertShows(listOf("Text 1", "Text 2", "Text 3"))
+		assertShows(listOf("Text 4"), "Other")
 	}
 
 	@Test fun onceHeardOnlyTheOpenQuestionStays() {
 		send("1"); send("2", "question"); send("3")
 		markRead(group()!!)
-		assertEquals(listOf("Text 2"), texts(group()))
+		assertShows(listOf("Text 2"))
 		send("5")
-		assertEquals(listOf("Text 2", "Text 5"), texts(group()))
+		assertShows(listOf("Text 2", "Text 5"))
 	}
 
 	@Test fun onceHeardANotificationWithoutAQuestionGoes() {
@@ -79,13 +93,13 @@ class GroupedNotificationTest {
 		val playing = group()!!
 		send("3")
 		markRead(playing)
-		assertEquals(listOf("Text 3"), texts(group()))
+		assertShows(listOf("Text 3"))
 	}
 
 	@Test fun aQuestionThatEndsLeavesTheRest() {
 		send("1"); send("2", "question")
 		MessageNotifier.ended(context, push("2").messageId)
-		assertEquals(listOf("Text 1"), texts(group()))
+		assertShows(listOf("Text 1"))
 		MessageNotifier.ended(context, push("1").messageId)
 		assertNull(group())
 	}
@@ -95,10 +109,10 @@ class GroupedNotificationTest {
 		val request = push("2", "question").copy(requestId = "apr-1", spoken = "Wants to run a command.")
 		alone += request.messageId
 		MessageNotifier.post(context, request)
-		assertEquals(listOf("Text 1"), texts(group()))
+		assertShows(listOf("Text 1"))
 		assertEquals(listOf("Text 2"), texts(shown(request.messageId)))
 		MessageNotifier.postNotice(context, conv, ReplyTo(conv, "x", "notify", null, null, "Tester", null), "It did not get through.")
-		assertEquals(listOf("Text 1"), texts(group()))
+		assertShows(listOf("Text 1"))
 		assertNotNull(shown("notice-$conv"))
 		MessageNotifier.cancelNotice(context, conv)
 		MessageNotifier.ended(context, request.messageId)
@@ -121,7 +135,8 @@ class GroupedNotificationTest {
 			outbox.remove(reply.key)
 			assertEquals(push("2").messageId, reply.to.messageId)
 			assertEquals("my answer", reply.text)
-			assertEquals("the first question went with it, the new one waits", listOf("Text 3"), texts(group()))
+			// The earlier question may still be open, and the new one waits.
+			assertShows(listOf("Text 1", "Text 3"))
 		} finally {
 			FirebaseDatabase.getInstance().goOnline()
 		}
@@ -137,7 +152,7 @@ class GroupedNotificationTest {
 		swipe(group()!!)
 		assertNull(group())
 		send("3")
-		assertEquals(listOf("Text 3"), texts(group()))
+		assertShows(listOf("Text 3"))
 	}
 
 	@Test fun aSwipeDoesNotTakeWhatCameAfterIt() {
@@ -145,7 +160,7 @@ class GroupedNotificationTest {
 		val swiped = group()!!
 		send("2")
 		swipe(swiped)
-		assertEquals(listOf("Text 2"), texts(group()))
+		assertShows(listOf("Text 2"))
 	}
 
 	@Test fun aSwipedPermissionRequestIsStillOpen() {
@@ -160,5 +175,49 @@ class GroupedNotificationTest {
 		MessageNotifier.clearConversation(context, conv)
 		assertNull(group())
 		assertNull(group("Other"))
+	}
+
+	/** Android refuses updates of a notification that come too fast, and says nothing. */
+	@Test fun afterABurstTheNewestMessageShows() {
+		for (i in 1..40) send("b$i")
+		waitUntil("the last of them") { texts(group())?.last() == "Text b40" }
+	}
+
+	/** Android moves a reply that is being typed to the updated notification if the intents are alike. */
+	@Test fun aReplyToOneMessageIsNotAlikeOneToAnother() {
+		val intents = listOf("1", "2").map { replyIntent(context, ACTION_REPLY, replyTo(push(it)), groupOf(conv, "Tester")) }
+		assertFalse(intents[0].filterEquals(intents[1]))
+	}
+
+	@Test fun whenTheCarIsConnectedAGroupIsCutToWhatItReads() {
+		try {
+			for (i in 1..5) MessageNotifier.post(context, push("$i").copy(body = "$i" + " word".repeat(140)))
+			waitUntil("all five") { texts(group())?.size == 5 }
+			setCar(true)
+			waitUntil("the car's version") { texts(group())?.first() == "3 earlier messages are in the app." }
+		} finally {
+			setCar(false)
+		}
+		waitUntil("all five again") { texts(group())?.size == 5 }
+	}
+
+	private fun setCar(connected: Boolean) {
+		val values = ContentValues().apply { put("CarConnectionState", if (connected) 2 else 0) }
+		context.contentResolver.update(Uri.parse("content://androidx.car.app.connection"), values, null, null)
+	}
+
+	@Test fun whatNoLongerShowsDoesNotComeBackWhenAnotherMessageEnds() {
+		send("1"); send("2", "question")
+		MessageNotifier.cancel(context, groupOf(conv, "Tester"))
+		waitUntil("it to go") { group() == null }
+		MessageNotifier.ended(context, push("2").messageId)
+		assertNull(group())
+	}
+
+	@Test fun anAnsweredNotificationThatStayedGoesWithItsConversation() {
+		send("1")
+		WaitingMessages.of(context).clear(groupOf(conv, "Tester"), push("1").messageId)
+		MessageNotifier.clearConversation(context, conv)
+		assertNull(group())
 	}
 }
