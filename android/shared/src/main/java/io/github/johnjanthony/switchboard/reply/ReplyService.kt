@@ -8,6 +8,7 @@ import android.util.Log
 import androidx.core.app.RemoteInput
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
 import io.github.johnjanthony.switchboard.fcm.WaitingMessages
+import io.github.johnjanthony.switchboard.fcm.clearUnread
 import io.github.johnjanthony.switchboard.listen.ListenStore
 import kotlin.concurrent.thread
 
@@ -34,6 +35,10 @@ class ReplyService : Service() {
 		val shownId = shownIdOf(intent) ?: to.messageId
 		when (intent.action) {
 			ACTION_MARK_READ -> markRead(shownId, to)
+			ACTION_CLEARED -> {
+				clearUpTo(shownId, to)
+				clearUnread(this, to.convId)
+			}
 			ACTION_REPLY -> {
 				val text = RemoteInput.getResultsFromIntent(intent)?.getCharSequence(MessageNotifier.REPLY_KEY)?.toString().orEmpty().trim()
 				// The process may have died after storing it.
@@ -57,8 +62,14 @@ class ReplyService : Service() {
 			MessageNotifier.postNotice(context, to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
 			return
 		}
-		WaitingMessages.of(context).clear(shownId, to.messageId)
-		if (WaitingMessages.of(context).of(shownId).isNotEmpty()) MessageNotifier.refresh(context, shownId) else MessageNotifier.cancel(context, shownId)
+		clearUpTo(shownId, to)
+	}
+
+	/** Done with the message [to] and what came before it. What came in since stays. */
+	private fun clearUpTo(shownId: String, to: ReplyTo) {
+		val waiting = WaitingMessages.of(this)
+		waiting.clear(shownId, to.messageId)
+		if (waiting.of(shownId).isNotEmpty()) MessageNotifier.refresh(this, shownId) else MessageNotifier.cancel(this, shownId)
 	}
 
 	/** A question stays, as its notification is its only sign on the phone. */

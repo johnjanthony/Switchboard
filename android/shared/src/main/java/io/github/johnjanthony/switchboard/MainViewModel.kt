@@ -20,6 +20,7 @@ import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
+import io.github.johnjanthony.switchboard.fcm.MessageNotifier
 import io.github.johnjanthony.switchboard.network.BulkRespondEntry
 import io.github.johnjanthony.switchboard.network.BulkRespondPayload
 import io.github.johnjanthony.switchboard.network.BulkRespondSection
@@ -36,6 +37,8 @@ import io.github.johnjanthony.switchboard.network.SpawnOptions
 import io.github.johnjanthony.switchboard.network.WidgetQuota
 import io.github.johnjanthony.switchboard.network.WidgetRing
 import io.github.johnjanthony.switchboard.network.WidgetStatus
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -863,10 +866,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		if (isSyntheticConversation(convId)) return
 		// Clear the server-maintained unread badge so the indicator drops on every device.
 		writeReporting(conversationsRef.child(convId).child("unread_count"), 0, "clear unread")
+		clearNotificationsOf(convId)
 	}
 
 	fun clearSelectedChannel() {
+		// What came in while he was looking at it has been seen as well.
+		_selectedConversationId.value?.takeUnless(::isSyntheticConversation)?.let(::clearNotificationsOf)
 		_selectedConversationId.value = null
+	}
+
+	private fun clearNotificationsOf(convId: String) {
+		viewModelScope.launch(Dispatchers.IO) { MessageNotifier.clearConversation(getApplication(), convId) }
 	}
 
 	fun closeMarkdownViewer() {

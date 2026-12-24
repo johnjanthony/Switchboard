@@ -17,6 +17,7 @@ import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Co
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService.Companion.EXTRA_MESSAGE_ID
 import io.github.johnjanthony.switchboard.listen.ListenEntry
 import io.github.johnjanthony.switchboard.listen.whereTheRestIs
+import io.github.johnjanthony.switchboard.reply.ACTION_CLEARED
 import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ
 import io.github.johnjanthony.switchboard.reply.ACTION_MARK_READ_KEEP
 import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
@@ -160,6 +161,8 @@ object MessageNotifier {
 			.setOnlyAlertOnce(quiet)
 			.setPriority(if (channel == CHANNEL_QUESTIONS || channel == CHANNEL_CAR) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
 			.setContentIntent(buttons.open())
+			// A permission request that is swiped away is still open, and so is its mark in the app.
+			.setDeleteIntent(if (shownId == groupOf(last)) buttons.cleared() else null)
 			.addAction(buttons.reply())
 			.addInvisibleAction(buttons.markRead(readAction))
 			.build()
@@ -201,6 +204,8 @@ object MessageNotifier {
 				.setSemanticAction(Action.SEMANTIC_ACTION_MARK_AS_READ)
 				.setShowsUserInterface(false)
 				.build()
+
+		fun cleared(): PendingIntent = service(ACTION_CLEARED, PendingIntent.FLAG_IMMUTABLE)
 
 		private fun service(action: String, mutability: Int): PendingIntent =
 			PendingIntent.getService(context, code, replyIntent(context, action, to, shownId), mutability or PendingIntent.FLAG_UPDATE_CURRENT)

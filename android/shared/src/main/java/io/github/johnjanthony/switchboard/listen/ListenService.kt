@@ -49,11 +49,12 @@ private const val SAVE_EVERY_MS = 10_000L
 // Text that arrives this soon after he picked it is still what he wants to hear.
 private const val PATIENCE_MS = 20_000L
 
-// Android Auto and Google's assistants, which ask for what he names. Android itself, and any app
-// he lets control media, counts as trusted.
+// Android Auto, Google's assistants, which ask for what he names, and his watch's controls. Android
+// itself, and any app he lets control media, counts as trusted.
 private const val ANDROID_AUTO = "com.google.android.projection.gearhead"
 private val WELCOME = setOf(
 	ANDROID_AUTO, "com.google.android.googlequicksearchbox", "com.google.android.carassistant",
+	"com.google.android.apps.wear.companion",
 )
 
 /** The audio player for documents and long messages, on the phone and in Android Auto. */

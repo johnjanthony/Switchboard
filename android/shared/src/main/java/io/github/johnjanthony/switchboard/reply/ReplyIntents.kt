@@ -6,6 +6,9 @@ import android.content.Intent
 const val ACTION_REPLY = "io.github.johnjanthony.switchboard.REPLY"
 const val ACTION_MARK_READ = "io.github.johnjanthony.switchboard.MARK_READ"
 
+/** Swiped away, on the phone or in the car. */
+const val ACTION_CLEARED = "io.github.johnjanthony.switchboard.CLEARED"
+
 /** Marked as read, but to stay: he may answer it later. */
 const val ACTION_MARK_READ_KEEP = "io.github.johnjanthony.switchboard.MARK_READ_KEEP"
 
