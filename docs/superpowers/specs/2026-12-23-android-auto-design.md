@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-23
 **Status:** approved by John 2026-12-23, after a reviewer agent read it against the code. The delivery mechanism under Replies and Server, and how a long section starts quickly, were changed with the build plans the same day.
-**Built:** stages 1 and 2, on 2026-12-23 (see As built, at the end). The player of stage 2 has been checked in the car simulator, its notifications on the emulator only. Stages 3 and 4 are open.
+**Built:** stages 1 and 2, on 2026-12-23 (see As built, at the end). Stage 2 has been checked in the car simulator. Stages 3 and 4 are open.
 **Backlog:** T-013 (Android Auto messaging-style integration). Its voice-spawn stretch stays out.
 **Replaces for this surface:** `docs/Multi-Surface Voice and Summary Integration.md`, SB-04 to SB-08.
 **Evidence:** a throwaway app run on John's phone (Pixel 11 Pro Fold, Android 17, Android Auto 18.3) against Google's Desktop Head Unit 2.1 on 2026-12-23. Source and simulator: `C:\Work\Claude-Scratch\T-013-auto-spike`. "Measured" below means seen there.
@@ -217,7 +217,7 @@ What differs from the design above, or was learned. The mechanics are in `CLAUDE
 
 What differs from the design above, or was learned. The mechanics are in `CLAUDE.md`, "Listening to documents".
 
-- **Checked in the car simulator with John's phone:** the list, playing, next and previous by section, pause. His phone makes 1,227 characters in 2.6 seconds. **On the emulator only:** the notifications, since Do Not Disturb hid them from the car that evening. Open: whether the "You are listening to" message shows in the car from a silent channel, and whether questions come back when Android Auto opens the player.
+- **Checked in the car simulator with John's phone:** the list, playing, next and previous by section, pause. His phone makes 1,227 characters in 2.6 seconds. The "You are listening to" message shows from its silent channel, and open questions are announced when the car connects (`2026-12-23-notifications-by-session-design.md`).
 - **What stands before the first heading** is shown under the document's name, but the name is not spoken: a long message is called by its own opening words.
 - **A document picked before its text has arrived** says so, and starts by itself if the text comes within 20 seconds. Later it only stands ready.
 - **Play with nothing loaded** goes on with what he last listened to.
