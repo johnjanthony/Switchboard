@@ -136,7 +136,6 @@ export function drawRound(rules, answer, c) {
 	const { session, receiver } = sessionShown(rules, target, relay, seen, nowMs)
 	const held = rules.relayOf(relay, r.key, HERE)
 	const req = held !== null && held.round === r.round ? held : null
-	const shown = rules.relayShown(req, req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen))
 	const handoff = rules.handoffShown(r, listed)
 	const there = rules.liveThere(relay, null, nowMs, seen)
 	const stalled = () => rules.stallOf(listed, there[HERE] ?? null, nowMs, HERE, c.woken[r.key] ?? null, rules.liveThere(relay, HERE, nowMs, seen)) === 'stalled'
@@ -146,6 +145,11 @@ export function drawRound(rules, answer, c) {
 		: c.untold?.[r.key]?.round === r.round ? 'stalled'
 		: r.view.open_questions.length > 0 ? null
 		: unheard || stalled() ? 'stalled' : null
+	// The pane's relayShown also takes the round and what the round offers, and leaves the words that point at a Retry out
+	// of a line when none is offered. Here a Retry is offered exactly while the round is stuck. A cerebro whose relayShown
+	// takes only the first two ignores the rest.
+	const fresh = req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen)
+	const shown = rules.relayShown(req, fresh, r, { retry: stuck === null ? null : 'retry' })
 	return {
 		...head, summary: r.summary?.trim() ? r.summary : null,
 		prs: r.prs.map(p => ({

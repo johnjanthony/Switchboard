@@ -169,6 +169,17 @@ test('a press on its way, one refused and one that needs a yes say so', opts, ()
 	assert.equal(draw(r, { relay: listing([request('DM-7', { round: 0, result: result('refused') })]) }).relay, null)
 })
 
+// A cerebro whose relayShown takes only the press and its freshness says the line as the relay wrote it.
+const takesWay = !skip && rules.relayShown.length >= 4
+test('a refused press points at Retry only while the round offers one', { skip: skip || (!takesWay && 'this cerebro\'s relayShown takes no round') }, () => {
+	const refusal = { outcome: 'refused', text: 'Nobody could take it. Press Retry to reach it.', at: 'x', by: 's' }
+	const shown = seen => draw(working({ phase: 'approved', updated_at: '2026-12-22T17:59:30Z', view: seen }), { relay: listing([request('DM-7', { result: refusal })]) })
+	const stuck = shown({})
+	assert.deepEqual([stuck.stuck, stuck.relay.line], ['stalled', 'Nobody could take it. Press Retry to reach it.'])
+	const asked = shown({ open_questions: ['Q1'] })
+	assert.deepEqual([asked.stuck, asked.relay.line], [null, 'Nobody could take it.'])
+})
+
 test('the session says whether it runs, and unknown when nobody there can tell', opts, () => {
 	assert.deepEqual([draw(whole('DM-7')).session, draw(whole('DM-7')).receiver], [{ env: 'WSL', name: 'x', running: true }, true])
 	const closed = relay()
