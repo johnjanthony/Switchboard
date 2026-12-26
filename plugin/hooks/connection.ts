@@ -38,6 +38,7 @@ const IN_WORDS: Readonly<Record<DownState, string>> = {
 	absent: 'the server is not set up in this session',
 }
 
+// A newer engine may name a state this table does not have.
 export function mcpDownNotice(state: DownState): string {
-	return `This session's agent cannot reach switchboard's tools (${IN_WORDS[state]}), so it cannot ask you anything. It is idle; reply here to give it its next instruction.`
+	return `This session's agent cannot reach switchboard's tools (${IN_WORDS[state] ?? state}), so it cannot ask you anything. It is idle; reply here to give it its next instruction.`
 }

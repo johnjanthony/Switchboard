@@ -24,6 +24,10 @@ describe('linkState', () => {
 	})
 })
 
+test('a state only a newer engine names is told by its own word', () => {
+	expect(mcpDownNotice('hibernating' as 'failed')).toContain('(hibernating)')
+})
+
 test('the agent can ask when connected, or when nothing is known', () => {
 	expect((['connected', 'unknown', 'failed', 'pending', 'disabled', 'needs-auth', 'absent'] as const).filter(canAsk)).toEqual(['connected', 'unknown'])
 })
