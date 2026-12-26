@@ -100,6 +100,11 @@ def parse_telemetry(body) -> dict:
 	agents = body.get("background_agents")
 	if _is_int(agents) and agents >= 0:
 		report["background_agents"] = agents
+	if "waiting_for" in body:
+		# Any short word is kept: the engine may add some.
+		waiting = body["waiting_for"]
+		if waiting is None or (isinstance(waiting, str) and 1 <= len(waiting) <= 60):
+			report["waiting_for"] = waiting
 	if isinstance(body.get("can_hand_off"), bool):
 		report["can_hand_off"] = body["can_hand_off"]
 	if body.get("handoff_cancelled") is True:

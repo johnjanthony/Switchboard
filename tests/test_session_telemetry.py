@@ -1,6 +1,10 @@
 """Telemetry reports from the Claude Code mod: validation and the session
 fields they write."""
 
+from datetime import datetime
+
+import pytest
+
 from server.session_registry import SessionRegistry
 from server.telemetry import parse_telemetry
 
@@ -244,3 +248,93 @@ def test_mod_health_lists_live_and_lost_stale_sessions_never_ended_ones():
 	reg.get("S2").state = "lost"
 	reg.record_session_end("S3", reason="exit", ended_at="2026-10-10T12:00:00+00:00")
 	assert reg.mod_health() == {"repo_fingerprint": _FP, "stale_sessions": ["S1", "S2"]}
+
+
+@pytest.mark.parametrize("word", ["p", "permission prompt", "plan approval", "a word the engine adds later", "x" * 60, None])
+def test_parse_keeps_what_a_session_waits_for(word):
+	assert parse_telemetry({"waiting_for": word}) == {"waiting_for": word}
+
+
+@pytest.mark.parametrize("word", ["", "x" * 61, 5, True, ["dialog open"]])
+def test_parse_drops_a_bad_wait(word):
+	assert parse_telemetry({"waiting_for": word, "model": "m"}) == {"model": "m"}
+
+
+def _clocked():
+	clock = {"now": "2026-10-10T12:00:00+00:00"}
+	return SessionRegistry(now=lambda: clock["now"]), clock
+
+
+def _waiting(reg, sid="s1"):
+	rec = reg.get(sid)
+	return rec.waiting_for, rec.waiting_since
+
+
+def test_waiting_since_moves_only_when_the_word_changes():
+	reg, clock = _clocked()
+	reg.apply_telemetry("s1", {"waiting_for": "input needed"})
+	assert _waiting(reg) == ("input needed", "2026-10-10T12:00:00+00:00")
+	clock["now"] = "2026-10-10T12:01:00+00:00"
+	reg.apply_telemetry("s1", {"waiting_for": "input needed"})
+	reg.apply_telemetry("s1", {"model": "m"})
+	assert _waiting(reg) == ("input needed", "2026-10-10T12:00:00+00:00")
+	reg.apply_telemetry("s1", {"waiting_for": "dialog open"})
+	assert _waiting(reg) == ("dialog open", "2026-10-10T12:01:00+00:00")
+	reg.apply_telemetry("s1", {"waiting_for": None})
+	assert _waiting(reg) == (None, None)
+
+
+def test_a_report_of_only_a_wait_is_mirrored_when_it_changes():
+	reg, clock = _clocked()
+	reg.record_session_start("s1", cwd="C:/Work/X")
+	writes = []
+	reg.set_mirror(lambda sid, payload: writes.append((payload["waiting_for"], payload["waiting_since"])))
+	reg.apply_telemetry("s1", {"waiting_for": "dialog open"})
+	clock["now"] = "2026-10-10T12:01:00+00:00"
+	reg.apply_telemetry("s1", {"waiting_for": "dialog open"})
+	reg.apply_telemetry("s1", {"waiting_for": None})
+	assert writes == [("dialog open", "2026-10-10T12:00:00+00:00"), (None, None)]
+
+
+@pytest.mark.parametrize("end", [
+	lambda reg: reg.record_session_start("s1", cwd="C:/Work/X"),
+	lambda reg: reg.record_session_end("s1", reason="exit", ended_at="2026-10-10T12:00:00+00:00"),
+	lambda reg: reg.sweep(
+		now_ts=datetime.fromisoformat("2026-10-10T13:00:00+00:00").timestamp(),
+		lost_after_seconds=900, poll_lost_after_seconds=90, retention_seconds=72 * 3600,
+	),
+	lambda reg: reg.succeed("s1", "s2"),
+], ids=["new life", "session end", "lost", "succeeded"])
+def test_a_wait_ends_with_the_session(end):
+	reg, _ = _clocked()
+	reg.apply_telemetry("s1", {"waiting_for": "permission prompt"})
+	writes = {}
+	reg.set_mirror(lambda sid, payload: writes.__setitem__(sid, payload))
+	end(reg)
+	assert _waiting(reg) == (None, None)
+	assert (writes["s1"]["waiting_for"], writes["s1"]["waiting_since"]) == (None, None)
+
+
+def test_a_successor_does_not_take_the_wait():
+	reg, _ = _clocked()
+	reg.apply_telemetry("s1", {"waiting_for": "permission prompt"})
+	reg.succeed("s1", "s2")
+	assert _waiting(reg, "s2") == (None, None)
+
+
+def test_a_reload_or_a_swap_leaves_the_wait():
+	reg, _ = _clocked()
+	reg.apply_telemetry("s1", {"waiting_for": "input needed"})
+	reg.record_seen("s1", cwd="C:/Work/X", interactive=True)
+	assert _waiting(reg) == ("input needed", "2026-10-10T12:00:00+00:00")
+
+
+def test_a_wait_survives_a_restart():
+	before, _ = _clocked()
+	stored = before.apply_telemetry("s1", {"waiting_for": "plan approval"}).to_payload()
+	after, _ = _clocked()
+	writes = []
+	after.set_mirror(lambda sid, payload: writes.append(sid))
+	after.hydrate_record(stored)
+	assert _waiting(after) == ("plan approval", "2026-10-10T12:00:00+00:00")
+	assert writes == []

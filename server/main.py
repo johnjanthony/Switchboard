@@ -637,8 +637,9 @@ def _iso_age_seconds(iso: str | None, now: datetime) -> float:
 def _compute_needs_you(registry: Registry, session_registry=None) -> dict:
 	"""Sessions blocked on John, for Watchtower's per-session dot: every pending
 	ask, live or parked (parked pendings can outlive their session record), and
-	every live session with an open permission dialog. ask wins when both apply;
-	a session pending in several conversations reports its oldest age."""
+	every live session with an open permission dialog or a wait at its terminal.
+	They win in that order; a session pending in several conversations reports its
+	oldest age."""
 	now = datetime.now(timezone.utc)
 	needs_you: dict[str, dict] = {}
 	for p in registry.all_pending():
@@ -648,8 +649,14 @@ def _compute_needs_you(registry: Registry, session_registry=None) -> dict:
 			needs_you[p.cli_session_id] = {"reason": "ask", "age_seconds": age}
 	if session_registry is not None:
 		for rec in session_registry.snapshot():
-			if rec.awaiting_approval and rec.state not in TERMINAL_STATES and rec.cli_session_id not in needs_you:
+			if rec.state in TERMINAL_STATES or rec.cli_session_id in needs_you:
+				continue
+			if rec.awaiting_approval:
 				needs_you[rec.cli_session_id] = {"reason": "approval", "age_seconds": _iso_age_seconds(rec.approval_since, now)}
+			elif rec.waiting_for is not None:
+				needs_you[rec.cli_session_id] = {
+					"reason": "waiting", "waiting_for": rec.waiting_for, "age_seconds": _iso_age_seconds(rec.waiting_since, now),
+				}
 	return needs_you
 
 

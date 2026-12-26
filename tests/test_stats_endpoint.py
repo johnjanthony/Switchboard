@@ -275,3 +275,42 @@ async def test_stats_needs_you_ignores_a_record_from_before_the_approval_marker_
 	route = _build_stats_route(_registry(), _FakeBackend([]), {"d": _FakeLoopSup(0)}, session_registry=sreg)
 	body = json.loads((await route(_make_request())).body)
 	assert body["needs_you"] == {}
+
+
+async def _needs_you(registry, sessions):
+	route = _build_stats_route(registry, _FakeBackend([]), {"d": _FakeLoopSup(0)}, session_registry=sessions)
+	return json.loads((await route(_make_request())).body)["needs_you"]
+
+
+@pytest.mark.asyncio
+async def test_stats_needs_you_names_what_a_session_waits_for_at_its_terminal():
+	since = datetime.now(timezone.utc) - timedelta(seconds=300)
+	sessions = SessionRegistry(now=since.isoformat)
+	sessions.apply_telemetry("s1", {"waiting_for": "plan approval"})
+	entry = (await _needs_you(_registry(), sessions))["s1"]
+	assert (entry["reason"], entry["waiting_for"]) == ("waiting", "plan approval")
+	assert 300.0 <= entry["age_seconds"] < 360.0
+	assert set(entry) == {"reason", "waiting_for", "age_seconds"}
+
+
+@pytest.mark.asyncio
+async def test_stats_needs_you_puts_an_ask_then_an_approval_before_the_wait():
+	registry = _registry(active=1)
+	registry.add(conversation_id="a0", cli_session_id="s-ask", sender="Claude", request_id="r1")
+	sessions = SessionRegistry()
+	for sid in ("s-ask", "s-approval"):
+		sessions.apply_telemetry(sid, {"waiting_for": "permission prompt"})
+	sessions.set_awaiting_approval("s-approval", datetime.now(timezone.utc).isoformat())
+	body = await _needs_you(registry, sessions)
+	assert [body[sid]["reason"] for sid in ("s-ask", "s-approval")] == ["ask", "approval"]
+	assert all("waiting_for" not in entry for entry in body.values())
+
+
+@pytest.mark.asyncio
+async def test_stats_needs_you_leaves_out_the_wait_of_a_session_that_is_over():
+	sessions = SessionRegistry()
+	for sid in ("s-ended", "s-lost"):
+		sessions.apply_telemetry(sid, {"waiting_for": "dialog open"})
+	sessions.get("s-ended").state = "ended"
+	sessions.get("s-lost").state = "lost"
+	assert await _needs_you(_registry(), sessions) == {}

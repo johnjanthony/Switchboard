@@ -111,6 +111,10 @@ class SessionRecord:
 	# ever hydrated.
 	awaiting_approval: bool = False
 	approval_since: str | None = None
+	# What the session waits for John at its terminal on, in the engine's word, as
+	# its mod reports it, and since when. Hydrated: the mod reports only changes.
+	waiting_for: str | None = None
+	waiting_since: str | None = None
 	# Whether the session is a terminal REPL, as its mod reports at session start; None = unknown.
 	interactive: bool | None = None
 	# The phone's model and effort pick for this running session
@@ -250,6 +254,7 @@ class SessionRegistry:
 		rec.can_hand_off = False
 		rec.handoff_requested_at = None
 		rec.control_request = None
+		self._set_waiting(rec, None)
 		self._drop_stop(rec)
 		self._fire_mirror(rec)
 		return rec
@@ -341,6 +346,7 @@ class SessionRegistry:
 		rec.last_transition_source = "session_end"
 		rec.in_tool = False
 		rec.handoff_requested_at = None
+		self._set_waiting(rec, None)
 		self._drop_stop(rec)
 		self._fire_mirror(rec)
 		return rec
@@ -407,11 +413,19 @@ class SessionRegistry:
 			rec.background_agents = report["background_agents"]
 		if "can_hand_off" in report:
 			rec.can_hand_off = report["can_hand_off"]
+		if "waiting_for" in report:
+			self._set_waiting(rec, report["waiting_for"])
 		changed = before is None or rec.to_payload() != before
 		rec.last_event_at = self._now()
 		if changed:
 			self._fire_mirror(rec)
 		return rec
+
+	def _set_waiting(self, rec: SessionRecord, word: str | None) -> None:
+		"""waiting_since is when this wait began, so a repeated word leaves it."""
+		if word != rec.waiting_for:
+			rec.waiting_for = word
+			rec.waiting_since = None if word is None else self._now()
 
 	def _judge_mod(self, rec: SessionRecord) -> None:
 		if rec.mod_fingerprint is None or self._repo_mod_fingerprint is None:
@@ -737,6 +751,8 @@ class SessionRegistry:
 			control_request=_control_request(data.get("control_request")),
 			can_hand_off=data.get("can_hand_off") is True,
 			handoff_requested_at=data.get("handoff_requested_at"),
+			waiting_for=data.get("waiting_for"),
+			waiting_since=data.get("waiting_since"),
 			background_agents=data.get("background_agents") if isinstance(data.get("background_agents"), int) else None,
 		)
 		self._judge_mod(rec)
@@ -806,6 +822,7 @@ class SessionRegistry:
 			rec.state = "lost"
 			rec.end_reason = "presumed-dead"
 			rec.in_tool = False
+			self._set_waiting(rec, None)
 			self._fire_mirror(rec)
 		return pruned
 
