@@ -8,6 +8,8 @@ import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './appr
 import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, HOLD_MS, HOOK_LIMIT_MS, MIN_HOLD_MS, NOTIFY_TIMEOUT_MS, noticeRefusal, parseInboxBody, requestHeaders } from './client'
+import type { LinkState } from './connection'
+import { canAsk, linkState, mcpDownNotice, OWED_MS, REDIAL_MS, SERVER_NAME } from './connection'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -16,7 +18,7 @@ import { fromBase64, modFingerprint } from './fingerprint'
 import type { Handoff } from './handoff'
 import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, handoffFailedText, successorPrompt } from './handoff'
 import { backoffMs, POLL_MS } from './inbox'
-import { isOwnCall, preToolState } from './status'
+import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
 import { claudeConfigRoots, effortLevel, latestTitle, measureReport } from './telemetry'
@@ -395,6 +397,7 @@ async function tick($: EngineInterface): Promise<void> {
 		await reportControl($)
 		await reportAgents($)
 		await deliverIfIdle($)
+		await watchConnection($, answer, now)
 	} catch (error) {
 		failures += 1
 		resumeAt = now + backoffMs(failures)
@@ -431,6 +434,8 @@ async function setIdle($: EngineInterface): Promise<void> {
 // A stop applies only to what runs now: one that finds nothing running is
 // dropped, so it can never end work John starts later.
 async function stopSession($: EngineInterface): Promise<void> {
+	// A stopped session stays quiet until John writes to it.
+	owed = null
 	const isBusy = await read($, busy)
 	const running = isBusy ? await read($, turnId) : null
 	if (isBusy && running === null) stopDue = true
@@ -556,6 +561,77 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 		$.ui.log(`switchboard: could not submit a phone message: ${String(error)}`, { to: 'debug' })
 		return false
 	}
+}
+
+// -- the MCP connection -----------------------------------------------------------
+// The engine retries a dropped server for some 15 s and then leaves it failed, though
+// one call to it dials it again. Without the connection the agent has none of
+// switchboard's tools, so an away-mode redirect would ask the impossible of it. Module
+// variables on purpose: an outage outlasts a /clear.
+
+let isRedialling = false
+let nextRedialAt = 0
+// A turn that ended in away mode without the tools: its check waits for them.
+let owed: { sessionId: string; endedAt: number } | null = null
+// John has been told of this outage.
+let isOutageTold = false
+
+async function readLink($: EngineInterface): Promise<LinkState> {
+	try {
+		const link = linkState((await $.state.get({ plugin: 'engine', key: 'servers' })).value)
+		if (link === 'connected') isOutageTold = false
+		return link
+	} catch (error) {
+		$.ui.log(`switchboard: could not read the MCP servers' state: ${String(error)}`, { to: 'debug' })
+		return 'unknown'
+	}
+}
+
+// After a poll the server answered, so a redial has something to reach.
+async function watchConnection($: EngineInterface, answer: InboxAnswer, now: number): Promise<void> {
+	const link = await readLink($)
+	const isDialled = link === 'failed' && redial($, now)
+	// After an outage of the whole server the first poll is already past the wait, and
+	// this redial is about to bring the tools back.
+	if (!isDialled) await settleOwed($, answer, link, now)
+}
+
+// Any call dials a failed server; the server refuses this one without doing anything.
+// Not awaited, since a dial can be slow. Says whether it dialled.
+function redial($: EngineInterface, now: number): boolean {
+	if (isRedialling || now < nextRedialAt) return false
+	isRedialling = true
+	nextRedialAt = now + REDIAL_MS
+	$.mcp.call(SERVER_NAME, 'lookup_conversation_ids', {})
+		.catch((error: unknown) => $.ui.log(`switchboard: redial failed: ${String(error)}`, { to: 'debug' }))
+		.finally(() => {
+			isRedialling = false
+		})
+	return true
+}
+
+async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkState, now: number): Promise<void> {
+	if (owed === null) return
+	const { sessionId, endedAt } = owed
+	if (!answer.away || (await $.session.id()) !== sessionId) {
+		owed = null
+		return
+	}
+	// Submitted, and its turn not started yet: that turn's start cancels it.
+	if (await read($, busy)) return
+	if (canAsk(link)) {
+		owed = null
+		if (!answer.pending_ask) await handBack($, true)
+	} else if (now - endedAt >= OWED_MS) {
+		owed = null
+		void tellOutage($, link)
+	}
+}
+
+async function tellOutage($: EngineInterface, link: LinkState): Promise<void> {
+	if (isOutageTold) return
+	isOutageTold = true
+	await tellJohn($, mcpDownNotice(link))
 }
 
 // -- handoff -------------------------------------------------------------------
@@ -873,20 +949,36 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 	}
 	// A live blocking ask is the agent's handback (the harness backgrounds
 	// ask_human calls past ~120s), so it ends the turn quietly.
-	if (answer !== null && answer.away && !answer.pending_ask) {
-		const items = await takeHeld($)
-		const plan = redirectPlan(items, await read($, redirects))
-		await update($, redirects, () => plan.redirects)
-		if ('submit' in plan) {
-			void submitPrompt($, plan.submit, items)
-			return
+	if (answer === null ? lastAway : answer.away && !answer.pending_ask) {
+		const link = await readLink($)
+		// With the server unreachable too, only an agent without its tools is owed a check.
+		if (answer !== null || !canAsk(link)) {
+			if (await handBack($, canAsk(link))) return
+			if (!canAsk(link)) await oweCheck($, link)
 		}
-		if ('cap' in plan) void notifyRedirectCap($)
 	} else if (answer !== null) {
 		await update($, redirects, () => 0)
 	}
 	await setIdle($)
 	void deliverIfIdle($)
+}
+
+// What an agent that ended its turn in away mode without asking gets. Says whether
+// that starts its next turn.
+async function handBack($: EngineInterface, isAbleToAsk: boolean): Promise<boolean> {
+	const items = await takeHeld($)
+	const plan = redirectPlan(items, await read($, redirects), isAbleToAsk)
+	await update($, redirects, () => plan.redirects)
+	if ('cap' in plan) void notifyRedirectCap($)
+	if (!('submit' in plan)) return false
+	void submitPrompt($, plan.submit, items)
+	return true
+}
+
+// Awaited where nothing polls: that run may exit once its turn's hooks are done.
+async function oweCheck($: EngineInterface, link: LinkState): Promise<void> {
+	if (pollerStarted) owed = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
+	else await tellOutage($, link)
 }
 
 // Past the cap the session goes idle, and John is told once, in the session's own
@@ -972,11 +1064,11 @@ export const register: Register = on => {
 		const { tool, tool_use_id: toolUseId, agentId, ...input } = e
 		const sessionId = await $.session.id()
 		const cwd = await $.session.cwd()
-		// The mod's own $.tool.call (a stop's TaskStop) comes through here too.
-		// Its result goes back to the mod, never the model, so it
-		// takes no held messages; outside a turn it posts no status over the turn's clear.
+		// The mod's own calls (a stop's TaskStop, a redial) come through here too.
+		// Their results go back to the mod, never the model, so they
+		// take no held messages.
 		const own = isOwnCall(next.origin)
-		const reports = !own || (await read($, turnId)) !== null
+		const reports = reportsStatus(tool, own, (await read($, turnId)) !== null)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', ...preToolState(tool, input as Record<string, unknown>) })
 		let call = SWITCHBOARD_TOOL.test(tool) ? ({ ...e, cli_session_id: sessionId, cwd } as typeof e) : e
 		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, toolUseId, next) : undefined
@@ -1028,6 +1120,7 @@ export const register: Register = on => {
 	// running and does not make the session busy.
 	on('turn.start', async ($, e, next) => {
 		if (e.agentId === undefined) {
+			owed = null
 			await update($, busy, () => true)
 			await update($, turnId, () => e.turnId)
 			if (stopDue) $.clock.after(0, () => void stopSession($))

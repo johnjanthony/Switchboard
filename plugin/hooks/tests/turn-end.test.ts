@@ -8,18 +8,24 @@ const R = REDIRECT_REASON_AWAY_MODE
 
 describe('redirectPlan (an away-mode turn end with no live ask)', () => {
 	test('below the cap: the bare redirect, counted', () => {
-		expect(redirectPlan([], 0)).toEqual({ submit: R, redirects: 1 })
-		expect(redirectPlan([], 1)).toEqual({ submit: R, redirects: 2 })
+		expect(redirectPlan([], 0, true)).toEqual({ submit: R, redirects: 1 })
+		expect(redirectPlan([], 1, true)).toEqual({ submit: R, redirects: 2 })
 	})
 
 	test('at the cap: stop and tell John, once', () => {
 		expect(REDIRECT_CAP).toBe(2)
-		expect(redirectPlan([], 2)).toEqual({ cap: true, redirects: 3 })
-		expect(redirectPlan([], 3)).toEqual({ quiet: true, redirects: 3 })
+		expect(redirectPlan([], 2, true)).toEqual({ cap: true, redirects: 3 })
+		expect(redirectPlan([], 3, true)).toEqual({ quiet: true, redirects: 3 })
 	})
 
 	test('held items always go, ahead of the redirect, whatever the count', () => {
-		expect(redirectPlan(['a', 'b'], 3)).toEqual({ submit: `a\n\nb\n\n${R}`, redirects: 3 })
+		expect(redirectPlan(['a', 'b'], 3, true)).toEqual({ submit: `a\n\nb\n\n${R}`, redirects: 3 })
+	})
+
+	test('an agent that cannot ask gets held items without the redirect, and the count stays', () => {
+		expect(redirectPlan(['a', 'b'], 1, false)).toEqual({ submit: 'a\n\nb', redirects: 1 })
+		expect(redirectPlan([], 0, false)).toEqual({ quiet: true, redirects: 0 })
+		expect(redirectPlan([], 2, false)).toEqual({ quiet: true, redirects: 2 })
 	})
 })
 

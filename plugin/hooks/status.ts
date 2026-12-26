@@ -16,6 +16,13 @@ export function isOwnCall(origin: Origin): boolean {
 	return origin.plugin === 'switchboard'
 }
 
+// Whether a call shows on the phone as what the session is doing. This mod's own
+// shows only while a turn runs, so that it posts nothing over the turn's clear; its
+// redial never does, since it is not the agent's work and can outlast the turn.
+export function reportsStatus(tool: string, isOwn: boolean, hasTurn: boolean): boolean {
+	return !isOwn || (hasTurn && !tool.startsWith('mcp__switchboard__'))
+}
+
 function text(input: Record<string, unknown>, key: string): string | undefined {
 	const value = input[key]
 	return typeof value === 'string' && value !== '' ? value : undefined

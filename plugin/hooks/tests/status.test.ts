@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { buildDetail, isOwnCall, preToolState } from '../status'
+import { buildDetail, isOwnCall, preToolState, reportsStatus } from '../status'
 
 describe('preToolState', () => {
 	test('ask_human reports clear', () => {
@@ -54,5 +54,18 @@ describe('isOwnCall', () => {
 	test('the model, or another plugin', () => {
 		expect(isOwnCall({ plugin: 'engine', tier: 'core' })).toBe(false)
 		expect(isOwnCall({ plugin: 'cerebro', tier: 'user' })).toBe(false)
+	})
+})
+
+describe('reportsStatus', () => {
+	test('every call of the model or another plugin', () => {
+		expect(reportsStatus('Bash', false, true)).toBe(true)
+		expect(reportsStatus('mcp__switchboard__ask_human', false, false)).toBe(true)
+	})
+
+	test("this mod's TaskStop only while a turn runs, its redial never", () => {
+		expect(reportsStatus('TaskStop', true, true)).toBe(true)
+		expect(reportsStatus('TaskStop', true, false)).toBe(false)
+		expect(reportsStatus('mcp__switchboard__lookup_conversation_ids', true, true)).toBe(false)
 	})
 })

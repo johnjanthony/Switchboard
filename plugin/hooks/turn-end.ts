@@ -19,7 +19,9 @@ export type RedirectPlan = { submit: string; redirects: number } | { cap: true; 
 // (the redirect with no held items) since the session's last real input. Held
 // items are new input and always go, the redirect after them. At the cap the
 // count moves past it, so John is told once and a later turn end stays quiet.
-export function redirectPlan(heldItems: readonly string[], redirects: number): RedirectPlan {
+// An agent without switchboard's tools (`canAsk` false) could not follow a redirect.
+export function redirectPlan(heldItems: readonly string[], redirects: number, canAsk: boolean): RedirectPlan {
+	if (!canAsk) return heldItems.length > 0 ? { submit: heldItems.join('\n\n'), redirects } : { quiet: true, redirects }
 	if (heldItems.length > 0) return { submit: [...heldItems, REDIRECT_REASON_AWAY_MODE].join('\n\n'), redirects }
 	if (redirects < REDIRECT_CAP) return { submit: REDIRECT_REASON_AWAY_MODE, redirects: redirects + 1 }
 	if (redirects === REDIRECT_CAP) return { cap: true, redirects: redirects + 1 }

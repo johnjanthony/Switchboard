@@ -16,6 +16,8 @@ export type Sent = {
 // What the server does with one held question: answer it, at once or later, or drop the connection.
 export type Held = { reply: string; afterMs?: number } | { status: number; text?: string } | { dropsAfterMs: number }
 
+export type ServerState = 'connected' | 'pending' | 'failed' | 'needs-auth' | 'disabled'
+
 export type World = {
 	clock: ReturnType<typeof mock.clock>
 	sessionId: string
@@ -50,12 +52,23 @@ export type World = {
 	// The status and the reply the server answers a notice with.
 	notifyStatus: number
 	notifyReply: string
+	// How long the server takes to answer a notice.
+	notifyAfterMs: number
 	// The status the server answers a successor's report with.
 	succeedStatus: number
 	// Set to make $.turn.abort reject.
 	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
 	mcpError: string | null
+	// The engine's list of MCP servers (undefined: the host serves none), and an
+	// error in its place.
+	servers: Array<{ name: string; scope: string; state: ServerState }> | undefined
+	serversError: string | null
+	// Whether the switchboard server answers a dial: a call to it while it is
+	// `failed` connects it then, as the engine's redial does.
+	isServerUp: boolean
+	// A test holding a redial open sets mcpGate and resolves it to let the call finish.
+	mcpGate: Promise<void> | null
 	// What becomes of each held question in turn. Past the last one the server holds
 	// the request, as it does while John has not replied.
 	questions: Held[]
@@ -138,9 +151,14 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		onClear: null,
 		notifyStatus: 200,
 		notifyReply: 'ok',
+		notifyAfterMs: 0,
 		succeedStatus: 200,
 		abortError: null,
 		mcpError: null,
+		servers: [{ name: 'switchboard', scope: 'user', state: 'connected' }],
+		serversError: null,
+		isServerUp: true,
+		mcpGate: null,
 		questions: [],
 		sent: [],
 		prompts: [],
@@ -247,10 +265,17 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.logs.push({ text: e.text, to: e.to })
 		return { value: undefined }
 	})
-	on('mcp.call', (_$, e) => {
-		if (w.mcpError !== null) return { deny: w.mcpError }
+	on('state.get', { plugin: 'engine', key: 'servers' }, () => {
+		if (w.serversError !== null) return { deny: w.serversError }
+		return { value: { value: w.servers, version: 1 } }
+	})
+	on('mcp.call', async (_$, e) => {
 		w.mcpCalls.push({ server: e.server, tool: e.tool, args: e.args })
-		return { value: { content: [{ type: 'text', text: '' }], isError: false } }
+		if (w.mcpGate !== null) await w.mcpGate
+		if (w.mcpError !== null) return { deny: w.mcpError }
+		if (w.isServerUp) w.servers = w.servers?.map(s => (s.name === e.server && s.state === 'failed' ? { ...s, state: 'connected' } : s))
+		const isConnected = w.servers?.some(s => s.name === e.server && s.state === 'connected') ?? false
+		return { value: { content: [{ type: 'text', text: isConnected ? '' : `${e.server} is not connected` }], isError: !isConnected } }
 	})
 	on('http.fetch', (_$, e) => {
 		// The mod sends only JSON text; a bytes body ({ base64 }) would be a bug.
@@ -276,7 +301,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		}
 		if (e.url.endsWith('/notify')) {
 			const text = JSON.stringify({ reply: w.notifyReply })
-			return { value: { status: w.notifyStatus, ok: w.notifyStatus === 200, headers: {}, text } }
+			const answer = { value: { status: w.notifyStatus, ok: w.notifyStatus === 200, headers: {}, text } }
+			return w.notifyAfterMs === 0 ? answer : w.clock.sleep(w.notifyAfterMs).then(() => answer)
 		}
 		if (e.url.endsWith('/telemetry')) return { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
@@ -367,6 +393,11 @@ export function questionPosts(w: World): Array<Record<string, unknown> | null> {
 // The notices the mod sent John, as their texts.
 export function notices(w: World): unknown[] {
 	return postsTo(w, '/notify').map(s => s.body?.message)
+}
+
+// How the switchboard server's connection stands from now on.
+export function setLink(w: World, state: ServerState): void {
+	w.servers = [{ name: 'switchboard', scope: 'user', state }]
 }
 
 // An interactive session, idle, with its poller started.
