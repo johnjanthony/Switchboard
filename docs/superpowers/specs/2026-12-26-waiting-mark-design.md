@@ -19,7 +19,7 @@ The phone, Operator and Watchtower show that a session waits for John at its ter
 
 ## Mod
 
-After an inbox poll the server answered, the poller reads the state and reports `waiting_for` in the telemetry when it differs from what the server last accepted: the engine's word while `status` is `waiting`, else null. While the main loop's `ExitPlanMode` call is in flight, a `permission prompt` is reported as `plan approval`. A state that is absent, or a read that fails, reports null.
+After an inbox poll the server answered, the poller reads the state and reports `waiting_for` in the telemetry when it differs from what the server last accepted: the engine's word while `status` is `waiting`, else null. While the session waits, the word goes again every 60 s, since the server forgets it when it takes the session for lost. While the main loop's `ExitPlanMode` call is in flight, a `permission prompt` is reported as `plan approval`. A state that is absent, or a read that fails, reports null.
 
 Reading it every 2 s means a dialog that closes at once rarely shows.
 
