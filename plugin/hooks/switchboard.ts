@@ -8,8 +8,8 @@ import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './appr
 import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
 import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, HOLD_MS, HOOK_LIMIT_MS, MIN_HOLD_MS, NOTIFY_TIMEOUT_MS, noticeRefusal, parseInboxBody, requestHeaders } from './client'
-import type { LinkState } from './connection'
-import { canAsk, linkState, mcpDownNotice, OWED_MS, REDIAL_MS, SERVER_NAME } from './connection'
+import type { DownState, LinkState } from './connection'
+import { canAsk, linkState, mcpDownNotice, NOTICE_RETRY_MS, OWED_MS, REDIAL_MS, SERVER_NAME } from './connection'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -571,10 +571,12 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 
 let isRedialling = false
 let nextRedialAt = 0
-// A turn that ended in away mode without the tools: its check waits for them.
+// A turn that ended in away mode without its check: the tools were gone, or the inbox
+// could not be read.
 let owed: { sessionId: string; endedAt: number } | null = null
 // John has been told of this outage.
 let isOutageTold = false
+let nextNoticeAt = 0
 
 async function readLink($: EngineInterface): Promise<LinkState> {
 	try {
@@ -589,31 +591,40 @@ async function readLink($: EngineInterface): Promise<LinkState> {
 
 // After a poll the server answered, so a redial has something to reach.
 async function watchConnection($: EngineInterface, answer: InboxAnswer, now: number): Promise<void> {
+	// Looked at before the state, which a redial that ends meanwhile has outdated.
+	const wasDialling = isRedialling
 	const link = await readLink($)
-	const isDialled = link === 'failed' && redial($, now)
-	// After an outage of the whole server the first poll is already past the wait, and
-	// this redial is about to bring the tools back.
-	if (!isDialled) await settleOwed($, answer, link, now)
+	const isDialling = (link === 'failed' && redial($, now)) || wasDialling
+	await settleOwed($, answer, link, now, isDialling)
 }
 
-// Any call dials a failed server; the server refuses this one without doing anything.
-// Not awaited, since a dial can be slow. Says whether it dialled.
+// Not awaited, since a dial can be slow. Says whether it began one.
 function redial($: EngineInterface, now: number): boolean {
 	if (isRedialling || now < nextRedialAt) return false
 	isRedialling = true
-	nextRedialAt = now + REDIAL_MS
-	$.mcp.call(SERVER_NAME, 'lookup_conversation_ids', {})
-		.catch((error: unknown) => $.ui.log(`switchboard: redial failed: ${String(error)}`, { to: 'debug' }))
-		.finally(() => {
-			isRedialling = false
-		})
+	void dial($)
 	return true
 }
 
-async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkState, now: number): Promise<void> {
-	if (owed === null) return
-	const { sessionId, endedAt } = owed
-	if (!answer.away || (await $.session.id()) !== sessionId) {
+// Any call dials a failed server; the server refuses this one without doing anything.
+// The pause counts from its end, so that slow dials leave polls without one, which
+// can tell John.
+async function dial($: EngineInterface): Promise<void> {
+	try {
+		await $.mcp.call(SERVER_NAME, 'lookup_conversation_ids', {})
+	} catch (error) {
+		$.ui.log(`switchboard: redial failed: ${String(error)}`, { to: 'debug' })
+	} finally {
+		nextRedialAt = (await $.clock.now()) + REDIAL_MS
+		isRedialling = false
+	}
+}
+
+async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkState, now: number, isDialling: boolean): Promise<void> {
+	const due = owed
+	if (due === null) return
+	// A live question is the turn's handback, as at its end.
+	if (!answer.away || answer.pending_ask || (await $.session.id()) !== due.sessionId) {
 		owed = null
 		return
 	}
@@ -621,17 +632,21 @@ async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkSta
 	if (await read($, busy)) return
 	if (canAsk(link)) {
 		owed = null
-		if (!answer.pending_ask) await handBack($, true)
-	} else if (now - endedAt >= OWED_MS) {
-		owed = null
-		void tellOutage($, link)
+		await handBack($, true)
+		return
 	}
+	// In an outage John knows of, the check stays owed until the tools are back. A
+	// redial under way may be about to bring them: after an outage of the whole
+	// server, the first poll is already past the wait.
+	if (isOutageTold || isDialling || now < Math.max(due.endedAt + OWED_MS, nextNoticeAt)) return
+	if ((await tellOutage($, link)) && owed === due) owed = null
 }
 
-async function tellOutage($: EngineInterface, link: LinkState): Promise<void> {
-	if (isOutageTold) return
-	isOutageTold = true
-	await tellJohn($, mcpDownNotice(link))
+// Says whether the server took the notice.
+async function tellOutage($: EngineInterface, link: DownState): Promise<boolean> {
+	isOutageTold = await tellJohn($, mcpDownNotice(link))
+	if (!isOutageTold) nextNoticeAt = (await $.clock.now()) + NOTICE_RETRY_MS
+	return isOutageTold
 }
 
 // -- handoff -------------------------------------------------------------------
@@ -951,11 +966,11 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 	// ask_human calls past ~120s), so it ends the turn quietly.
 	if (answer === null ? lastAway : answer.away && !answer.pending_ask) {
 		const link = await readLink($)
-		// With the server unreachable too, only an agent without its tools is owed a check.
-		if (answer !== null || !canAsk(link)) {
-			if (await handBack($, canAsk(link))) return
-			if (!canAsk(link)) await oweCheck($, link)
-		}
+		// Without an answer nothing says whether a question is open. The engine also takes
+		// a second or so to notice that a server is gone, so its word is not enough then.
+		const canCheck = answer !== null && canAsk(link)
+		if (await handBack($, canCheck)) return
+		if (!canCheck) await oweCheck($, link)
 	} else if (answer !== null) {
 		await update($, redirects, () => 0)
 	}
@@ -975,10 +990,14 @@ async function handBack($: EngineInterface, isAbleToAsk: boolean): Promise<boole
 	return true
 }
 
-// Awaited where nothing polls: that run may exit once its turn's hooks are done.
+// For the poller to settle. A session that does not poll tells John at once, if its
+// agent has no tools: awaited, since the run may exit once its turn's hooks are done.
 async function oweCheck($: EngineInterface, link: LinkState): Promise<void> {
-	if (pollerStarted) owed = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
-	else await tellOutage($, link)
+	if (pollerStarted) {
+		const due = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
+		// A poll may have taken a stop since the check began.
+		if (!stopDue) owed = due
+	} else if (!canAsk(link) && !isOutageTold) await tellOutage($, link)
 }
 
 // Past the cap the session goes idle, and John is told once, in the session's own
@@ -988,15 +1007,18 @@ async function notifyRedirectCap($: EngineInterface): Promise<void> {
 }
 
 // Over HTTP, not MCP: a notice must get through when the MCP connection is what broke.
-async function tellJohn($: EngineInterface, message: string): Promise<void> {
+// Says whether the server took it.
+async function tellJohn($: EngineInterface, message: string): Promise<boolean> {
 	try {
 		const path = `/sessions/${encodeURIComponent(await $.session.id())}/notify`
 		const res = await postJson($, path, { message, cwd: await $.session.cwd() }, NOTIFY_TIMEOUT_MS)
 		if (!res.ok) throw new Error(`answered ${res.status}`)
 		const refusal = noticeRefusal(res.text)
 		if (refusal !== null) $.ui.log(`switchboard: could not notify John: ${refusal}`, { to: 'debug' })
+		return refusal === null
 	} catch (error) {
 		$.ui.log(`switchboard: could not notify John: ${String(error)}`, { to: 'debug' })
+		return false
 	}
 }
 

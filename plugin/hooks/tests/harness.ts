@@ -64,6 +64,8 @@ export type World = {
 	// error in its place.
 	servers: Array<{ name: string; scope: string; state: ServerState }> | undefined
 	serversError: string | null
+	// Runs inside the next read of that list, which answers what it held before.
+	onServersRead: (() => Promise<void>) | null
 	// Whether the switchboard server answers a dial: a call to it while it is
 	// `failed` connects it then, as the engine's redial does.
 	isServerUp: boolean
@@ -157,6 +159,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		mcpError: null,
 		servers: [{ name: 'switchboard', scope: 'user', state: 'connected' }],
 		serversError: null,
+		onServersRead: null,
 		isServerUp: true,
 		mcpGate: null,
 		questions: [],
@@ -265,9 +268,13 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.logs.push({ text: e.text, to: e.to })
 		return { value: undefined }
 	})
-	on('state.get', { plugin: 'engine', key: 'servers' }, () => {
+	on('state.get', { plugin: 'engine', key: 'servers' }, async () => {
 		if (w.serversError !== null) return { deny: w.serversError }
-		return { value: { value: w.servers, version: 1 } }
+		const value = w.servers
+		const run = w.onServersRead
+		w.onServersRead = null
+		await run?.()
+		return { value: { value, version: 1 } }
 	})
 	on('mcp.call', async (_$, e) => {
 		w.mcpCalls.push({ server: e.server, tool: e.tool, args: e.args })

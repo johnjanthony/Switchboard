@@ -28,9 +28,11 @@ A session whose switchboard MCP connection dropped gets it back without anyone's
 3. Each poll looks again while the session is idle. Once the server is `connected`, the check runs as it would have at the turn end.
 4. If 60 s have passed since the turn end and it is still not connected, John gets one notice, and nothing more is owed. His reply is delivered by the poll and starts the next turn.
 
-A new turn, a `/clear` and away mode off each cancel what is owed. A session that does not poll (`claude -p`) cannot look again, so its notice goes at the turn end.
+When the inbox cannot be read at the turn end and away mode was last seen on, the check is owed whatever the state says, because the engine still reports `connected` for about a second after the server goes.
 
-**One notice per outage.** A second turn that ends while the same outage lasts sends none. Being connected again ends the outage.
+A new turn, a `/clear`, a stop, an open question and away mode off each cancel what is owed. A session that does not poll (`claude -p`) cannot look again, so its notice goes at the turn end.
+
+**One notice per outage.** A second turn that ends while the same outage lasts sends none. Once John has been told of an outage, a later turn's check stays owed until the server is connected again, however long that takes. Being connected again ends the outage.
 
 **Unknown state.** `undefined`, or a read that fails, counts as connected: the check does what it does today. A list without a `switchboard` entry counts as not connected, since the agent has no such tools, and there is nothing to redial.
 

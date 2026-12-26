@@ -1,8 +1,8 @@
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { canAsk, linkState, mcpDownNotice, OWED_MS, REDIAL_MS } from '../connection'
-import { REDIRECT_REASON_AWAY_MODE } from '../turn-end'
+import { canAsk, linkState, mcpDownNotice, NOTICE_RETRY_MS, OWED_MS, REDIAL_MS } from '../connection'
+import { REDIRECT_CAP_NOTICE, REDIRECT_REASON_AWAY_MODE } from '../turn-end'
 import type { World } from './harness'
 import { inboxPolls, notices, postsTo, setLink, startSession, world } from './harness'
 
@@ -36,11 +36,10 @@ test('the notice says in plain words why the tools are out of reach', () => {
 	expect(mcpDownNotice('needs-auth')).toBe(said('it needs a sign-in'))
 	expect(mcpDownNotice('pending')).toBe(said('still connecting'))
 	expect(mcpDownNotice('absent')).toBe(said('the server is not set up in this session'))
-	expect(mcpDownNotice('held')).toBe(said('held'))
 })
 
-test('the redial pause and the wait before the notice', () => {
-	expect([REDIAL_MS, OWED_MS]).toEqual([30_000, 60_000])
+test('the redial pause, the wait before the notice and between its tries', () => {
+	expect([REDIAL_MS, OWED_MS, NOTICE_RETRY_MS]).toEqual([30_000, 60_000, 30_000])
 })
 
 const DONE = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
@@ -51,6 +50,15 @@ async function poll(w: World, count = 1, answer: Record<string, unknown> = AWAY)
 		w.inbox.push(answer)
 		await w.clock.advance(2000)
 	}
+}
+
+// Holds every redial open until the answer is called.
+function holdRedials(w: World): () => void {
+	let open = (): void => {}
+	w.mcpGate = new Promise<void>(done => {
+		open = done
+	})
+	return () => open()
 }
 
 async function endTurn($: Engine, w: World, id: string, answer: Record<string, unknown> = AWAY): Promise<void> {
@@ -130,15 +138,15 @@ describe('redial', () => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'failed')
-		let open = (): void => {}
-		w.mcpGate = new Promise<void>(done => {
-			open = done
-		})
+		const open = holdRedials(w)
 		await poll(w, 20)
 		expect(inboxPolls(w)).toHaveLength(20)
 		expect(w.mcpCalls).toHaveLength(1)
 		w.isServerUp = false
 		open()
+		// The pause counts from the end of the slow one.
+		await poll(w, 14)
+		expect(w.mcpCalls).toHaveLength(1)
 		await poll(w)
 		expect(w.mcpCalls).toHaveLength(2)
 	})
@@ -238,6 +246,63 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(texts(w)).toEqual([R])
 	})
 
+	test('it gets it however long the outage lasts', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		setLink(w, 'disabled')
+		await endTurn($, w, 'T1')
+		await poll(w, 31)
+		await poll(w, 1, { away: true, notices: [HI] })
+		await endTurn($, w, 'T2')
+		await poll(w, 40)
+		expect(texts(w)).toEqual([HI])
+		setLink(w, 'connected')
+		await poll(w, 3)
+		expect(texts(w)).toEqual([HI, R])
+		expect(notices(w)).toHaveLength(1)
+	})
+
+	test('a notice the server did not take is tried again after 30 s, until it does', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		setLink(w, 'disabled')
+		w.notifyStatus = 503
+		await endTurn($, w, 'T1')
+		await poll(w, 30)
+		expect(notices(w)).toHaveLength(1)
+		w.notifyStatus = 200
+		w.notifyReply = 'ERROR: rate limited'
+		await poll(w, 14)
+		expect(notices(w)).toHaveLength(1)
+		await poll(w)
+		expect(notices(w)).toHaveLength(2)
+		w.notifyReply = 'ok'
+		await poll(w, 15)
+		expect(notices(w)).toHaveLength(3)
+		await poll(w, 40)
+		expect(notices(w)).toHaveLength(3)
+		setLink(w, 'connected')
+		await poll(w)
+		expect(texts(w)).toEqual([])
+	})
+
+	test('a turn that ends while the notice is on its way keeps its own check', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		setLink(w, 'disabled')
+		await endTurn($, w, 'T1')
+		await poll(w, 29)
+		w.notifyAfterMs = 3000
+		await poll(w)
+		expect(notices(w)).toHaveLength(1)
+		await endTurn($, w, 'T2')
+		await poll(w, 3)
+		setLink(w, 'connected')
+		await poll(w)
+		expect(texts(w)).toEqual([R])
+		expect(notices(w)).toHaveLength(1)
+	})
+
 	test('a new outage gets its own notice', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
@@ -300,6 +365,29 @@ describe('a turn that ends in away mode without the tools', () => {
 		setLink(w, 'connected')
 		await poll(w)
 		expect(texts(w)).toEqual([HI])
+	})
+
+	test('once its check has run, a turn end is owed nothing more, a notice included', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		for (const id of ['T1', 'T2']) await endTurn($, w, id)
+		setLink(w, 'disabled')
+		await endTurn($, w, 'T3')
+		setLink(w, 'connected')
+		await poll(w)
+		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
+		setLink(w, 'disabled')
+		await poll(w, 40)
+		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
+	})
+
+	test('nor is one that was checked at once, when the connection drops later', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		for (const id of ['T1', 'T2', 'T3']) await endTurn($, w, id)
+		setLink(w, 'disabled')
+		await poll(w, 40)
+		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
 	})
 
 	test('/clear cancels what is owed', async ($, on) => {
@@ -409,13 +497,46 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(notices(w)).toEqual([])
 	})
 
-	test('with the server unreachable and the connection not yet lost, no redirect', async ($, on) => {
+	test('a turn that ends as the server goes, its connection not yet given up, gets its check on the way back', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
 		await poll(w)
 		w.fetchError = 'connect ECONNREFUSED 127.0.0.1:9876'
 		await endTurn($, w, 'T1')
 		expect(texts(w)).toEqual([])
+		setLink(w, 'pending')
+		await w.clock.advance(3000)
+		w.fetchError = null
+		setLink(w, 'connected')
+		w.inbox = Array.from({ length: 80 }, () => AWAY)
+		await w.clock.advance(150_000)
+		expect(texts(w)).toEqual([R])
+		expect(notices(w)).toEqual([])
+	})
+
+	test('a question found open once the server answers again needs no notice', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		await poll(w)
+		setLink(w, 'disabled')
+		w.fetchError = 'connect ECONNREFUSED 127.0.0.1:9876'
+		await endTurn($, w, 'T1')
+		w.fetchError = null
+		w.inbox = []
+		await poll(w, 40, { away: true, pending_ask: true })
+		expect(notices(w)).toEqual([])
+		expect(texts(w)).toEqual([])
+	})
+
+	test('a stop that a poll takes as the turn ends owes nothing', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		setLink(w, 'disabled')
+		w.onServersRead = () => poll(w, 1, { away: true, stop: true })
+		await endTurn($, w, 'T1')
+		expect(w.onServersRead).toBeNull()
+		await poll(w, 40)
+		expect(notices(w)).toEqual([])
 	})
 
 	test('a redial sent as the 60 s end is given one more poll before the notice', async ($, on) => {
@@ -430,6 +551,48 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(notices(w)).toEqual([])
 		await poll(w)
 		expect(notices(w)).toEqual([FAILED_NOTICE])
+	})
+
+	test('no notice while a slow redial runs, and one if it did not help', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		w.isServerUp = false
+		setLink(w, 'failed')
+		const open = holdRedials(w)
+		await endTurn($, w, 'T1')
+		await poll(w, 35)
+		expect(w.mcpCalls).toHaveLength(1)
+		expect(notices(w)).toEqual([])
+		open()
+		await poll(w)
+		expect(notices(w)).toEqual([FAILED_NOTICE])
+	})
+
+	test('a redial that connects as a poll reads the state is no reason for a notice', async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		setLink(w, 'failed')
+		const open = holdRedials(w)
+		await endTurn($, w, 'T1')
+		await poll(w, 35)
+		w.onServersRead = async () => {
+			open()
+			await w.clock.settle()
+		}
+		await poll(w)
+		expect(notices(w)).toEqual([])
+		await poll(w)
+		expect(texts(w)).toEqual([R])
+	})
+
+	test('a run that does not poll is left alone when only the inbox is unreachable', async ($, on) => {
+		const w = world(on)
+		await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
+		await endTurn($, w, 'T1')
+		w.fetchError = 'connect ECONNREFUSED 127.0.0.1:9876'
+		await endTurn($, w, 'T2')
+		expect(texts(w)).toEqual([R])
+		expect(notices(w)).toEqual([])
 	})
 
 	test('a run that does not poll tells John at the turn end', async ($, on) => {
