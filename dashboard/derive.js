@@ -206,9 +206,34 @@ const SESSION_CHIPS = {
 	lost: { label: 'lost', cls: 'chip-lost' },
 };
 
+const WAITING_LABELS = new Map([
+	['plan approval', 'plan to approve'],
+	['permission prompt', 'needs permission'],
+	['input needed', 'question at the terminal'],
+	['dialog open', 'dialog open'],
+	['goal proposal', 'goal to confirm'],
+]);
+
+// What a session's chip reads while it waits for John at its terminal, or null. The phone's
+// sessionMark holds the same rule: an approval held for the phone is the more exact word, and
+// an ended or lost session waits for nothing, whatever its record still says.
+function sessionMark(record) {
+	if (!record) {
+		return null;
+	}
+	if (record.awaiting_approval) {
+		return 'needs approval';
+	}
+	if (!record.waiting_for || !isLive(record)) {
+		return null;
+	}
+	return WAITING_LABELS.get(record.waiting_for) || 'waiting at the terminal';
+}
+
 export function sessionChip(record) {
-	if (record && record.awaiting_approval) {
-		return { label: 'needs approval', cls: 'chip-needs-approval' };
+	const mark = sessionMark(record);
+	if (mark) {
+		return { label: mark, cls: 'chip-needs-approval' };
 	}
 	const state = record && record.state ? record.state : 'idle';
 	return SESSION_CHIPS[state] || { label: state, cls: 'chip-idle' };
@@ -366,7 +391,7 @@ export function soleSessionFor(convId, sessionsMap) {
 	return found;
 }
 
-// True when a permission dialog is open in the session, or when an idle session has an unacknowledged event: no ack yet, or the
+// True when the session waits for John at its terminal, or when an idle session has an unacknowledged event: no ack yet, or the
 // session's last_event_at is newer than the stored ack. Uses Date.parse (not
 // string comparison) because the server stamps "+00:00" while fb.nowIso stamps
 // "Z", so equal-second timestamps compare unequal lexicographically.
@@ -374,8 +399,8 @@ export function needsAttention(record, ackIso) {
 	if (!record) {
 		return false;
 	}
-	// An open permission dialog waits on John whatever the ack says.
-	if (record.awaiting_approval) {
+	// A marked session waits on John whatever the ack says.
+	if (sessionMark(record)) {
 		return true;
 	}
 	if (record.state !== 'idle') {

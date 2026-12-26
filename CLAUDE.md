@@ -108,7 +108,7 @@ plugin/                The Claude Code plugin: the marketplace's ./plugin source
 android/                     Two Gradle modules: app (phone UI), shared (library used by app). A paired Wear OS watch shows the phone's notifications through Wear OS bridging; there is no watch app
   shared/src/main/java/io/github/johnjanthony/switchboard/
     MainViewModel.kt         ALL Firebase RTDB listeners + command writers (StateFlow state)
-    SessionBoardPolicy.kt    Pure sessions-board derivations (label chain, needs-attention, partition/sort, badge count)
+    SessionBoardPolicy.kt    Pure sessions-board derivations (label chain, the approval or terminal-wait mark, needs-attention, partition/sort, badge count); Operator's derive.js holds the same mark
     SessionControlPolicy.kt  Pure rules for changing a running session's model and effort
     SessionHandoffPolicy.kt  Pure rules for Hand off (when it shows, when it is under way)
     SessionStopPolicy.kt     Pure rules for the Stop button (when it shows, what its dialog says)

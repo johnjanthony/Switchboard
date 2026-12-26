@@ -872,7 +872,18 @@ There is no watch app. A paired Wear OS watch shows the phone's notifications th
 
 ### 12.8 Sessions board
 
-A separate screen (`sessions` nav destination, reached from Page A's overflow menu), listing the raw session roster rather than conversations: a LIVE section and a collapsible "RECENTLY ENDED (n)" section, per-session needs-attention marking with acknowledgment, a multi-select CONVENE mode that gathers chosen sessions into one conversation (flow semantics: §2.5), and a per-row menu ("Convene into…" / "Details" / "Resume…"). This is where `resume_session` (§9.1) originates. Supporting pure policy lives in the shared `SessionBoardPolicy` module. Each row's first line carries the session's model chip (§10.4).
+A separate screen (`sessions` nav destination, reached from Page A's overflow menu), listing the raw session roster rather than conversations: a LIVE section and a collapsible "RECENTLY ENDED (n)" section, per-session needs-attention marking with acknowledgment, a multi-select CONVENE mode that gathers chosen sessions into one conversation (flow semantics: §2.5), and a per-row menu ("Convene into…" / "Details" / "Resume…"). This is where `resume_session` (§9.1) originates. A session needs attention while it is marked, whatever was acknowledged, or while it is idle with an unacknowledged event. The mark takes the place of the state on the row and in the detail sheet: "needs approval" for an open approval (§6.1), else, for a session that is not `ended` or `lost`, what it waits on at its terminal by `waiting_for` (§10.5):
+
+| `waiting_for` | Text |
+|---|---|
+| `plan approval` | plan to approve |
+| `permission prompt` | needs permission |
+| `input needed` | question at the terminal |
+| `dialog open` | dialog open |
+| `goal proposal` | goal to confirm |
+| any other | waiting at the terminal |
+
+Operator's sessions rail applies the same rule and words to a session row's chip (and to the sole agent's chip on a conversation row). The mark only shows: it offers no press and sends no push. Supporting pure policy lives in the shared `SessionBoardPolicy` module. Each row's first line carries the session's model chip (§10.4).
 
 ---
 

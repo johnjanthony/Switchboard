@@ -4,6 +4,7 @@ import io.github.johnjanthony.switchboard.network.ConversationMember
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -17,6 +18,7 @@ class SessionBoardPolicyTest {
 		cwd: String = "C:\\Work\\Switchboard",
 		inTool: Boolean = false,
 		awaitingApproval: Boolean = false,
+		waitingFor: String? = null,
 	) = RegistrySession(
 		cliSessionId = "s1",
 		cwd = cwd,
@@ -26,6 +28,7 @@ class SessionBoardPolicyTest {
 		sender = sender,
 		inTool = inTool,
 		awaitingApproval = awaitingApproval,
+		waitingFor = waitingFor,
 	)
 
 	// --- sessionBoardLabel ---
@@ -145,6 +148,61 @@ class SessionBoardPolicyTest {
 	@Test
 	fun `does not need attention when lastEventAt is unparseable`() {
 		assertFalse(sessionNeedsAttention(rec(state = "idle", lastEventAt = "garbage"), ackIso = null))
+	}
+
+	// --- sessionMark: what a session waits for at its terminal ---
+
+	private val waitingTexts = mapOf(
+		"plan approval" to "plan to approve",
+		"permission prompt" to "needs permission",
+		"input needed" to "question at the terminal",
+		"dialog open" to "dialog open",
+		"goal proposal" to "goal to confirm",
+		"worker request" to "waiting at the terminal",
+	)
+
+	@Test
+	fun `mark words what the session waits on`() {
+		for ((word, text) in waitingTexts) {
+			assertEquals(word, text, sessionMark(rec(state = "active", waitingFor = word)))
+		}
+	}
+
+	@Test
+	fun `there is no mark without an approval or a wait`() {
+		assertNull(sessionMark(rec(state = "active")))
+	}
+
+	@Test
+	fun `the approval mark is shown and not the wait`() {
+		val r = rec(state = "active", awaitingApproval = true, waitingFor = "permission prompt")
+		assertEquals("needs approval", sessionMark(r))
+	}
+
+	@Test
+	fun `an ended or lost session has no waiting mark`() {
+		for (state in listOf("ended", "lost")) {
+			val r = rec(state = state, waitingFor = "dialog open")
+			assertNull(state, sessionMark(r))
+			assertFalse(state, sessionNeedsAttention(r, ackIso = null))
+		}
+	}
+
+	@Test
+	fun `a waiting session needs attention whatever the ack`() {
+		for (state in listOf("active", "idle", "awaiting_agent")) {
+			val r = rec(state = state, waitingFor = "plan approval")
+			assertTrue(state, sessionNeedsAttention(r, ackIso = "2026-07-07T12:00:01Z"))
+		}
+	}
+
+	@Test
+	fun `badge count includes a waiting session`() {
+		val sessions = mapOf(
+			"s1" to rec(state = "active", waitingFor = "input needed"),
+			"s2" to rec(state = "active"),
+		)
+		assertEquals(1, sessionBadgeCount(sessions, acks = emptyMap()))
 	}
 
 	// --- sessionWakeLabel ---

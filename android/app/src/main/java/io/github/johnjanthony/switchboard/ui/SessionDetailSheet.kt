@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.SessionHandoffPolicy
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import io.github.johnjanthony.switchboard.sessionBoardLabel
+import io.github.johnjanthony.switchboard.sessionMark
 import io.github.johnjanthony.switchboard.sessionModelDetail
 import kotlin.math.roundToInt
 
@@ -69,7 +70,7 @@ fun SessionDetailSheet(
 			}
 
 			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-				DetailRow("State", if (stopping) "Stopping..." else if (SessionHandoffPolicy.isHandingOff(rec)) "Handing off..." else rec.state + (rec.stateDetail?.let { " · $it" } ?: ""), Modifier.weight(1f))
+				DetailRow("State", if (stopping) "Stopping..." else if (SessionHandoffPolicy.isHandingOff(rec)) "Handing off..." else (sessionMark(rec) ?: rec.state) + (rec.stateDetail?.let { " · $it" } ?: ""), Modifier.weight(1f))
 				if (!stopping && onStop != null) TextButton(onClick = onStop) { Text("Stop") }
 			}
 			DetailRow("Provenance", rec.lastTransitionSource ?: "-")

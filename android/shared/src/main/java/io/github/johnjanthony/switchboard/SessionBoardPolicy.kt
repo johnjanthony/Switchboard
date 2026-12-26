@@ -38,14 +38,33 @@ fun parseIsoMs(iso: String?): Long? {
 }
 
 /**
- * True when a permission dialog is open in the session (it waits on John whatever the ack), or
+ * What a session's state reads while it waits for John at its terminal, or null. An open
+ * permission dialog held for the phone is the more exact word, so it goes before the wait. A
+ * terminal session waits for nothing, whatever its record still says.
+ */
+fun sessionMark(rec: RegistrySession): String? {
+	if (rec.awaitingApproval) return "needs approval"
+	val word = rec.waitingFor ?: return null
+	if (rec.state in TERMINAL_STATES) return null
+	return when (word) {
+		"plan approval" -> "plan to approve"
+		"permission prompt" -> "needs permission"
+		"input needed" -> "question at the terminal"
+		"dialog open" -> "dialog open"
+		"goal proposal" -> "goal to confirm"
+		else -> "waiting at the terminal"
+	}
+}
+
+/**
+ * True when the session carries a mark (it waits on John whatever the ack), or
  * when the session is idle and its last event is unacknowledged: either there is no ack yet, or
  * the last event happened strictly after the most recent ack. Both timestamps are compared as
  * parsed instants (never as raw strings) since lastEventAt and ackIso come from different
  * stampers using different (though equivalent) offset notations.
  */
 fun sessionNeedsAttention(rec: RegistrySession, ackIso: String?): Boolean {
-	if (rec.awaitingApproval) return true
+	if (sessionMark(rec) != null) return true
 	if (rec.state != "idle") return false
 	val eventMs = parseIsoMs(rec.lastEventAt) ?: return false
 	if (ackIso == null) return true

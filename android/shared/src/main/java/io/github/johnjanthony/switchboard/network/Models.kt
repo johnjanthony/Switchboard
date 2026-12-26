@@ -207,6 +207,8 @@ data class RegistrySession(
 	// A permission dialog is open in the session (server/approvals.py), since approval_since.
 	@get:PropertyName("awaiting_approval") @set:PropertyName("awaiting_approval") var awaitingApproval: Boolean = false,
 	@get:PropertyName("approval_since") @set:PropertyName("approval_since") var approvalSince: String? = null,
+	// What the session waits for John at its terminal on, in the engine's word; null when it does not wait.
+	@get:PropertyName("waiting_for") @set:PropertyName("waiting_for") var waitingFor: String? = null,
 	// Resolved by the server (server/model_label.py): observed model + effort, else the spawn pick.
 	@get:PropertyName("model_label") @set:PropertyName("model_label") var modelLabel: String? = null,
 	@get:PropertyName("model_source") @set:PropertyName("model_source") var modelSource: String? = null,

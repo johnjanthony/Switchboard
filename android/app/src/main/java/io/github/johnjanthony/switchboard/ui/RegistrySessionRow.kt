@@ -34,6 +34,7 @@ import io.github.johnjanthony.switchboard.isSessionSelectable
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import io.github.johnjanthony.switchboard.parseIsoMs
 import io.github.johnjanthony.switchboard.sessionBoardLabel
+import io.github.johnjanthony.switchboard.sessionMark
 
 // Small lamp for the session board, matching the ConversationRow StatusLamp idiom (which is
 // private to that file - replicated rather than shared). No pulsing here: the session board
@@ -140,14 +141,15 @@ fun RegistrySessionRow(
 			}
 		}
 		Column(horizontalAlignment = Alignment.End) {
+			val mark = sessionMark(rec)
 			Text(
-				text = if (rec.awaitingApproval) "needs approval" else rec.state,
+				text = mark ?: rec.state,
 				style = MaterialTheme.typography.labelSmall,
-				color = if (rec.awaitingApproval) MaterialTheme.colorScheme.tertiary else Color.Unspecified,
+				color = if (mark != null) MaterialTheme.colorScheme.tertiary else Color.Unspecified,
 				modifier = Modifier
 					.border(
 						1.dp,
-						if (rec.awaitingApproval) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
+						if (mark != null) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
 						RoundedCornerShape(8.dp),
 					)
 					.padding(horizontal = 6.dp, vertical = 1.dp),

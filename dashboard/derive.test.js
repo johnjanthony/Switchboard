@@ -497,6 +497,43 @@ test('an open permission dialog needs attention and shows the needs-approval chi
 	assert.equal(derive.needsAttention(record, '2026-07-06T12:00:01Z'), true);
 });
 
+const WAITING_TEXTS = [
+	['plan approval', 'plan to approve'],
+	['permission prompt', 'needs permission'],
+	['input needed', 'question at the terminal'],
+	['dialog open', 'dialog open'],
+	['goal proposal', 'goal to confirm'],
+	['worker request', 'waiting at the terminal'],
+	['constructor', 'waiting at the terminal'],
+];
+
+test('a waiting session says on what and needs attention whatever the ack', () => {
+	for (const [word, label] of WAITING_TEXTS) {
+		const record = { state: 'active', waiting_for: word, last_event_at: '2026-07-06T12:00:00Z' };
+		assert.deepEqual(derive.sessionChip(record), { label, cls: 'chip-needs-approval' });
+		assert.equal(derive.needsAttention(record, '2026-07-06T12:00:01Z'), true);
+	}
+});
+
+test('a session that does not wait keeps its state chip', () => {
+	const record = { state: 'active', waiting_for: null, last_event_at: '2026-07-06T12:00:00Z' };
+	assert.deepEqual(derive.sessionChip(record), { label: 'active', cls: 'chip-active' });
+	assert.equal(derive.needsAttention(record, null), false);
+});
+
+test('the approval mark is shown and not the wait', () => {
+	const record = { state: 'active', awaiting_approval: true, waiting_for: 'permission prompt' };
+	assert.deepEqual(derive.sessionChip(record), { label: 'needs approval', cls: 'chip-needs-approval' });
+});
+
+test('an ended or lost session has no waiting mark', () => {
+	for (const state of ['ended', 'lost']) {
+		const record = { state, waiting_for: 'dialog open', last_event_at: '2026-07-06T12:00:00Z' };
+		assert.deepEqual(derive.sessionChip(record), { label: state, cls: `chip-${state}` });
+		assert.equal(derive.needsAttention(record, null), false);
+	}
+});
+
 test('ringsFromSessions: one ring per live session that has reported its context', () => {
 	const rings = derive.ringsFromSessions({
 		a: { state: 'active', context_pct: 0.41, context_tokens: 410000, context_window: 1000000, model: 'claude-opus-5-5' },
