@@ -141,7 +141,11 @@ async def _answer_for_an_absent_agent(
 	else:
 		# Before the question closes: one that cannot be kept leaves it open.
 		await held.add(record.cli_session_id, command_id, answer, _spoken_at(cmd).isoformat())
-	registry.resolve(record.conversation_id, record.request_id, text)
+	# Looked up again: its agent may have come back to the question meanwhile.
+	record = registry.find_by_request_id(record.conversation_id, record.request_id) or record
+	closed = registry.resolve(record.conversation_id, record.request_id, text)
+	if closed is not None and registry.held_questions is not None:
+		registry.held_questions.note_answer(record, _noted(cmd, text), None)
 	await write_answer_row(backend, logger, record.conversation_id, text, record.msg_id)
 	try:
 		await backend.remove_pending_question_record(record.conversation_id, record.request_id)

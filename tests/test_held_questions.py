@@ -28,22 +28,29 @@ _AT_DESK = "ERROR: John is at his desk. Ask this question via the terminal."
 
 
 class _Backend(RecordingBackend):
-	"""write_gate and remove_gate hold the question write and the record removal
-	until set."""
+	"""write_gate, cancel_gate and remove_gate hold the question write, the
+	card's cancel and the record removal until set."""
 
 	def __init__(self) -> None:
 		super().__init__()
 		self.cancelled = []
 		self.removed = []
+		self.writing = 0
+		self.cancelling = 0
 		self.write_gate = None
+		self.cancel_gate = None
 		self.remove_gate = None
 
 	async def write_conversation_message(self, conv_id, sender_or_message, message_type=None, text=None, **kwargs):
 		if message_type == "question" and self.write_gate is not None:
+			self.writing += 1
 			await self.write_gate.wait()
 		return await super().write_conversation_message(conv_id, sender_or_message, message_type, text, **kwargs)
 
 	async def mark_question_cancelled(self, conversation_id, request_id):
+		self.cancelling += 1
+		if self.cancel_gate is not None:
+			await self.cancel_gate.wait()
 		self.cancelled.append(request_id)
 
 	async def remove_pending_question_record(self, conversation_id, request_id):
@@ -325,6 +332,18 @@ async def test_a_withdrawal_with_nobody_waiting_queues_no_notice(tmp_path):
 
 
 @pytest.mark.asyncio
+async def test_a_message_that_closes_a_question_nobody_waits_for_is_not_called_an_answer(tmp_path):
+	from server.inbound import INTERJECT_PREFIX, deliver_human_message
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await deliver_human_message(service.registry, service.backend, service.sessions, service.logger, "conv-1", "Stop that")
+	await _ended(service)
+	assert service.sessions.get("s1").pending_notices == [INTERJECT_PREFIX + "Stop that"]
+	assert await _answered(service.ask()) == (200, {"reply": INTERJECT_PREFIX + "Stop that"})
+	assert service.sessions.get("s1").pending_notices == []
+
+
+@pytest.mark.asyncio
 async def test_after_a_handoff_the_notice_goes_to_the_session_that_took_over(tmp_path):
 	from server.handoff import succeed
 	service = _Service(tmp_path)
@@ -374,6 +393,160 @@ async def test_withdrawing_drops_a_kept_answer(tmp_path):
 	await _answered(request)
 	assert await service.withdraw() == (200, {"withdrawn": False})
 	assert await _answered(service.ask()) == (200, {"reply": '{"status": "withdrawn"}'})
+
+
+_RID = held_request_id("s1", "toolu_1-0")
+
+
+async def _cleaning_up(service, first) -> asyncio.Task:
+	"""Starts the end of the open question and stops it inside the card's cancel."""
+	service.backend.cancel_gate = asyncio.Event()
+	ending = asyncio.create_task(first)
+	await _until(lambda: service.backend.cancelling == 1)
+	return ending
+
+
+@pytest.mark.asyncio
+async def test_a_second_withdrawal_leaves_the_first_one_s_cleanup_alone(tmp_path):
+	service = _Service(tmp_path)
+	service.ask()
+	await service.open()
+	first = await _cleaning_up(service, service.withdraw())
+	second = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	assert not first.done() and not second.done()
+	service.backend.cancel_gate.set()
+	assert await first == await second == (200, {"withdrawn": True})
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_leaves_the_cleanup_of_an_ended_session_alone(tmp_path):
+	from server.cli_session_end import end_pendings
+	service = _Service(tmp_path)
+	service.ask()
+	await service.open()
+	await _cleaning_up(service, end_pendings(
+		service.registry, service.backend, service.logger, "conv-1", "s1", permanent=False))
+	withdrawal = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	service.backend.cancel_gate.set()
+	await withdrawal
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_waits_for_the_cleanup_of_an_ended_session(tmp_path):
+	from server.cli_session_end import end_pendings
+	service = _Service(tmp_path)
+	service.ask()
+	await service.open()
+	await _cleaning_up(service, end_pendings(
+		service.registry, service.backend, service.logger, "conv-1", "s1", permanent=False))
+	service.stop.raise_()
+	closing = asyncio.create_task(service.held.aclose())
+	await asyncio.sleep(0.02)
+	assert not closing.done()
+	service.backend.cancel_gate.set()
+	await closing
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_a_stop_does_not_wait_for_a_stuck_cleanup_for_ever(tmp_path):
+	service = _Service(tmp_path)
+	service.ask()
+	await service.open()
+	withdrawal = await _cleaning_up(service, service.withdraw())
+	service.stop.raise_()
+	await asyncio.wait_for(service.held.aclose(timeout=0.05), 3)
+	service.backend.cancel_gate.set()
+	await withdrawal
+
+
+@pytest.mark.asyncio
+async def test_a_second_withdrawal_during_the_question_write_leaves_the_cleanup_alone(tmp_path):
+	service = _Service(tmp_path)
+	service.backend.write_gate = asyncio.Event()
+	service.ask()
+	await _until(lambda: service.backend.writing == 1)
+	first = await _cleaning_up(service, service.withdraw())
+	second = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	service.backend.cancel_gate.set()
+	assert await first == await second == (200, {"withdrawn": True})
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_a_session_end_and_a_withdrawal_during_the_question_write_cancel_the_card(tmp_path):
+	from server.cli_session_end import end_pendings
+	service = _Service(tmp_path)
+	service.backend.write_gate = asyncio.Event()
+	service.ask()
+	await _until(lambda: service.backend.writing == 1)
+	await end_pendings(service.registry, service.backend, service.logger, "conv-1", "s1", permanent=False)
+	withdrawal = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	service.backend.write_gate.set()
+	await asyncio.wait_for(withdrawal, 3)
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_leaves_the_cleanup_of_a_timed_out_question_alone(tmp_path):
+	service = _Service(tmp_path, timeout_seconds=0.2)
+	request = service.ask()
+	await service.open()
+	service.backend.cancel_gate = asyncio.Event()
+	await _until(lambda: service.backend.cancelling == 1)
+	withdrawal = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	service.backend.cancel_gate.set()
+	assert await withdrawal == (200, {"withdrawn": False})
+	assert service.backend.cancelled == [_RID]
+	assert await _answered(request) == (200, {"reply": '{"status": "timeout"}'})
+
+
+@pytest.mark.asyncio
+async def test_a_question_withdrawn_before_it_adopts_its_parked_record_ends_that_record(tmp_path):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", _RID, msg_id="m1", question="Ship it?")
+	service.held.wait_for("s1", "toolu_1-0", question="Ship it?", suggestions=None, cwd="")
+	assert await asyncio.wait_for(service.held.withdraw("s1", "toolu_1-0"), 3) is True
+	assert service.registry.pending_count == 0
+	assert service.backend.cancelled == [_RID]
+	assert service.backend.sent_questions == []
+
+
+@pytest.mark.asyncio
+async def test_a_stop_in_the_moment_a_question_starts_posts_nothing(tmp_path):
+	service = _Service(tmp_path)
+	service.held.wait_for("s1", "toolu_1-0", question="Ship it?", suggestions=None, cwd="")
+	service.stop.raise_()
+	await service.held.aclose()
+	assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("held_question:")]
+	assert service.backend.sent_questions == []
+
+
+@pytest.mark.asyncio
+async def test_a_question_handed_to_a_fresh_session_can_still_be_withdrawn(tmp_path):
+	from server.handoff import succeed
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	service.sessions.record_session_start("s3", cwd="C:/Work/X")
+	await succeed(service.registry, service.sessions, AsyncMock(), service.logger, old="s1", new="s3")
+	assert await asyncio.wait_for(service.withdraw(), 3) == (200, {"withdrawn": True})
+	assert service.backend.cancelled == [_RID]
+
+
+@pytest.mark.asyncio
+async def test_withdrawn_ids_are_forgotten_after_fifteen_minutes(tmp_path):
+	service = _Service(tmp_path)
+	for i in range(5):
+		await service.withdraw(f"toolu_{i}")
+		service.mono.t += KEPT_SECONDS
+	assert len(service.held._kept) == 1
 
 
 @pytest.mark.asyncio

@@ -45,6 +45,7 @@ class _Open:
 	question: str
 	waiting: int = 0  # the requests that would collect the reply now
 	record: PendingRequest | None = None  # as the last request left it; a handoff gives it to another session
+	told: bool = False  # the answer reaches the session another way, so it needs no notice
 
 
 @dataclass
@@ -67,6 +68,7 @@ class HeldQuestions:
 		self._mono = mono
 		self._open: dict[str, _Open] = {}
 		self._kept: dict[str, _Kept] = {}
+		self._closing = False
 
 	def wait_for(self, cli_session_id: str, question_id: str, *, question: str, suggestions, cwd: str) -> asyncio.Future:
 		"""The question's reply to come, asking it first if nobody has. Cancelling
@@ -93,51 +95,70 @@ class HeldQuestions:
 			yield
 		finally:
 			held.waiting -= 1
-			held.record = self._record(request_id, cli_session_id) or held.record
+			held.record = self._record(request_id)
 
 	def has_reply(self, request_id: str) -> bool:
 		self._prune()
 		return request_id in self._kept
 
+	def is_over(self, request_id: str) -> bool:
+		"""Read by ask_human before it asks: the question already has its reply,
+		or nobody will be here to wait for one."""
+		return self._closing or self.has_reply(request_id)
+
 	async def withdraw(self, cli_session_id: str, question_id: str) -> bool:
 		"""End the question as a cancelled tool call does, and refuse the id from
-		now on. True when there was a question to end."""
+		now on. True when an open question ended without a reply."""
 		request_id = held_request_id(cli_session_id, question_id)
+		self._prune()
 		self._kept[request_id] = _Kept(WITHDRAWN_REPLY, self._mono() + KEPT_SECONDS)
 		held = self._open.get(request_id)
 		ended = False
 		if held is not None:
-			ended = held.task.cancel()
+			self._cancel(request_id, held)
 			await asyncio.wait({held.outcome})
+			ended = held.outcome.result() == WITHDRAWN_REPLY
 		# Parked, or left open by the ask because the service is stopping.
-		record = self._record(request_id, cli_session_id)
+		record = self._record(request_id)
 		if record is not None:
 			if await terminate_pending(self._registry, self._backend, self._logger, record, remember_resolved=True):
 				ended = True
 		return ended
 
-	def note_answer(self, record, text: str, notice: str) -> None:
-		"""John answered a parked question. Its next request gets the answer as
-		the reply; notice tells the session meanwhile, in case none comes."""
+	def note_answer(self, record, text: str, notice: str | None) -> None:
+		"""John answered a question, just resolved, and its session is told apart
+		from the reply: by notice, queued for it in case no request comes, or with
+		None in a way that is not taken back. A parked question's next request
+		gets the answer as the reply."""
 		if record.background or not record.request_id.startswith(HELD_PREFIX):
 			return
-		self._keep(record.request_id, text, record.cli_session_id, notice)
+		if record.future is None:
+			self._keep(record.request_id, text, record.cli_session_id, notice)
+		elif (held := self._open.get(record.request_id)) is not None:
+			held.told = True
 
 	async def aclose(self, timeout: float = 5.0) -> None:
-		"""Cancel every running ask. The service's stop flag must be up, so that
+		"""End every running ask. The service's stop flag must be up, so that
 		they leave their questions for hydration to park. Bounded, so a stuck
 		Firebase write cannot hang the shutdown."""
+		self._closing = True
 		tasks = [held.task for held in self._open.values()]
-		for task in tasks:
-			task.cancel()
+		for request_id, held in self._open.items():
+			self._cancel(request_id, held)
 		if tasks:
 			await asyncio.wait(tasks, timeout=timeout)
 
-	def _record(self, request_id: str, cli_session_id: str) -> PendingRequest | None:
-		for record in self._registry.all_pending():
-			if record.request_id == request_id and record.cli_session_id == cli_session_id and not record.background:
-				return record
-		return None
+	def _cancel(self, request_id: str, held: _Open) -> None:
+		"""Cancel the ask, unless it is already ending: no shield keeps a second
+		cancel out of its cleanup, which would leave the card on the phone. An
+		ending ask has popped its question's record, or was cancelled here. One
+		that has not registered its question yet finds is_over, and ends."""
+		record = self._record(request_id)
+		if record is not None and record.future is not None and not held.task.cancelling():
+			held.task.cancel()
+
+	def _record(self, request_id: str) -> PendingRequest | None:
+		return next((r for r in self._registry.all_pending() if r.request_id == request_id and not r.background), None)
 
 	def _start(self, request_id: str, cli_session_id: str, question: str, suggestions, cwd: str) -> _Open:
 		task = asyncio.create_task(
@@ -162,11 +183,16 @@ class HeldQuestions:
 	def _ended(self, request_id: str, held: _Open) -> None:
 		del self._open[request_id]
 		reply = WITHDRAWN_REPLY if held.task.cancelled() else held.task.result()
+		kept = self._kept.get(request_id)
+		if reply == PARKED_REPLY and kept is not None and kept.reply == WITHDRAWN_REPLY:
+			reply = WITHDRAWN_REPLY
 		if reply != PARKED_REPLY:
 			session_id, notice = None, None
-			if held.waiting == 0 and not reply.startswith(('{"status":', "ERROR:")):
-				session_id = held.record.cli_session_id if held.record is not None else held.cli_session_id
-				notice = answered_notice(held.question, reply)
+			if held.waiting == 0 and not held.told and not reply.startswith(('{"status":', "ERROR:")):
+				record = held.record
+				session_id = record.cli_session_id if record is not None else held.cli_session_id
+				# A message that closed the question instead of answering it says so itself.
+				notice = answered_notice(held.question, reply) if record is None or record.answered else reply
 				self._session_registry.queue_notice(session_id, notice)
 			self._keep(request_id, reply, session_id, notice)
 		held.outcome.set_result(reply)

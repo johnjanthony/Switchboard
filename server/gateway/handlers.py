@@ -399,6 +399,11 @@ def build_tool_handlers(
 		sender = _canonical_sender(registry, conversation_id, cli_session_id, sender)
 
 		if request_id is not None:
+			if registry.held_questions is not None and registry.held_questions.is_over(request_id):
+				# Answered or withdrawn while this call was on its way here, or the
+				# service is stopping. Asking would post a card nobody waits for;
+				# the next request gets the reply.
+				return _envelope("parked")
 			parked = registry.find_by_request_id(conversation_id, request_id)
 			if parked is not None and parked.future is None and not parked.background and parked.cli_session_id == cli_session_id:
 				if not registry.global_away_mode:
@@ -410,11 +415,6 @@ def build_tool_handlers(
 					future, conversation_id=conversation_id, request_id=request_id, cli_session_id=cli_session_id,
 					started=parked.started_at, timeout=max(1.0, config.timeout_seconds - age), correlation=conversation_id,
 				)
-			if registry.held_questions is not None and registry.held_questions.has_reply(request_id):
-				# John answered the parked question while this call was on its way
-				# here. Asking again would post a second card; the next request
-				# gets the answer.
-				return _envelope("parked")
 
 		if limiter is not None and not limiter.consume(conversation_id):
 			await logger.rate_limited(conversation_id, "ask_human")

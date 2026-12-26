@@ -216,6 +216,94 @@ async def test_an_answer_reaches_the_agent_relaunched_under_its_name(w):
 	assert w.registry.find_by_request_id("conv-1", "ab12") is None
 
 
+def _held_questions(w, tmp_path):
+	"""HeldQuestions over the real ask_human, for a question of the session sid-1."""
+	from server.config import Config
+	from server.gateway import build_tool_handlers
+	from server.held_questions import HeldQuestions, held_request_id
+	from server.logging_jsonl import JsonlLogger
+	config = Config(host="127.0.0.1", port=9876, timeout_seconds=60, log_path=str(tmp_path / "log.jsonl"))
+	w.logger = JsonlLogger(config.log_path)
+	handlers = build_tool_handlers(config, w.registry, w.backend, w.logger, session_registry=w.sessions)
+	questions = HeldQuestions(handlers.ask_human, w.registry, w.sessions, w.backend, w.logger)
+	w.registry.held_questions = questions
+
+	def ask():
+		return questions.wait_for("sid-1", "toolu_1-0", question="Which limit?", suggestions=None, cwd="C:/Work/X")
+
+	return ask, held_request_id("sid-1", "toolu_1-0")
+
+
+async def _soon(condition):
+	for _ in range(400):
+		if condition():
+			return
+		await asyncio.sleep(0.005)
+	raise AssertionError("condition never came true")
+
+
+def _cards(w):
+	return [row for row in w.backend.rows if row[2] == "question"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relaunched", [False, True])
+async def test_the_next_request_of_a_parked_question_gets_the_answer_given_while_its_agent_was_gone(w, tmp_path, relaunched):
+	ask, request_id = _held_questions(w, tmp_path)
+	w.registry.add_parked("conv-1", "sid-1", sender="A", request_id=request_id, msg_id="q1", question="Which limit?", started_at=datetime.now(timezone.utc))
+	w.silent.add("sid-1")
+	if relaunched:
+		w.join("sid-2", "A")
+	await w.send(("-R1", reply("The weekly one", type="question", request_id=request_id, note=NOTE)))
+	assert w.backend.receipts == {"-R1": "delivered" if relaunched else "held"}
+	assert await asyncio.wait_for(ask(), 3) == f"[{NOTE}] The weekly one"
+	assert _cards(w) == []
+	assert w.sessions.pop_notices("sid-1") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("relaunched", [False, True])
+async def test_an_answer_held_for_an_absent_agent_is_not_queued_as_a_notice_as_well(w, tmp_path, relaunched):
+	ask, request_id = _held_questions(w, tmp_path)
+	w.sessions.note_poll("sid-1")
+	outcome = ask()
+	await _soon(lambda: _cards(w) and w.registry.live_blocking_pending("conv-1", "sid-1") is not None)
+	w.silent.add("sid-1")
+	if relaunched:
+		w.join("sid-2", "A")
+	await w.send(("-R1", reply("The weekly one", type="question", request_id=request_id)))
+	assert await asyncio.wait_for(outcome, 3) == "The weekly one"
+	told = "John answered your earlier question 'Which limit?': The weekly one"
+	assert w.sessions.get("sid-1").pending_notices == []
+	if relaunched:
+		assert w.sessions.pop_notices("sid-2") == [told]
+	else:
+		[held] = await w.held.take("sid-1")
+		assert held.endswith(told)
+	assert await ask() == "The weekly one"
+	assert len(_cards(w)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_question_adopted_while_its_answer_is_being_held_is_still_answered(w, tmp_path):
+	"""The request comes back during the Firebase write of the held reply."""
+	ask, request_id = _held_questions(w, tmp_path)
+	w.registry.add_parked("conv-1", "sid-1", sender="A", request_id=request_id, msg_id="q1", question="Which limit?", started_at=datetime.now(timezone.utc))
+	w.silent.add("sid-1")
+	outcomes, write = [], w.backend.write_held_reply
+
+	async def adopted_meanwhile(*args):
+		outcomes.append(ask())
+		await _soon(lambda: w.registry.live_blocking_pending("conv-1", "sid-1") is not None)
+		await write(*args)
+
+	w.backend.write_held_reply = adopted_meanwhile
+	await w.send(("-R1", reply("The weekly one", type="question", request_id=request_id)))
+	assert await asyncio.wait_for(outcomes[0], 3) == "The weekly one"
+	assert _cards(w) == []
+	assert w.sessions.pop_notices("sid-1") == []
+
+
 @pytest.mark.asyncio
 async def test_a_question_stays_open_when_the_answer_cannot_be_held(w):
 	w.registry.add_parked("conv-1", "sid-1", sender="A", request_id="ab12", msg_id="q1", question="Q", started_at=datetime.now(timezone.utc))

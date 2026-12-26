@@ -62,6 +62,7 @@ class PendingRequest:
 	notices: list = field(default_factory=list)
 	question: str | None = None
 	background: bool = False
+	answered: bool = False  # by an answer to it, where a message that merely closes it leaves this False
 
 
 @dataclass
@@ -261,6 +262,7 @@ class Registry:
 			# terminal arm to pop; report unresolvable so the caller takes the
 			# stale-reply path instead of splicing the answer as delivered (REV-108).
 			return None
+		record.answered = True
 		self._owning_map(record).pop((record.conversation_id, record.cli_session_id), None)
 		if record.future is not None and not record.future.done():
 			if record.notices:
