@@ -404,16 +404,21 @@ def build_tool_handlers(
 				# service is stopping. Asking would post a card nobody waits for;
 				# the next request gets the reply.
 				return _envelope("parked")
-			parked = registry.find_by_request_id(conversation_id, request_id)
-			if parked is not None and parked.future is None and not parked.background and parked.cli_session_id == cli_session_id:
+			# In whichever conversation holds the card: a convene moves the session
+			# and leaves its open question behind.
+			parked = next((
+				p for p in registry.all_pending()
+				if p.request_id == request_id and p.cli_session_id == cli_session_id and p.future is None and not p.background
+			), None)
+			if parked is not None:
 				if not registry.global_away_mode:
 					await terminate_pending(registry, backend, logger, parked)
 					return _AT_DESK_ERROR
 				future = registry.unpark(parked)
 				age = (datetime.now(timezone.utc) - parked.started_at).total_seconds()
 				return await _await_answer(
-					future, conversation_id=conversation_id, request_id=request_id, cli_session_id=cli_session_id,
-					started=parked.started_at, timeout=max(1.0, config.timeout_seconds - age), correlation=conversation_id,
+					future, conversation_id=parked.conversation_id, request_id=request_id, cli_session_id=cli_session_id,
+					started=parked.started_at, timeout=max(1.0, config.timeout_seconds - age), correlation=parked.conversation_id,
 				)
 
 		if limiter is not None and not limiter.consume(conversation_id):

@@ -95,7 +95,7 @@ class HeldQuestions:
 			yield
 		finally:
 			held.waiting -= 1
-			held.record = self._record(request_id)
+			held.record = next(iter(self._records(request_id)), None)
 
 	def has_reply(self, request_id: str) -> bool:
 		self._prune()
@@ -119,8 +119,7 @@ class HeldQuestions:
 			await asyncio.wait({held.outcome})
 			ended = held.outcome.result() == WITHDRAWN_REPLY
 		# Parked, or left open by the ask because the service is stopping.
-		record = self._record(request_id)
-		if record is not None:
+		for record in self._records(request_id):
 			if await terminate_pending(self._registry, self._backend, self._logger, record, remember_resolved=True):
 				ended = True
 		return ended
@@ -153,12 +152,14 @@ class HeldQuestions:
 		cancel out of its cleanup, which would leave the card on the phone. An
 		ending ask has popped its question's record, or was cancelled here. One
 		that has not registered its question yet finds is_over, and ends."""
-		record = self._record(request_id)
-		if record is not None and record.future is not None and not held.task.cancelling():
+		if any(r.future is not None for r in self._records(request_id)) and not held.task.cancelling():
 			held.task.cancel()
 
-	def _record(self, request_id: str) -> PendingRequest | None:
-		return next((r for r in self._registry.all_pending() if r.request_id == request_id and not r.background), None)
+	def _records(self, request_id: str) -> list[PendingRequest]:
+		"""The question's open records, a live one first. There is one as a rule,
+		but nothing in the registry keeps an id from standing in two conversations."""
+		found = [r for r in self._registry.all_pending() if r.request_id == request_id and not r.background]
+		return sorted(found, key=lambda r: r.future is None)
 
 	def _start(self, request_id: str, cli_session_id: str, question: str, suggestions, cwd: str) -> _Open:
 		task = asyncio.create_task(

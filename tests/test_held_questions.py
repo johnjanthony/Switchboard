@@ -624,6 +624,85 @@ async def test_a_question_left_by_a_restart_is_adopted_without_a_second_card(tmp
 	assert after.sessions.pop_notices("s1") == []
 
 
+async def _convened_while_parked(service) -> None:
+	"""The question's card is in conv-1, and its session has moved to conv-2."""
+	from server.conversation_ops import _perform_convene
+	request = service.ask()
+	await service.open()
+	assert await park_pending(service.registry, service.logger, service.record()) is True
+	assert await _answered(request) == (503, {})
+	await _perform_convene(service.registry, service.sessions, {"session_ids": ["s1"], "target": "conv-2"}, service.logger)
+	assert service.registry.session_to_conversation_id["s1"] == "conv-2"
+
+
+@pytest.mark.asyncio
+async def test_a_question_whose_session_was_convened_is_found_where_its_card_is(tmp_path):
+	service = _Service(tmp_path)
+	await _convened_while_parked(service)
+	again = service.ask()
+	await _until(lambda: any(p.future is not None for p in service.registry.all_pending()))
+	assert [p.conversation_id for p in service.registry.all_pending()] == ["conv-1"]
+	await service.answer("Yes")
+	status, body = await _answered(again)
+	assert status == 200 and body["reply"].endswith("\n\nYes")  # behind the convene's notice
+	assert len(service.backend.sent_questions) == 1
+	assert service.backend.cancelled == []
+
+
+@pytest.mark.asyncio
+async def test_a_question_whose_session_was_convened_can_be_withdrawn(tmp_path):
+	service = _Service(tmp_path)
+	await _convened_while_parked(service)
+	again = service.ask()
+	await _until(lambda: any(p.future is not None for p in service.registry.all_pending()))
+	assert await asyncio.wait_for(service.withdraw(), 3) == (200, {"withdrawn": True})
+	assert await _answered(again) == (200, {"reply": '{"status": "withdrawn"}'})
+	assert service.registry.pending_count == 0
+	assert service.backend.cancelled == [held_request_id("s1", "toolu_1-0")]
+
+
+@pytest.mark.asyncio
+async def test_a_question_whose_session_was_convened_and_is_at_the_desk_leaves_the_phone(tmp_path):
+	service = _Service(tmp_path)
+	await _convened_while_parked(service)
+	service.registry.global_away_mode = False
+	assert await _answered(service.ask()) == (200, {"reply": _AT_DESK})
+	assert service.registry.pending_count == 0
+	assert service.backend.cancelled == [held_request_id("s1", "toolu_1-0")]
+
+
+async def _live_beside_parked(service, *, parked_first: bool) -> None:
+	service.ask()
+	await service.open()
+	live = service.record()
+	service.registry.add_parked("conv-0", "s1", "Claude", live.request_id, msg_id="m0", question="Ship it?")
+	if parked_first:
+		pending = service.registry._pending
+		pending[("conv-1", "s1")] = pending.pop(("conv-1", "s1"))
+	assert (service.registry.all_pending()[0].future is None) is parked_first
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parked_first", [True, False])
+async def test_a_withdrawal_ends_a_live_and_a_parked_record_of_one_question(tmp_path, parked_first):
+	service = _Service(tmp_path)
+	await _live_beside_parked(service, parked_first=parked_first)
+	assert await asyncio.wait_for(service.withdraw(), 3) == (200, {"withdrawn": True})
+	assert service.registry.pending_count == 0
+	assert service.backend.cancelled == [held_request_id("s1", "toolu_1-0")] * 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parked_first", [True, False])
+async def test_a_stop_ends_the_ask_of_a_live_record_beside_a_parked_one(tmp_path, parked_first):
+	service = _Service(tmp_path)
+	await _live_beside_parked(service, parked_first=parked_first)
+	service.stop.raise_()
+	await service.held.aclose(timeout=1)
+	assert not [t for t in asyncio.all_tasks() if t.get_name().startswith("held_question:")]
+	assert service.backend.cancelled == []
+
+
 @pytest.mark.asyncio
 async def test_an_adopted_question_times_out_at_its_own_age(tmp_path):
 	service = _Service(tmp_path, timeout_seconds=600)
