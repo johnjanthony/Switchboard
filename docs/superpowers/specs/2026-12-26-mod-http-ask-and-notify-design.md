@@ -10,13 +10,14 @@
 The mod reaches John over the HTTP channel its inbox poll already uses, never through `$.mcp.call`:
 
 - A notice arrives when the MCP connection is what went wrong.
-- An `AskUserQuestion` asked in away mode takes as long as John takes. Today Claude Code moves the mod's MCP call to a background task at 120 s, and the bridge gives up.
+- An `AskUserQuestion` asked in away mode is answered as the tool's own answer for up to 19 minutes, and after that as a message that wakes the session. Today Claude Code moves the mod's MCP call to a background task at 120 s, and the bridge gives up.
 
 ## Facts the design rests on (probed 2026-12-26)
 
 - A `tool.call` hook held one `$.http.fetch` for 180 s and answered the tool itself. The answer reached the agent, nothing went to the background, and the hook's budget (40 s) was untouched.
 - `timeoutMs` rejects on time and drops the connection. Esc rejects the fetch at once, sets `next.signal.aborted` and drops the connection.
 - `timeoutMs` is ten minutes at most, so a longer wait needs more than one request.
+- **A `tool.call` hook may spend 20 minutes in total on `$` calls.** At 1,199,987 ms the held fetch was rejected with `signal.aborted` true, the hook was skipped and the question opened as a dialog in the terminal. `next.budget` does not show this limit.
 
 ## Server
 
@@ -43,7 +44,7 @@ The mod reaches John over the HTTP channel its inbox poll already uses, never th
 
 - `fetchBounded` goes; each call passes `timeoutMs`. Posts and polls keep 1.5 s. A notice gets 15 s, since the handler writes to Firebase and sends a push before it answers.
 - `tellJohn` posts to `/sessions/{sid}/notify`.
-- `askFromPhone` posts each question with the id `<tool_use_id>-<index>` and `timeoutMs` 590,000. On a 503, or a request that failed while the turn still runs, it waits and sends it again. It gives up with a refusal once the hook's budget runs low, and tells the agent that John's answer, if one comes, arrives as a message.
+- `askFromPhone` posts each question with the id `<tool_use_id>-<index>` and `timeoutMs` 590,000. On a 503, or a request that failed while the turn still runs, it waits and sends it again. It gives up with a refusal once the hook's budget runs low, or 19 minutes after the hook began, and tells the agent that John's answer arrives as a message. The question stays open on the server: it counts as the session's live ask, so the turn ends with no redirect, and John's answer is queued as a notice, which wakes the session.
 - When the turn is interrupted it posts the withdrawal from a `$.clock.after(0)` timer, because an aborted turn aborts the hook's own `$` calls.
 - While a question waits, the session shows as waiting for John: the bridge posts the status that an `ask_human` call posts.
 - `backgroundedTaskId`, `backgroundedDeny`, `raceAbort` and `replyText` go, with their tests.
