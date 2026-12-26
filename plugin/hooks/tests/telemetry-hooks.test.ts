@@ -1,3 +1,4 @@
+import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
 import type { World } from './harness'
@@ -293,4 +294,166 @@ test('a failed read reports no fingerprint and says why in the debug log', async
 	await w.clock.settle()
 	expect(fingerprints(w)).toEqual([])
 	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not fingerprint the mod'))).toBe(true)
+})
+
+// What the session was reported as waiting for, in order.
+function waits(w: World, sessionId = 'S1'): unknown[] {
+	return telemetry(w, sessionId).flatMap(body => (body !== null && 'waiting_for' in body ? [body.waiting_for] : []))
+}
+
+const PERMISSION = { status: 'waiting', waitingFor: 'permission prompt' } as const
+const INPUT = { status: 'waiting', waitingFor: 'input needed' } as const
+
+// A call held open while the session waits on its dialog; returns what lets it go.
+async function openCall($: Engine, w: World, call: { tool: string; agentId?: string }): Promise<() => Promise<void>> {
+	let open: () => void = () => {}
+	w.toolGate = new Promise<void>(resolve => {
+		open = resolve
+	})
+	const ran = $.tool.call({ ...call, plan: 'do it' } as never).catch(() => undefined)
+	await w.clock.settle()
+	return async () => {
+		open()
+		await ran
+		w.toolGate = null
+	}
+}
+
+test('each word the session waits on is reported, and null once it waits no more', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	const words = ['input needed', 'dialog open', 'permission prompt', 'goal proposal', 'sandbox request'] as const
+	for (const waitingFor of words) {
+		w.state = { status: 'waiting', waitingFor }
+		await w.clock.advance(2000)
+	}
+	w.state = { status: 'busy' }
+	await w.clock.advance(2000)
+	w.state = { status: 'idle' }
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual([...words, null])
+})
+
+test('a wait is sent again every minute, and no wait is sent once', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await w.clock.advance(180_000)
+	expect(waits(w)).toEqual([null])
+	w.state = INPUT
+	await w.clock.advance(2000)
+	await w.clock.advance(58_000)
+	expect(waits(w)).toEqual([null, 'input needed'])
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual([null, 'input needed', 'input needed'])
+	await w.clock.advance(58_000)
+	expect(waits(w)).toHaveLength(3)
+})
+
+test('a wait the server did not take goes again at the next poll', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.state = INPUT
+	w.telemetryStatus = 429
+	await w.clock.advance(4000)
+	expect(waits(w)).toEqual(['input needed', 'input needed'])
+	w.telemetryStatus = 200
+	await w.clock.advance(6000)
+	expect(waits(w)).toHaveLength(3)
+})
+
+test('a wait goes again once the server took the session for new', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.state = INPUT
+	await w.clock.advance(2000)
+	await $.session.load({ id: 'S1' })
+	await w.clock.settle()
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual(['input needed', 'input needed'])
+})
+
+test('after /clear the new session id reports its wait afresh', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await w.clock.advance(2000)
+	w.sessionId = 'S2'
+	await w.clock.advance(2000)
+	expect(waits(w, 'S2')).toEqual([null])
+})
+
+test("the permission prompt of the main loop's plan is a plan to approve", async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	const close = await openCall($, w, { tool: 'ExitPlanMode' })
+	w.state = PERMISSION
+	await w.clock.advance(2000)
+	w.state = INPUT
+	await w.clock.advance(2000)
+	w.state = PERMISSION
+	await w.clock.advance(2000)
+	await close()
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual(['plan approval', 'input needed', 'plan approval', 'permission prompt'])
+})
+
+test("a subagent's plan and another tool's dialog stay a permission prompt", async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.state = PERMISSION
+	const sub = await openCall($, w, { tool: 'ExitPlanMode', agentId: 'A1' })
+	await w.clock.advance(2000)
+	await sub()
+	const shell = await openCall($, w, { tool: 'Bash' })
+	await w.clock.advance(60_000)
+	await shell()
+	expect(waits(w)).toEqual(['permission prompt', 'permission prompt'])
+})
+
+test('a plan refused at its dialog leaves no plan behind', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.callDecision = 'deny'
+	await $.tool.call({ tool: 'ExitPlanMode', plan: 'do it' } as never)
+	w.state = PERMISSION
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual(['permission prompt'])
+})
+
+test('a plan whose call fails, as an aborted one does, leaves no plan behind', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.toolThrows = 'aborted'
+	await $.tool.call({ tool: 'ExitPlanMode', plan: 'do it' } as never).catch(() => undefined)
+	w.state = PERMISSION
+	await w.clock.advance(2000)
+	expect(waits(w)).toEqual(['permission prompt'])
+})
+
+test('an absent state is reported as no wait, once, and logged once per streak', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	const failures = () => w.logs.filter(l => l.to === 'debug' && l.text.includes("could not read the session's state")).length
+	w.state = INPUT
+	await w.clock.advance(2000)
+	w.state = undefined
+	await w.clock.advance(6000)
+	expect(waits(w)).toEqual(['input needed', null])
+	expect(failures()).toBe(1)
+	w.state = INPUT
+	await w.clock.advance(2000)
+	w.state = undefined
+	await w.clock.advance(4000)
+	expect(failures()).toBe(2)
+})
+
+test('a failed read of the state is reported as no wait, and says why', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.state = INPUT
+	await w.clock.advance(2000)
+	w.infoError = 'no state here'
+	await w.clock.advance(6000)
+	expect(waits(w)).toEqual(['input needed', null])
+	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes('no state here'))).toHaveLength(1)
+	expect(w.logs.some(l => l.text.includes('inbox poll failed'))).toBe(false)
 })

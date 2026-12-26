@@ -286,7 +286,7 @@ test('what was reported before the server knew of the resume is reported again',
 	const model = { model: 'claude-opus-5-5', effort: 'high' }
 	const title = { title: { name: 'Mine', source: 'custom-title' } }
 	const context = { context: { tokens: 5, window: 100 } }
-	const reports = [{ control: { id: null, model: null, effort: null } }, { background_agents: 0, can_hand_off: true }]
+	const reports = [{ control: { id: null, model: null, effort: null } }, { background_agents: 0, can_hand_off: true }, { waiting_for: null }]
 	expect(print).toBeDefined()
 	for (const report of [model, title, context, ...reports]) expect(telemetry(w)).toContainEqual(report)
 	expect(commands(w)).toEqual([COMMANDS])
@@ -295,7 +295,7 @@ test('what was reported before the server knew of the resume is reported again',
 	await poll(w)
 	await step($, { model: 'claude-opus-5-5', effort: 'high' })
 	await w.clock.settle()
-	expect(telemetry(w)).toHaveLength(4)
+	expect(telemetry(w)).toHaveLength(5)
 	for (const report of [{ ...model, ...title, ...context }, print, ...reports]) expect(telemetry(w)).toContainEqual(report)
 	expect(commands(w)).toEqual([COMMANDS])
 	w.sent = []

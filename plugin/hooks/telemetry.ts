@@ -13,6 +13,18 @@ export type MeasureLike = {
 	changed: readonly string[]
 }
 
+// A wait is sent again this often, since the server forgets it when it takes the session for lost.
+export const WAIT_REPEAT_MS = 60_000
+
+export type StateLike = { status: string; waitingFor?: string }
+
+// What the session waits for John at its terminal on, in the engine's word, or null
+// while it does not wait. The engine calls a plan's approval a permission prompt too.
+export function waitingWord(state: StateLike | undefined, isPlanOpen: boolean): string | null {
+	if (state?.status !== 'waiting' || state.waitingFor === undefined) return null
+	return isPlanOpen && state.waitingFor === 'permission prompt' ? 'plan approval' : state.waitingFor
+}
+
 // The telemetry body for one session.measure: the context when it moved, and
 // the rate limits whenever an API response has arrived since they last went
 // (`fresh`), moved or not, so the server can stamp the quota as confirmed. A

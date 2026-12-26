@@ -1,4 +1,4 @@
-import type { On, SessionLoadInput, SessionLoadResult, SessionUsage } from 'claude-code'
+import type { On, SessionLoadInput, SessionLoadResult, SessionState, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
@@ -119,6 +119,11 @@ export type World = {
 	// The status the server answers a telemetry post with, and a gate as seenGate.
 	telemetryStatus: number
 	telemetryGate: Promise<void> | null
+	// What $.session.info() says the session is doing (undefined: it says nothing), and an error in its place.
+	state: SessionState | undefined
+	infoError: string | null
+	// Set to make a tool call fail beneath the mod, as an aborted one does.
+	toolThrows: string | null
 	// The model and effort of each request that reached the engine.
 	requests: Array<{ model: string; effort: string | number | undefined; agentId?: string }>
 }
@@ -207,6 +212,9 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		telemetryStatus: 200,
 		telemetryGate: null,
 		requests: [],
+		state: { status: 'idle' },
+		infoError: null,
+		toolThrows: null,
 	}
 	mock.env(on, env)
 	on('session.id', () => {
@@ -215,6 +223,10 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		return { value: w.sessionId }
 	})
 	on('session.cwd', () => ({ value: w.cwd }))
+	on('session.info', () => {
+		if (w.infoError !== null) return { deny: w.infoError }
+		return { value: { transcriptPath: '', ...(w.state === undefined ? {} : { state: w.state }) } }
+	})
 	on('session.surfaces', () => ({ value: w.surfaces }))
 	on('session.attach', (_$, e) => ({ clientId: e.clientId }))
 	on('session.start', (_$, e) => ({ cwd: e.cwd }))
@@ -268,6 +280,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.toolInputs.push({ ...e })
 		// A test holding a call open sets toolGate and resolves it to let the call finish.
 		if (w.toolGate !== null) await w.toolGate
+		if (w.toolThrows !== null) throw new Error(w.toolThrows)
 		if (w.toolError !== null) return { result: w.toolError, isError: true as const }
 		return { result: w.toolResult as string }
 	})

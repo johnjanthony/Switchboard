@@ -112,7 +112,8 @@ class SessionRecord:
 	awaiting_approval: bool = False
 	approval_since: str | None = None
 	# What the session waits for John at its terminal on, in the engine's word, as
-	# its mod reports it, and since when. Hydrated: the mod reports only changes.
+	# its mod reports it, and since when. Hydrated: the mod reports a change once, and
+	# repeats a wait every minute.
 	waiting_for: str | None = None
 	waiting_since: str | None = None
 	# Whether the session is a terminal REPL, as its mod reports at session start; None = unknown.

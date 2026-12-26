@@ -1,4 +1,4 @@
-import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, SessionLoadInput, ToolCallResult } from 'claude-code'
+import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, SessionLoadInput, SessionState, ToolCallResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { AskQuestion } from './ask'
@@ -21,7 +21,7 @@ import { backoffMs, POLL_MS } from './inbox'
 import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
-import { claudeConfigRoots, effortLevel, latestTitle, measureReport } from './telemetry'
+import { claudeConfigRoots, effortLevel, latestTitle, measureReport, WAIT_REPEAT_MS, waitingWord } from './telemetry'
 import { askedJohn, isBlockingAsk, isOwnSubmit, overtakenText, REDIRECT_CAP_NOTICE, redirectPlan } from './turn-end'
 
 const SWITCHBOARD_TOOL = /^mcp__switchboard__/
@@ -120,6 +120,8 @@ type Sent = {
 	// The number of running subagents the server last accepted.
 	agentsReported?: number
 	canClearReported?: boolean
+	// The wait the server last accepted (null: none), and when.
+	waiting?: { word: string | null; at: number }
 }
 
 type Telemetry = {
@@ -492,6 +494,7 @@ async function tick($: EngineInterface): Promise<void> {
 		await absorb($, answer)
 		await reportControl($)
 		await reportAgents($)
+		await reportWaiting($, now)
 		await deliverIfIdle($)
 		await watchConnection($, answer, now)
 	} catch (error) {
@@ -596,6 +599,34 @@ async function reportAgents($: EngineInterface): Promise<void> {
 	if (!res.ok) return
 	sent.agentsReported = count
 	sent.canClearReported = canHandOff
+}
+
+// Whether the main loop's ExitPlanMode call is in flight, its approval dialog with it.
+let isPlanOpen = false
+let isStateUnread = false
+
+async function sessionState($: EngineInterface): Promise<SessionState | undefined> {
+	let state: SessionState | undefined
+	let reason = 'the engine gave none'
+	try {
+		state = (await $.session.info()).state
+	} catch (error) {
+		reason = String(error)
+	}
+	if (state === undefined && !isStateUnread) $.ui.log(`switchboard: could not read the session's state: ${reason}`, { to: 'debug' })
+	isStateUnread = state === undefined
+	return state
+}
+
+// From the poller. Read at each poll, with no hook on the state's changes, so a
+// dialog that closes at once rarely shows.
+async function reportWaiting($: EngineInterface, now: number): Promise<void> {
+	const { sessionId, sent } = await telemetryFor($)
+	const word = waitingWord(await sessionState($), isPlanOpen)
+	const last = sent.waiting
+	if (last !== undefined && last.word === word && (word === null || now - last.at < WAIT_REPEAT_MS)) return
+	const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, { waiting_for: word })
+	if (res.ok) sent.waiting = { word, at: now }
 }
 
 async function leaveStopNote($: EngineInterface): Promise<void> {
@@ -1211,9 +1242,12 @@ export const register: Register = on => {
 				tracked = { ...record, asks, ran: false }
 				inflight.set(toolUseId, tracked)
 			}
+			const isPlan = tool === 'ExitPlanMode' && agentId === undefined
+			if (isPlan) isPlanOpen = true
 			try {
 				ran = await next(call)
 			} finally {
+				if (isPlan) isPlanOpen = false
 				if (toolUseId !== undefined && tracked !== undefined) {
 					inflight.delete(toolUseId)
 					// Allowed calls were reported at tool.run; this one never got there.
