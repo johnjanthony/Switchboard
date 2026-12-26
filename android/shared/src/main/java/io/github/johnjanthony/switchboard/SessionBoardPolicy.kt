@@ -57,6 +57,17 @@ fun sessionMark(rec: RegistrySession): String? {
 }
 
 /**
+ * The detail sheet's State line. The mark goes before a handoff: one stuck on a dialog is when
+ * John is needed at the terminal.
+ */
+fun sessionStateText(rec: RegistrySession, stopping: Boolean): String {
+	if (stopping) return "Stopping..."
+	val mark = sessionMark(rec)
+	if (mark == null && SessionHandoffPolicy.isHandingOff(rec)) return "Handing off..."
+	return (mark ?: rec.state) + (rec.stateDetail?.let { " · $it" } ?: "")
+}
+
+/**
  * True when the session carries a mark (it waits on John whatever the ack), or
  * when the session is idle and its last event is unacknowledged: either there is no ack yet, or
  * the last event happened strictly after the most recent ack. Both timestamps are compared as

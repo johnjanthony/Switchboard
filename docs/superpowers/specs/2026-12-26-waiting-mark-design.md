@@ -27,6 +27,7 @@ Reading it every 2 s means a dialog that closes at once rarely shows.
 
 - Telemetry field `waiting_for`: a string of 1 to 60 characters, or null. A word the server does not know is kept, since the engine may add some.
 - Session record: `waiting_for` and `waiting_since` (set when the word changes, cleared with it). Both end with the session, a new life and a lost session, and move to no successor. They are published like the other fields, and kept across a restart: the mod reports every change until it is accepted.
+- A report that carries `waiting_for` alone leaves `last_event_at` as it was: a wait that ends must not make an idle session John has acknowledged need attention again, or move it up the lists.
 - `/stats` `needs_you` gains the reason `waiting`, with `waiting_for` beside it and the age from `waiting_since`. An open question or a held approval of the same session goes first.
 
 ## Surfaces

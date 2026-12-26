@@ -92,7 +92,7 @@ plugin/                The Claude Code plugin: the marketplace's ./plugin source
     turn-end.ts          Pure: away-mode turn-end decision + redirect text
     connection.ts        Pure: how the session's MCP connection to switchboard stands, and the notice when it stays away
     ask.ts               Pure: AskUserQuestion phone wording, terminal-sentinel check, the refusal when the server stops answering
-    telemetry.ts         Pure: measurement report, effort level, latest title in a transcript, Claude config dir
+    telemetry.ts         Pure: measurement report, effort level, latest title in a transcript, Claude config dir, the word for a wait at the terminal
     handoff.ts           Pure: the accepted hand_off call, the fresh session's first prompt, the failure notice
     stop.ts              Pure: what a stop tells the agent, and the engine's words about the tasks it ends
     control.ts           Pure: the phone's model/effort pick (request parsing, what a turn's end says about it, the failure notice)

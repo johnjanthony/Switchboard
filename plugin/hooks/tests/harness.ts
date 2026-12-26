@@ -119,6 +119,8 @@ export type World = {
 	// The status the server answers a telemetry post with, and a gate as seenGate.
 	telemetryStatus: number
 	telemetryGate: Promise<void> | null
+	// The telemetry route alone accepts the connection and never answers.
+	hangTelemetry: boolean
 	// What $.session.info() says the session is doing (undefined: it says nothing), and an error in its place.
 	state: SessionState | undefined
 	infoError: string | null
@@ -211,6 +213,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		onModelRead: null,
 		telemetryStatus: 200,
 		telemetryGate: null,
+		hangTelemetry: false,
 		requests: [],
 		state: { status: 'idle' },
 		infoError: null,
@@ -351,6 +354,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 			return w.notifyAfterMs === 0 ? answer : w.clock.sleep(w.notifyAfterMs).then(() => answer)
 		}
 		if (e.url.endsWith('/telemetry')) {
+			if (w.hangTelemetry) return hang()
 			const answer = { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
 			return w.telemetryGate === null ? answer : w.telemetryGate.then(() => answer)
 		}

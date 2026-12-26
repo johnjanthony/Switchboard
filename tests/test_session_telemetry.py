@@ -338,3 +338,38 @@ def test_a_wait_survives_a_restart():
 	after.hydrate_record(stored)
 	assert _waiting(after) == ("plan approval", "2026-10-10T12:00:00+00:00")
 	assert writes == []
+
+
+def test_a_report_of_only_a_wait_leaves_last_event_at():
+	reg, clock = _clocked()
+	started = reg.record_session_start("s1", cwd="C:/Work/X").last_event_at
+	writes = []
+	reg.set_mirror(lambda sid, payload: writes.append((payload["waiting_for"], payload["last_event_at"])))
+	for minute, word in enumerate(["dialog open", "dialog open", None], start=1):
+		clock["now"] = f"2026-10-10T12:0{minute}:00+00:00"
+		reg.apply_telemetry("s1", {"waiting_for": word})
+		assert reg.get("s1").last_event_at == started
+	assert writes == [("dialog open", started), (None, started)]
+
+
+def test_a_report_of_a_wait_and_another_field_moves_last_event_at():
+	reg, clock = _clocked()
+	reg.record_session_start("s1", cwd="C:/Work/X")
+	clock["now"] = "2026-10-10T12:01:00+00:00"
+	reg.apply_telemetry("s1", {"waiting_for": "dialog open", "model": "m"})
+	assert reg.get("s1").last_event_at == "2026-10-10T12:01:00+00:00"
+
+
+def test_a_record_created_by_a_wait_has_a_last_event_at():
+	reg, _ = _clocked()
+	rec = reg.apply_telemetry("s1", {"waiting_for": None})
+	assert rec.last_event_at == "2026-10-10T12:00:00+00:00"
+
+
+def test_a_report_of_only_a_wait_is_proof_of_life():
+	mono = {"now": 100.0}
+	reg = SessionRegistry(now=lambda: "2026-10-10T12:00:00+00:00", mono=lambda: mono["now"])
+	reg.record_session_start("s1", cwd="C:/Work/X")
+	mono["now"] = 200.0
+	reg.apply_telemetry("s1", {"waiting_for": None})
+	assert reg.last_life("s1") == 200.0

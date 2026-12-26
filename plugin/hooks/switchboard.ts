@@ -494,9 +494,9 @@ async function tick($: EngineInterface): Promise<void> {
 		await absorb($, answer)
 		await reportControl($)
 		await reportAgents($)
-		await reportWaiting($, now)
 		await deliverIfIdle($)
 		await watchConnection($, answer, now)
+		await reportWaiting($, now)
 	} catch (error) {
 		failures += 1
 		resumeAt = now + backoffMs(failures)
@@ -618,15 +618,24 @@ async function sessionState($: EngineInterface): Promise<SessionState | undefine
 	return state
 }
 
-// From the poller. Read at each poll, with no hook on the state's changes, so a
-// dialog that closes at once rarely shows.
+// From the poller, last: a post that times out must hold up neither the delivery of
+// phone messages nor the next poll. Read at each poll, with no hook on the state's
+// changes, so a dialog that closes at once rarely shows.
 async function reportWaiting($: EngineInterface, now: number): Promise<void> {
 	const { sessionId, sent } = await telemetryFor($)
 	const word = waitingWord(await sessionState($), isPlanOpen)
 	const last = sent.waiting
 	if (last !== undefined && last.word === word && (word === null || now - last.at < WAIT_REPEAT_MS)) return
-	const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, { waiting_for: word })
-	if (res.ok) sent.waiting = { word, at: now }
+	try {
+		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, { waiting_for: word })
+		if (res.ok) {
+			sent.waiting = { word, at: now }
+			telemetryFailing = false
+		}
+	} catch (error) {
+		if (!telemetryFailing) $.ui.log(`switchboard: telemetry post failed: ${String(error)}`, { to: 'debug' })
+		telemetryFailing = true
+	}
 }
 
 async function leaveStopNote($: EngineInterface): Promise<void> {

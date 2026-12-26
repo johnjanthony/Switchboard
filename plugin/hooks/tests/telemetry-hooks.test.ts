@@ -2,7 +2,7 @@ import type { Engine } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
 import type { World } from './harness'
-import { postsTo, runCommand, startSession, step, world } from './harness'
+import { inboxPolls, postsTo, runCommand, startSession, step, world } from './harness'
 
 const HOME = { HOME: 'C:/Users/J' }
 const PATH = 'C:/Users/J/.claude/projects/C--Work-X/S1.jsonl'
@@ -456,4 +456,20 @@ test('a failed read of the state is reported as no wait, and says why', async ($
 	expect(waits(w)).toEqual(['input needed', null])
 	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes('no state here'))).toHaveLength(1)
 	expect(w.logs.some(l => l.text.includes('inbox poll failed'))).toBe(false)
+})
+
+test('a telemetry route that hangs holds up neither a phone message nor the polls', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await w.clock.advance(2000)
+	w.hangTelemetry = true
+	w.state = INPUT
+	w.inbox.push({ notices: ['from the phone'] })
+	const before = inboxPolls(w).length
+	// The poll that finds the message delivers it, before its own post has timed out.
+	await w.clock.advance(2000)
+	expect(w.prompts.map(p => p.text)).toEqual(['from the phone'])
+	await w.clock.advance(8000)
+	expect(inboxPolls(w).length - before).toBe(5)
+	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes('telemetry post failed'))).toHaveLength(1)
 })

@@ -140,7 +140,7 @@ fun RegistrySessionRow(
 				)
 			}
 		}
-		Column(horizontalAlignment = Alignment.End) {
+		Column(modifier = Modifier.padding(start = 8.dp), horizontalAlignment = Alignment.End) {
 			val mark = sessionMark(rec)
 			Text(
 				text = mark ?: rec.state,

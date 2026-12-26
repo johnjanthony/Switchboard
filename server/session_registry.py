@@ -376,11 +376,13 @@ class SessionRegistry:
 		session's mod. Keys absent from the report are unchanged. context_pct
 		keeps the 0-1 scale every consumer reads: tokens over window. An ended
 		record is left alone, since its session end is authoritative (REV-114).
-		A report is proof of life, so it bumps last_event_at, but it never
-		changes state: a lost session revives on its next inbox poll. Only a
-		report that created the record or changed a field is mirrored: the
-		rate limits go to the quota store, so a rate-limits-only report would
-		otherwise rewrite sessions/<sid> for last_event_at alone."""
+		A report is proof of life, but it never changes state: a lost session
+		revives on its next inbox poll. It bumps last_event_at unless it carries
+		the wait alone: a dialog John opened and closed is no event of the
+		session, and would flag an idle one he has acknowledged. Only a report
+		that created the record or changed a field is mirrored: the rate limits
+		go to the quota store, so a rate-limits-only report would otherwise
+		rewrite sessions/<sid> for last_event_at alone."""
 		self._life[cli_session_id] = self._mono()
 		existing = self._records.get(cli_session_id)
 		if existing is not None and existing.state == "ended":
@@ -417,7 +419,8 @@ class SessionRegistry:
 		if "waiting_for" in report:
 			self._set_waiting(rec, report["waiting_for"])
 		changed = before is None or rec.to_payload() != before
-		rec.last_event_at = self._now()
+		if set(report) != {"waiting_for"}:
+			rec.last_event_at = self._now()
 		if changed:
 			self._fire_mirror(rec)
 		return rec

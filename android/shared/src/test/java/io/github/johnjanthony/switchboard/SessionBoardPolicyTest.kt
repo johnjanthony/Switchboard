@@ -188,6 +188,32 @@ class SessionBoardPolicyTest {
 		}
 	}
 
+	// --- sessionStateText: the detail sheet's State line ---
+
+	private val handingOff = rec(state = "active").copy(handoffRequestedAt = "2026-07-07T12:00:00+00:00", stateDetail = "Bash")
+
+	@Test
+	fun `the state line shows the mark while a handoff is under way`() {
+		val r = handingOff.copy(waitingFor = "permission prompt")
+		assertEquals("needs permission · Bash", sessionStateText(r, stopping = false))
+	}
+
+	@Test
+	fun `the state line says a handoff is under way when there is no mark`() {
+		assertEquals("Handing off...", sessionStateText(handingOff, stopping = false))
+	}
+
+	@Test
+	fun `a stop goes before the mark on the state line`() {
+		assertEquals("Stopping...", sessionStateText(handingOff.copy(waitingFor = "dialog open"), stopping = true))
+	}
+
+	@Test
+	fun `the state line is the state and its detail otherwise`() {
+		assertEquals("idle", sessionStateText(rec(), stopping = false))
+		assertEquals("active · Bash", sessionStateText(rec(state = "active").copy(stateDetail = "Bash"), stopping = false))
+	}
+
 	@Test
 	fun `a waiting session needs attention whatever the ack`() {
 		for (state in listOf("active", "idle", "awaiting_agent")) {
