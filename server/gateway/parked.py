@@ -18,13 +18,17 @@ from __future__ import annotations
 from server.logging_jsonl import JsonlLogger
 
 
+def answered_notice(question: str | None, answer: str) -> str:
+	return f"John answered your earlier question '{question or '(question unavailable)'}': {answer}"
+
+
 async def finish_parked_resolve(
 	registry, backend, session_registry, logger: JsonlLogger, record, answer_text: str,
 ) -> None:
 	# Before the first await: the record is already gone from the registry, so a
 	# held question's next request would otherwise find neither it nor the answer
 	# and ask John again.
-	answer_notice = f"John answered your earlier question '{record.question or '(question unavailable)'}': {answer_text}"
+	answer_notice = answered_notice(record.question, answer_text)
 	if session_registry is not None:
 		for notice in [*record.notices, answer_notice]:
 			session_registry.queue_notice(record.cli_session_id, notice)

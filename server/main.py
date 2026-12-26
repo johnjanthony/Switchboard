@@ -259,10 +259,11 @@ def _build_questions_route(held_questions: HeldQuestions, stop: ServiceStop):
 			return JSONResponse({}, status_code=400)
 		if stop.requested:
 			return JSONResponse({}, status_code=503)
-		reply = held_questions.wait_for(
-			request.path_params["sid"], question_id, question=question, suggestions=suggestions, cwd=cwd,
-		)
-		if await _await_hold(request, reply, stop) != "outcome" or reply.result() == PARKED_REPLY:
+		session_id = request.path_params["sid"]
+		reply = held_questions.wait_for(session_id, question_id, question=question, suggestions=suggestions, cwd=cwd)
+		with held_questions.waiting(session_id, question_id):
+			how = await _await_hold(request, reply, stop)
+		if how != "outcome" or reply.result() == PARKED_REPLY:
 			return JSONResponse({}, status_code=503)
 		return JSONResponse({"reply": reply.result()})
 	return questions

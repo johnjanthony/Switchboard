@@ -5,6 +5,7 @@ handlers and the path a phone answer takes."""
 import asyncio
 import json
 from datetime import datetime, timedelta, timezone
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -108,11 +109,16 @@ class _Service:
 		return self.registry.find_by_request_id(conv_id, held_request_id(sid, question_id))
 
 	async def open(self, question_id="toolu_1-0", *, sid="s1", conv_id="conv-1"):
-		"""Waits until the question is on the phone, its pending_questions record included."""
+		"""Waits until the question is on the phone, its pending_questions record
+		included, and its ask awaits the answer: until then ask_human still writes
+		its log lines, and a cancel there withdraws the card even on a stop."""
 		request_id = held_request_id(sid, question_id)
-		await _until(lambda: self.registry.live_blocking_pending(conv_id, sid) is not None
-			and self.record(question_id, sid=sid, conv_id=conv_id) is not None
-			and any(r["request_id"] == request_id for r in self.backend.pending_question_records))
+
+		def awaited() -> bool:
+			record = self.record(question_id, sid=sid, conv_id=conv_id)
+			return record is not None and record.future is not None and bool(record.future._callbacks)
+
+		await _until(lambda: awaited() and any(r["request_id"] == request_id for r in self.backend.pending_question_records))
 
 	async def answer(self, text, question_id="toolu_1-0", *, sid="s1", conv_id="conv-1") -> bool:
 		return await resolve_open_question(
@@ -196,6 +202,139 @@ async def test_a_reply_that_was_lost_on_the_way_is_given_again_for_fifteen_minut
 	await _until(lambda: len(service.backend.sent_questions) == 2)
 	await service.answer("No")
 	assert await _answered(asked_anew) == (200, {"reply": "No"})
+
+
+_NOTICE = "John answered your earlier question 'Ship it?': Yes"
+
+
+async def _open_with_nobody_waiting(service) -> None:
+	gone = asyncio.Event()
+	dropped = service.ask(gone=gone)
+	await service.open()
+	gone.set()
+	await asyncio.wait_for(dropped, 3)
+
+
+async def _ended(service) -> None:
+	request_id = held_request_id("s1", "toolu_1-0")
+	await _until(lambda: service.held.has_reply(request_id))
+
+
+@pytest.mark.asyncio
+async def test_an_answer_nobody_waits_for_is_queued_as_a_notice_until_a_request_collects_it(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await service.answer("Yes")
+	await _ended(service)
+	assert service.sessions.get("s1").pending_notices == [_NOTICE]
+	assert await _answered(service.ask()) == (200, {"reply": "Yes"})
+	assert service.sessions.get("s1").pending_notices == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_after_the_stop_released_its_request_is_queued_as_a_notice(tmp_path):
+	service = _Service(tmp_path)
+	request = service.ask()
+	await service.open()
+	service.stop.raise_()
+	assert await _answered(request) == (503, {})
+	await service.answer("Yes")
+	await _ended(service)
+	assert service.sessions.pop_notices("s1") == [_NOTICE]
+
+
+@pytest.mark.asyncio
+async def test_a_request_whose_hold_failed_no_longer_counts_as_waiting(tmp_path):
+	service = _Service(tmp_path)
+	request = service.ask()
+	await service.open()
+	request.cancel()
+	with pytest.raises(asyncio.CancelledError):
+		await request
+	await service.answer("Yes")
+	await _ended(service)
+	assert service.sessions.pop_notices("s1") == [_NOTICE]
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_waiting_requests_collect_queues_no_notice(tmp_path):
+	service = _Service(tmp_path)
+	first = service.ask()
+	await service.open()
+	second = service.ask()
+	await asyncio.sleep(0.02)
+	await service.answer("Yes")
+	assert await _answered(first) == (200, {"reply": "Yes"})
+	assert await _answered(second) == (200, {"reply": "Yes"})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_collected_by_the_request_after_a_dropped_one_queues_no_notice(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	second = service.ask()
+	await asyncio.sleep(0.02)
+	await service.answer("Yes")
+	assert await _answered(second) == (200, {"reply": "Yes"})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_an_old_request_dropping_while_its_replacement_waits_queues_no_notice(tmp_path):
+	service = _Service(tmp_path)
+	gone = asyncio.Event()
+	first = service.ask(gone=gone)
+	await service.open()
+	second = service.ask()
+	await asyncio.sleep(0.02)
+	gone.set()
+	await asyncio.wait_for(first, 3)
+	await service.answer("Yes")
+	assert await _answered(second) == (200, {"reply": "Yes"})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_ends_without_an_answer_queues_no_notice(tmp_path):
+	from server.gateway.pending_lifecycle import terminate_pending
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await terminate_pending(
+		service.registry, service.backend, service.logger, service.record(), resolve_text="__CONVERSATION_ENDED__",
+	)
+	await _ended(service)
+	assert await _answered(service.ask()) == (200, {"reply": '{"status": "conversation_ended", "cause": "ended"}'})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_an_error_nobody_waits_for_queues_no_notice(tmp_path):
+	service = _Service(tmp_path, away=False)
+	service.held.wait_for("s1", "toolu_1-0", question="Ship it?", suggestions=None, cwd="")
+	await _ended(service)
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawal_with_nobody_waiting_queues_no_notice(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	assert await service.withdraw() == (200, {"withdrawn": True})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_after_a_handoff_the_notice_goes_to_the_session_that_took_over(tmp_path):
+	from server.handoff import succeed
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	service.sessions.record_session_start("s3", cwd="C:/Work/X")
+	assert await succeed(service.registry, service.sessions, AsyncMock(), service.logger, old="s1", new="s3") is not None
+	await service.answer("Yes")
+	await _ended(service)
+	assert service.sessions.pop_notices("s3") == [_NOTICE]
+	assert service.sessions.pop_notices("s1") == []
 
 
 @pytest.mark.asyncio

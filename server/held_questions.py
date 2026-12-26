@@ -5,18 +5,22 @@ request that asked it: whichever request with the same id is waiting when John
 answers gets the reply. The question's Firebase request id is derived from the
 session and the mod's own id for it, so after a service restart, which leaves
 the question parked, the mod's next request finds it again instead of posting a
-second card.
+second card. An answer that comes while no request waits, since the mod may have
+given up, reaches the session as a notice too.
 """
 
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 import time
 from dataclasses import dataclass
 
+from server.gateway.parked import answered_notice
 from server.gateway.pending_lifecycle import terminate_pending
+from server.registry import PendingRequest
 
 HELD_PREFIX = "q-"
 # How long the reply to a finished question waits for a request that lost it on
@@ -37,6 +41,10 @@ def held_request_id(cli_session_id: str, question_id: str) -> str:
 class _Open:
 	task: asyncio.Task  # the reference that keeps the running ask alive
 	outcome: asyncio.Future  # its reply; every waiting request shares it
+	cli_session_id: str
+	question: str
+	waiting: int = 0  # the requests that would collect the reply now
+	record: PendingRequest | None = None  # as the last request left it; a handoff gives it to another session
 
 
 @dataclass
@@ -71,6 +79,22 @@ class HeldQuestions:
 			held = self._start(request_id, cli_session_id, question, suggestions, cwd)
 		return held.outcome
 
+	@contextlib.contextmanager
+	def waiting(self, cli_session_id: str, question_id: str):
+		"""Entered by a request right after wait_for, for as long as it can still
+		hand the reply on."""
+		request_id = held_request_id(cli_session_id, question_id)
+		held = self._open.get(request_id)
+		if held is None:
+			yield
+			return
+		held.waiting += 1
+		try:
+			yield
+		finally:
+			held.waiting -= 1
+			held.record = self._record(request_id, cli_session_id) or held.record
+
 	def has_reply(self, request_id: str) -> bool:
 		self._prune()
 		return request_id in self._kept
@@ -86,10 +110,10 @@ class HeldQuestions:
 			ended = held.task.cancel()
 			await asyncio.wait({held.outcome})
 		# Parked, or left open by the ask because the service is stopping.
-		for record in self._registry.all_pending():
-			if record.request_id == request_id and record.cli_session_id == cli_session_id and not record.background:
-				if await terminate_pending(self._registry, self._backend, self._logger, record, remember_resolved=True):
-					ended = True
+		record = self._record(request_id, cli_session_id)
+		if record is not None:
+			if await terminate_pending(self._registry, self._backend, self._logger, record, remember_resolved=True):
+				ended = True
 		return ended
 
 	def note_answer(self, record, text: str, notice: str) -> None:
@@ -109,11 +133,17 @@ class HeldQuestions:
 		if tasks:
 			await asyncio.wait(tasks, timeout=timeout)
 
+	def _record(self, request_id: str, cli_session_id: str) -> PendingRequest | None:
+		for record in self._registry.all_pending():
+			if record.request_id == request_id and record.cli_session_id == cli_session_id and not record.background:
+				return record
+		return None
+
 	def _start(self, request_id: str, cli_session_id: str, question: str, suggestions, cwd: str) -> _Open:
 		task = asyncio.create_task(
 			self._run(question, suggestions, request_id, cli_session_id, cwd), name=f"held_question:{request_id}",
 		)
-		held = _Open(task, asyncio.get_running_loop().create_future())
+		held = _Open(task, asyncio.get_running_loop().create_future(), cli_session_id, question)
 		self._open[request_id] = held
 		# A callback, since a task cancelled before its first step runs none of its own code.
 		task.add_done_callback(lambda done: self._ended(request_id, held))
@@ -133,7 +163,12 @@ class HeldQuestions:
 		del self._open[request_id]
 		reply = WITHDRAWN_REPLY if held.task.cancelled() else held.task.result()
 		if reply != PARKED_REPLY:
-			self._keep(request_id, reply)
+			session_id, notice = None, None
+			if held.waiting == 0 and not reply.startswith(('{"status":', "ERROR:")):
+				session_id = held.record.cli_session_id if held.record is not None else held.cli_session_id
+				notice = answered_notice(held.question, reply)
+				self._session_registry.queue_notice(session_id, notice)
+			self._keep(request_id, reply, session_id, notice)
 		held.outcome.set_result(reply)
 
 	def _keep(self, request_id: str, reply: str, cli_session_id: str | None = None, notice: str | None = None) -> None:
