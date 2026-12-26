@@ -86,6 +86,21 @@ test('a list that changed is posted after the next main-loop turn, not after a s
 	expect(posted(w)[1]).toEqual({ commands: [{ name: 'cerebro:jira', description: 'Read Jira' }, ...SIMPLIFY.commands] })
 })
 
+test('with a list it takes, the server hears of the pick and the subagents again', async ($, on) => {
+	const w = world(on)
+	withCommands(w)
+	await startSession($, w)
+	const reports = () => postsTo(w, '/telemetry').map(s => Object.keys(s.body ?? {})[0]).filter(key => key === 'control' || key === 'background_agents')
+	await w.clock.advance(4000)
+	await w.clock.settle()
+	expect(reports()).toEqual(['control', 'background_agents'])
+	w.skills = ['simplify', 'cerebro:jira']
+	await turn($, w)
+	await w.clock.advance(4000)
+	await w.clock.settle()
+	expect(reports()).toEqual(['control', 'background_agents', 'control', 'background_agents'])
+})
+
 test('a refused post is retried after the next turn', async ($, on) => {
 	const w = world(on)
 	withCommands(w)

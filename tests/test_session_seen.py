@@ -1,4 +1,6 @@
 """SessionRegistry.record_seen and POST /sessions/{sid}/seen: a process that is now under this session id."""
+from datetime import datetime
+
 import pytest
 from starlette.applications import Starlette
 from starlette.testclient import TestClient
@@ -52,7 +54,7 @@ def _end(reg):
 
 def test_an_unknown_session_gets_a_record_with_its_folder_and_surface():
 	reg, _ = _reg()
-	rec = reg.record_seen("s", cwd="/home/john/work/x", interactive=True, resumed=False)
+	rec = reg.record_seen("s", cwd="/home/john/work/x", interactive=True)
 	assert (rec.cwd, rec.surface, rec.interactive, rec.state) == ("/home/john/work/x", "wsl", True, "idle")
 	assert reg.last_life("s") == 100.0
 	assert reg.has_polled("s") is False
@@ -63,7 +65,7 @@ def test_a_record_a_poll_just_made_gets_its_folder_and_interactive():
 	mirrored = []
 	reg.note_poll("s")
 	reg.set_mirror(lambda sid, payload: mirrored.append(payload))
-	reg.record_seen("s", cwd="/home/john/work/x", interactive=True, resumed=True)
+	reg.record_seen("s", cwd="/home/john/work/x", interactive=True)
 	rec = reg.get("s")
 	assert (rec.cwd, rec.surface, rec.interactive) == ("/home/john/work/x", "wsl", True)
 	assert [p["cwd"] for p in mirrored] == ["/home/john/work/x"]
@@ -74,7 +76,7 @@ def test_a_known_folder_and_surface_are_kept_and_an_unknown_interactive_changes_
 	reg, clock = _reg()
 	reg.record_session_start("s", cwd="C:/Work/X", interactive=True)
 	clock["t"], clock["now"] = 250.0, LATER
-	rec = reg.record_seen("s", cwd="/elsewhere", interactive=None, resumed=False)
+	rec = reg.record_seen("s", cwd="/elsewhere", interactive=None)
 	assert (rec.cwd, rec.surface, rec.interactive) == ("C:/Work/X", "windows", True)
 	assert rec.last_event_at == LATER
 	assert reg.last_life("s") == 250.0
@@ -86,9 +88,10 @@ def test_a_session_that_is_not_ended_keeps_its_turn_and_what_its_mod_reported(re
 	_busy_session(reg)
 	before = _kept(reg.get("s"))
 	clock["now"] = LATER
-	rec = reg.record_seen("s", cwd="C:/Work/X", interactive=True, resumed=resumed)
-	assert _kept(rec) == before
-	assert rec.state == "active"
+	body = {"cwd": "C:/Work/X", "interactive": True, "resumed": resumed}
+	assert _app(reg).post("/sessions/s/seen", json=body).status_code == 200
+	assert _kept(reg.get("s")) == before
+	assert reg.get("s").state == "active"
 
 
 def test_a_reload_start_keeps_the_turn_and_what_the_mod_reported():
@@ -142,14 +145,13 @@ def test_a_lost_session_comes_back_and_its_old_poll_stamp_does_not_lose_it_again
 	reg.note_poll("s")
 	clock["t"] = 500.0
 	sweep = dict(lost_after_seconds=900, poll_lost_after_seconds=90, retention_seconds=10**12)
-	from datetime import datetime
 	now_ts = datetime.fromisoformat(LATER).timestamp()
 	reg.sweep(now_ts=now_ts, **sweep)
 	assert reg.get("s").state == "lost"
 	clock["now"] = LATER
 	mirrored = []
 	reg.set_mirror(lambda sid, payload: mirrored.append(payload))
-	rec = reg.record_seen("s", cwd="C:/Work/X", interactive=None, resumed=True)
+	rec = reg.record_seen("s", cwd="C:/Work/X", interactive=None)
 	assert (rec.state, rec.end_reason, rec.last_transition_source) == ("idle", None, "seen")
 	assert [p["state"] for p in mirrored] == ["idle"]
 	reg.sweep(now_ts=now_ts, **sweep)
@@ -173,6 +175,7 @@ async def test_a_reload_start_revives_as_a_reload():
 	log = _Log()
 	body = {"session_id": sid, "cwd": "C:/X", "reload": True}
 	assert _app(sessions, registry, backend, log).post("/session_start", json=body).status_code == 200
+	_assert_revived(registry, conv_id, sid)
 	assert log.infos[-1].endswith("trigger=reload")
 
 

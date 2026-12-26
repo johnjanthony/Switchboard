@@ -442,15 +442,16 @@ async def _sign_of_life(
 	session_registry, registry, backend, logger, session_id: str, *,
 	cwd: str, interactive: bool | None, resumed: bool, trigger: str,
 ) -> None:
-	"""A running process shows it is under this id: the same life, unless it resumed an ended session."""
+	"""A running process shows it is under this id: the same life, unless it resumed
+	an ended session. The person has opened that one again, which starts a new life."""
 	rec = session_registry.get(session_id)
-	new_life = resumed and rec is not None and rec.state == "ended"
-	session_registry.record_seen(session_id, cwd=cwd, interactive=interactive, resumed=resumed)
-	if registry is None:
+	if resumed and rec is not None and rec.state == "ended":
+		session_registry.record_session_start(session_id, cwd=cwd, start_source="resume", interactive=interactive)
+		if registry is not None:
+			await _close_last_life(registry, backend, logger, session_id)
 		return
-	if new_life:
-		await _close_last_life(registry, backend, logger, session_id)
-	else:
+	session_registry.record_seen(session_id, cwd=cwd, interactive=interactive)
+	if registry is not None:
 		await revive_member(registry, session_registry, backend, logger, session_id, trigger=trigger)
 
 

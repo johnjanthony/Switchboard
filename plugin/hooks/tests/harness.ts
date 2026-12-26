@@ -1,4 +1,4 @@
-import type { On, SessionUsage } from 'claude-code'
+import type { On, SessionLoadInput, SessionLoadResult, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
@@ -21,6 +21,8 @@ export type ServerState = 'connected' | 'pending' | 'failed' | 'needs-auth' | 'd
 export type World = {
 	clock: ReturnType<typeof mock.clock>
 	sessionId: string
+	// Set to make $.session.id() fail.
+	sessionIdError: string | null
 	// What $.session.cwd() answers: a WSL session's is a POSIX path.
 	cwd: string
 	surfaces: Array<'terminal' | 'desktop' | 'mobile' | 'vscode'>
@@ -44,9 +46,16 @@ export type World = {
 	// The subagents $.agent.list() names. A subagent's turn.start and turn.complete, and
 	// a TaskStop that works, keep it as the engine does.
 	agents: Array<{ id: string; status: 'running' | 'idle' | 'completed' | 'killed' }>
-	// Commands the mod ran itself; a clear goes on under the next session id unless refused.
+	// Commands the mod ran itself. A clear raises session.load, as the engine's does.
 	commandsRun: string[]
-	clearRefused: boolean
+	// Raises session.load over the mod, set by startSession.
+	load: ((e: SessionLoadInput) => Promise<SessionLoadResult>) | null
+	// Set to refuse every swap, a clear's included: the session id stays.
+	loadRefused: boolean
+	// The status the server answers a /seen with. A test holding that answer back sets
+	// seenGate and resolves it to let it come.
+	seenStatus: number
+	seenGate: Promise<void> | null
 	// Runs while a clear is under way, before the session id changes.
 	onClear: (() => Promise<void>) | null
 	// The status and the reply the server answers a notice with.
@@ -107,8 +116,9 @@ export type World = {
 	model: string
 	// Runs inside the next $.session.model() call, before it answers.
 	onModelRead: (() => Promise<void>) | null
-	// The status the server answers a telemetry post with.
+	// The status the server answers a telemetry post with, and a gate as seenGate.
 	telemetryStatus: number
+	telemetryGate: Promise<void> | null
 	// The model and effort of each request that reached the engine.
 	requests: Array<{ model: string; effort: string | number | undefined; agentId?: string }>
 }
@@ -128,10 +138,14 @@ function usage(skills: string[] | null): SessionUsage {
 	return { startedAt: 0, context: { window: 1, breakdown: { ...breakdown, ...listing } }, rateLimits: [] }
 }
 
+// What the engine's session.load answers here.
+export const LOADED = { skip: 'as the kit has it' } as const
+
 export function world(on: On, env: Record<string, string> = {}): World {
 	const w: World = {
 		clock: mock.clock(on),
 		sessionId: 'S1',
+		sessionIdError: null,
 		cwd: 'C:/Work/X',
 		surfaces: [],
 		draft: '',
@@ -149,7 +163,10 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		taskStopErrors: [],
 		agents: [],
 		commandsRun: [],
-		clearRefused: false,
+		load: null,
+		loadRefused: false,
+		seenStatus: 200,
+		seenGate: null,
 		onClear: null,
 		notifyStatus: 200,
 		notifyReply: 'ok',
@@ -188,11 +205,13 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		model: 'claude-opus-5-6',
 		onModelRead: null,
 		telemetryStatus: 200,
+		telemetryGate: null,
 		requests: [],
 	}
 	mock.env(on, env)
 	on('session.id', () => {
 		w.sessionIdReads += 1
+		if (w.sessionIdError !== null) return { deny: w.sessionIdError }
 		return { value: w.sessionId }
 	})
 	on('session.cwd', () => ({ value: w.cwd }))
@@ -200,6 +219,13 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.attach', (_$, e) => ({ clientId: e.clientId }))
 	on('session.start', (_$, e) => ({ cwd: e.cwd }))
 	on('session.end', (_$, e) => ({ sessionId: e.sessionId }))
+	// The kit takes `{ id }` from the engine alone, so this answers every swap with a
+	// skip, and only the session id tells one that went through. Nor can a test reach
+	// $.state, which the engine empties here.
+	on('session.load', (_$, e) => {
+		if (!w.loadRefused) w.sessionId = e.id ?? `S${Number(w.sessionId.slice(1)) + 1}`
+		return LOADED
+	})
 	on('command.list', () => ({ value: w.commands.map(c => ({ ...c, source: 'plugin' as const })) }))
 	on('command.describe', (_$, e) => ({ description: e.description, argumentHint: e.argumentHint, isHidden: e.isHidden }))
 	on('ui.invalidate', (_$, e) => {
@@ -311,7 +337,14 @@ export function world(on: On, env: Record<string, string> = {}): World {
 			const answer = { value: { status: w.notifyStatus, ok: w.notifyStatus === 200, headers: {}, text } }
 			return w.notifyAfterMs === 0 ? answer : w.clock.sleep(w.notifyAfterMs).then(() => answer)
 		}
-		if (e.url.endsWith('/telemetry')) return { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
+		if (e.url.endsWith('/telemetry')) {
+			const answer = { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
+			return w.telemetryGate === null ? answer : w.telemetryGate.then(() => answer)
+		}
+		if (e.url.endsWith('/seen')) {
+			const answer = { value: { status: w.seenStatus, ok: w.seenStatus === 200, headers: {}, text: '{}' } }
+			return w.seenGate === null ? answer : w.seenGate.then(() => answer)
+		}
 		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
@@ -323,7 +356,10 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('command.run', async (_$, e) => {
 		w.commandsRun.push(e.command)
 		if (e.command === 'clear') await w.onClear?.()
-		if (e.command === 'clear' && !w.clearRefused) w.sessionId = `S${Number(w.sessionId.slice(1)) + 1}`
+		if (e.command === 'clear') {
+			if (w.load === null) throw new Error('a clear needs a session begun with startSession')
+			await w.load({ messages: [] })
+		}
 		return { text: `ran ${e.command}` }
 	})
 	on('turn.step', async function* (_$, e) {
@@ -409,6 +445,7 @@ export function setLink(w: World, state: ServerState): void {
 
 // An interactive session, idle, with its poller started.
 export async function startSession($: Engine, w: World): Promise<void> {
+	w.load = e => $.session.load(e)
 	await $.session.start({ cwd: 'C:/Work/X', surface: 'terminal', isInteractive: true })
 	await w.clock.settle()
 }

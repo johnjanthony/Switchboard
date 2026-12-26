@@ -107,11 +107,23 @@ function postStatus($: EngineInterface, body: StatusBody): void {
 // server as they change. Kept per session id, so after a /clear (a new id with
 // no session.start) the new session reports afresh.
 
-type Telemetry = {
-	sessionId: string
+// What the server was last told, so that only a change goes again.
+type Sent = {
 	model?: string
 	effort?: string | null
-	title?: string
+	title?: Title
+	// The command list the server last accepted, as sent, and when.
+	commands?: { key: string; at: number }
+	// The server knows this session can take a phone pick, and which it is on.
+	controlReported?: boolean
+	// The number of running subagents the server last accepted.
+	agentsReported?: number
+	canClearReported?: boolean
+}
+
+type Telemetry = {
+	sessionId: string
+	sent: Sent
 	// No more reads after turns: a title was found, or the transcript could not be read.
 	titleDone: boolean
 	// A scan is reading the transcript now; a second plain scan would only repeat it.
@@ -120,15 +132,8 @@ type Telemetry = {
 	// measurement's rate limits come from a fresh API response.
 	freshLimits: boolean
 	transcript?: string
-	// The command list the server last accepted, as sent, and when.
-	commands?: { key: string; at: number }
 	// The effort the session itself asked for on its last main-loop request.
 	ownEffort?: string | null
-	// The server knows this session can take a phone pick, and which it is on.
-	controlReported?: boolean
-	// The number of running subagents the server last accepted.
-	agentsReported?: number
-	canClearReported?: boolean
 }
 
 let telemetry: Telemetry | undefined
@@ -137,10 +142,21 @@ let telemetryFailing = false
 async function telemetryFor($: EngineInterface): Promise<Telemetry> {
 	const sessionId = await $.session.id()
 	if (telemetry?.sessionId !== sessionId) {
-		telemetry = { sessionId, titleDone: false, titleScanning: false, freshLimits: false }
+		telemetry = { sessionId, sent: {}, titleDone: false, titleScanning: false, freshLimits: false }
 		void reportFingerprint($, sessionId)
 	}
 	return telemetry
+}
+
+// Tells the server again what it was told of this session. A report still under way
+// marks the record it began with, so it does not count as told here.
+function reportAfresh($: EngineInterface, sessionId: string): void {
+	const t = telemetry
+	if (t?.sessionId !== sessionId) return
+	const { model, effort, title } = t.sent
+	t.sent = { model, effort, title }
+	postTelemetry($, sessionId, { ...(model === undefined ? {} : { model, effort }), ...(title === undefined ? {} : { title }) })
+	void reportFingerprint($, sessionId)
 }
 
 // Fire-and-forget like the status posts, with no retry: the next measurement
@@ -173,8 +189,9 @@ async function readModFiles($: EngineInterface): Promise<ModFile[]> {
 	return files
 }
 
-// Once per session id (telemetryFor), so a /clear's new id reports too. The
-// server compares it with the repo's plugin/hooks and flags an older mod.
+// Once per session id (telemetryFor), so a /clear's new id reports too, and again
+// once the server knows of a swap (reportAfresh). The server compares it with the
+// repo's plugin/hooks and flags an older mod.
 async function reportFingerprint($: EngineInterface, sessionId: string): Promise<void> {
 	try {
 		const fingerprint = await modFingerprint(await readModFiles($))
@@ -185,9 +202,9 @@ async function reportFingerprint($: EngineInterface, sessionId: string): Promise
 }
 
 function noteModel($: EngineInterface, t: Telemetry, model: string, effort: string | null): void {
-	if (t.model === model && t.effort === effort) return
-	t.model = model
-	t.effort = effort
+	if (t.sent.model === model && t.sent.effort === effort) return
+	t.sent.model = model
+	t.sent.effort = effort
 	postTelemetry($, t.sessionId, { model, effort })
 }
 
@@ -231,9 +248,8 @@ async function refreshTitle($: EngineInterface, renamedTo = ''): Promise<void> {
 	if (title === undefined && renamed !== '') title = { name: renamed, source: 'custom-title' }
 	if (title === undefined) return
 	t.titleDone = true
-	const key = `${title.source}\n${title.name}`
-	if (t.title === key) return
-	t.title = key
+	if (t.sent.title?.source === title.source && t.sent.title.name === title.name) return
+	t.sent.title = title
 	postTelemetry($, t.sessionId, { title })
 }
 
@@ -248,7 +264,7 @@ let hintsAsked = false
 // empty list would wipe a good one.
 async function reportCommands($: EngineInterface): Promise<void> {
 	try {
-		const t = await telemetryFor($)
+		const { sessionId, sent } = await telemetryFor($)
 		const { context } = await $.session.usage({ breakdown: 'summary' })
 		const skills = context.breakdown?.skills
 		if (skills === undefined) return
@@ -260,16 +276,49 @@ async function reportCommands($: EngineInterface): Promise<void> {
 		const body = { commands: offeredCommands(listed, skills.skillFrontmatter.map(s => s.name), hints) }
 		const key = JSON.stringify(body)
 		const now = await $.clock.now()
-		if (t.commands?.key === key && now - t.commands.at < RESEND_MS) return
-		const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/commands`, body)
+		if (sent.commands?.key === key && now - sent.commands.at < RESEND_MS) return
+		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/commands`, body)
 		if (!res.ok) throw new Error(`answered ${res.status}`)
-		t.commands = { key, at: now }
+		sent.commands = { key, at: now }
 		// The server may have started the record afresh; tell it about the pick again too.
-		t.controlReported = false
-		t.agentsReported = undefined
+		sent.controlReported = false
+		sent.agentsReported = undefined
 	} catch (error) {
 		$.ui.log(`switchboard: could not report the slash commands: ${String(error)}`, { to: 'debug' })
 	}
+}
+
+// -- another session in this process ------------------------------------------------
+// A /clear, a /branch and a /resume put the process under another session id and raise
+// no session.start, so the server is told where the new session runs.
+
+// Whether this process is a terminal REPL. A module variable: a /clear resets $.state.
+let isRepl = false
+
+// After every session.load. A /rewind keeps the id, and so does a refused swap.
+async function followSwap($: EngineInterface, from: string, resumed: boolean): Promise<void> {
+	const to = await $.session.id()
+	if (to === from) return
+	await update($, startedId, () => to)
+	// The handoff reports its own clear (reportSuccessor). No swap waits for the server.
+	if (!isSwitching) void reportSeen($, to, resumed)
+}
+
+// The title and the commands follow, as at a session's start. So does all that was
+// reported meanwhile: until this answer the server may have had a resumed session as
+// ended, and it ignores what an ended one reports.
+async function reportSeen($: EngineInterface, sessionId: string, resumed: boolean): Promise<void> {
+	try {
+		const body = { cwd: await $.session.cwd(), interactive: isRepl, resumed }
+		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/seen`, body)
+		if (!res.ok) throw new Error(`answered ${res.status}`)
+	} catch (error) {
+		$.ui.log(`switchboard: could not report the new session: ${String(error)}`, { to: 'debug' })
+		return
+	}
+	reportAfresh($, sessionId)
+	void refreshTitle($)
+	void reportCommands($)
 }
 
 // -- the phone's model and effort pick ------------------------------------------
@@ -307,7 +356,7 @@ async function activePick($: EngineInterface, sessionId: string): Promise<Pick |
 async function dropPick($: EngineInterface, p: Pick): Promise<void> {
 	await replacePick($, p, cleared(p))
 	// Told by the next poll, which repeats it until the server answers.
-	;(await telemetryFor($)).controlReported = false
+	;(await telemetryFor($)).sent.controlReported = false
 	await showModel($, null)
 }
 
@@ -334,10 +383,10 @@ async function takeControl($: EngineInterface, request: ControlRequest): Promise
 
 // From the poller, since only a polling session can receive a pick.
 async function reportControl($: EngineInterface): Promise<void> {
-	const t = await telemetryFor($)
-	if (t.controlReported) return
-	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, controlReport(null, await pickFor($, t.sessionId)))
-	t.controlReported = res.ok
+	const { sessionId, sent } = await telemetryFor($)
+	if (sent.controlReported) return
+	const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, controlReport(null, await pickFor($, sessionId)))
+	sent.controlReported = res.ok
 }
 
 async function yieldToDesk($: EngineInterface): Promise<void> {
@@ -491,15 +540,15 @@ async function endTask($: EngineInterface, id: string): Promise<void> {
 
 // From the poller, since only a polling session can receive a stop.
 async function reportAgents($: EngineInterface): Promise<void> {
-	const t = await telemetryFor($)
+	const { sessionId, sent } = await telemetryFor($)
 	const count = (await workingAgents($)).length
 	const canHandOff = canClear
-	if (t.agentsReported === count && t.canClearReported === canHandOff) return
+	if (sent.agentsReported === count && sent.canClearReported === canHandOff) return
 	// What the phone may offer for this session: Stop, and Hand off.
-	const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { background_agents: count, can_hand_off: canHandOff })
+	const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, { background_agents: count, can_hand_off: canHandOff })
 	if (!res.ok) return
-	t.agentsReported = count
-	t.canClearReported = canHandOff
+	sent.agentsReported = count
+	sent.canClearReported = canHandOff
 }
 
 async function leaveStopNote($: EngineInterface): Promise<void> {
@@ -689,6 +738,7 @@ async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
 		isCleared = true
 		await update($, busy, () => true)
 		const isLinked = await reportSuccessor($, from, to)
+		if (!isLinked) void reportSeen($, to, false)
 		messages = [...messages, ...arrivedMeanwhile.splice(0)]
 		if (!(await submitPrompt($, successorPrompt(h, { isAway: lastAway, isLinked, messages, lateTurns }), []))) throw new Error('its first prompt was refused')
 	} catch (error) {
@@ -1027,27 +1077,26 @@ async function tellJohn($: EngineInterface, message: string): Promise<boolean> {
 export const register: Register = on => {
 	// session.start, not classic.SessionStart (which would carry `source`): the
 	// org's security plugin bypasses a user mod's classic.* hooks. /clear raises
-	// no session.start, so a cleared session is registered by its first status
-	// post. A terminal polls from the start and the desktop app's session once
-	// the app attaches; a -p run has neither and never polls, since a notice
-	// popped into a run about to exit would be lost. session.start also fires
-	// after a hot reload, when session.attach does not, so a surface already
-	// attached starts the poller here too.
+	// no session.start; session.load tells of it. A terminal polls from the start
+	// and the desktop app's session once the app attaches; a -p run has neither
+	// and never polls, since a notice popped into a run about to exit would be
+	// lost. session.start also fires after a hot reload, when session.attach does
+	// not, so a surface already attached starts the poller here too.
 	on('session.start', async ($, e, next) => {
 		try {
-			// interactive is true only for the terminal REPL, the one surface where a
+			// True only for the terminal REPL, the one surface where a
 			// permission dialog was verified to draw at once and race the PermissionRequest
 			// hook; a -p or SDK run, a desktop or VS Code session reports false.
-			const interactive = e.isInteractive && e.surface === 'terminal'
+			isRepl = e.isInteractive && e.surface === 'terminal'
 			// The two surfaces where the clear was seen to work, with the app following it.
-			canClear = interactive || (await $.session.surfaces()).includes('desktop')
+			canClear = isRepl || (await $.session.surfaces()).includes('desktop')
 			// The event cannot tell a reload from a new process; $.state can, since it
 			// survives a reload and a new process starts without it. The server keeps
 			// a reloaded session's revive window open.
 			const sessionId = await $.session.id()
 			const reload = (await read($, startedId)) === sessionId
 			if (!reload) await update($, startedId, () => sessionId)
-			await postJson($, '/session_start', { session_id: sessionId, cwd: e.cwd, interactive, reload })
+			await postJson($, '/session_start', { session_id: sessionId, cwd: e.cwd, interactive: isRepl, reload })
 		} catch (error) {
 			$.ui.log(`switchboard: session start post failed: ${String(error)}`, { to: 'debug' })
 		}
@@ -1055,6 +1104,16 @@ export const register: Register = on => {
 		void refreshTitle($)
 		void reportCommands($)
 		if (e.isInteractive || (await $.session.surfaces()).length > 0) startPoller($)
+		return next(e)
+	})
+
+	on('session.load', async ($, e, next) => {
+		const from = await $.session.id()
+		const loaded = await next(e)
+		await followSwap($, from, e.id !== undefined)
+		return loaded
+	}).catch(($, e, next) => {
+		$.ui.log(`switchboard: could not follow a session swap: ${next.error.message ?? next.error.kind}`, { to: 'debug' })
 		return next(e)
 	})
 

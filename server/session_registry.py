@@ -254,20 +254,15 @@ class SessionRegistry:
 		self._fire_mirror(rec)
 		return rec
 
-	def record_seen(
-		self, cli_session_id: str, *, cwd: str, interactive: bool | None, resumed: bool,
-	) -> SessionRecord:
+	def record_seen(self, cli_session_id: str, *, cwd: str, interactive: bool | None) -> SessionRecord:
 		"""A running process is under this id now: its plugin reloaded, or it
 		cleared, branched or resumed. The same life, so what the record holds of the
-		turn, the phone's pick and the mod's reports stays. An ended record stays
-		ended unless resumed: the person opened that session again, a new life."""
+		turn, the phone's pick and the mod's reports stays, and an ended record stays
+		ended."""
+		self._life[cli_session_id] = self._mono()
 		existing = self._records.get(cli_session_id)
 		if existing is not None and existing.state == "ended":
-			if resumed:
-				return self.record_session_start(cli_session_id, cwd=cwd, start_source="resume", interactive=interactive)
-			self._life[cli_session_id] = self._mono()
 			return existing
-		self._life[cli_session_id] = self._mono()
 		rec = self._ensure(cli_session_id, source="hook")
 		before = None if existing is None else rec.to_payload()
 		if cwd and not rec.cwd:

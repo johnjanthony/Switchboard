@@ -69,6 +69,7 @@ test('a handed-off session clears itself after its turn and starts the fresh one
 	await end($, w)
 	expect(w.commandsRun).toEqual(['clear'])
 	expect(reports(w)).toEqual([['S2/succeed', { from: 'S1' }]])
+	expect(postsTo(w, '/seen')).toEqual([])
 	expect(w.prompts.map(p => p.text)).toEqual([successorPrompt(H, AWAY)])
 })
 
@@ -125,7 +126,7 @@ test('a message that comes with the hand_off call itself goes to the fresh sessi
 test('a session that was not cleared stays as it was, and John gets the prompt', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
-	w.clearRefused = true
+	w.loadRefused = true
 	await handOff($, w)
 	await poll(w, { notices: [HI] })
 	await end($, w)
@@ -160,6 +161,26 @@ test('a server that knows no such conversation does not hold the switch up', asy
 	await end($, w)
 	expect(reports(w)).toHaveLength(1)
 	expect(w.prompts[0]?.text).toContain('join_conversation with ref "conv-1"')
+})
+
+test('a fresh session the server could not link is reported like one after a typed /clear', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.succeedStatus = 404
+	await handOff($, w)
+	await end($, w)
+	expect(postsTo(w, '/seen').map(s => [s.url.split('/sessions/')[1], s.body])).toEqual([
+		['S2/seen', { cwd: 'C:/Work/X', interactive: true, resumed: false }],
+	])
+})
+
+test('a reload after a handoff is a reload of the fresh session', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await handOff($, w)
+	await end($, w)
+	await startSession($, w)
+	expect(postsTo(w, '/session_start').at(-1)?.body).toMatchObject({ session_id: 'S2', reload: true })
 })
 
 const offers = (w: World): unknown[] =>

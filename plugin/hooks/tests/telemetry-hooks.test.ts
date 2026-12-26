@@ -136,6 +136,23 @@ test('/rename reads the transcript again and posts the custom title', async ($, 
 	])
 })
 
+test('a title goes again when its name or its source changed, and only then', async ($, on) => {
+	const w = world(on, HOME)
+	w.dirs = ['C--Work-X']
+	w.files[PATH] = ai('One')
+	await turn($, w, 'T1')
+	for (const name of ['One', 'Two', 'Two']) {
+		w.files[PATH] += custom(name)
+		await runCommand($, 'rename', name)
+		await w.clock.settle()
+	}
+	expect(telemetry(w)).toEqual([
+		{ title: { name: 'One', source: 'ai-title' } },
+		{ title: { name: 'One', source: 'custom-title' } },
+		{ title: { name: 'Two', source: 'custom-title' } },
+	])
+})
+
 test('/rename on a transcript over 4 MiB falls back to its args', async ($, on) => {
 	const w = world(on, HOME)
 	w.dirs = ['C--Work-X']
