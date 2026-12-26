@@ -49,8 +49,10 @@ git clone <this-repo>
 cd switchboard
 python -m venv .venv
 source .venv/Scripts/activate   # Git Bash on Windows
-pip install -e ".[dev]"
+pip install -c constraints.txt -e ".[dev]"
 ```
+
+`constraints.txt` pins every dependency to the version the service was last checked on.
 
 ## Configure
 

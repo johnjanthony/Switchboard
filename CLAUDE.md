@@ -180,11 +180,13 @@ logs/
 ## Running locally
 
 ```bash
-pip install -e ".[dev]"
+pip install -c constraints.txt -e ".[dev]"
 # Either set FIREBASE_SERVICE_ACCOUNT_JSON and FIREBASE_DATABASE_URL as OS env vars,
 # or create a .env file from .env.example and fill in the values.
 python -m server
 ```
+
+`constraints.txt` holds the versions the service was last checked on, since `pyproject.toml` gives only floors and two bounds: to raise one, edit its line, reinstall and run the full smoke.
 
 Gateway comes up on `http://127.0.0.1:9876`. Point your agent at `http://localhost:9876/mcp` (HTTP transport).
 

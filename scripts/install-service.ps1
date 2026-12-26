@@ -40,7 +40,7 @@ if (-not (Get-Command nssm -ErrorAction SilentlyContinue)) {
 }
 
 if (-not (Test-Path $Python)) {
-	Write-Error "Python venv not found at $Python. Run: cd $AppDir && pip install -e '.[dev]'"
+	Write-Error "Python venv not found at $Python. Run: cd $AppDir && pip install -c constraints.txt -e '.[dev]'"
 	exit 1
 }
 
