@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { World } from './harness'
-import { LOADED, postsTo, runCommand, startSession, step, world } from './harness'
+import { inboxPolls, LOADED, postsTo, runCommand, startSession, step, world } from './harness'
 
 type $ = Parameters<typeof startSession>[0]
 const HOME = { HOME: 'C:/Users/J' }
@@ -27,6 +27,17 @@ async function poll(w: World, answer: Record<string, unknown> = {}): Promise<voi
 	await w.clock.advance(2000)
 	await w.clock.settle()
 }
+
+// Lets this many pauses between two tries go by.
+async function pauses(w: World, count: number): Promise<void> {
+	for (let i = 0; i < count; i += 1) {
+		await w.clock.advance(2000)
+		await w.clock.settle()
+	}
+}
+
+// What the debug log says of the reports of a new session.
+const told = (w: World) => w.logs.filter(l => l.to === 'debug' && l.text.includes(' the new session')).map(l => l.text)
 
 // S1, cleared and resumed, with the server's answer to the resume held back.
 async function resumeUnanswered($: $, w: World): Promise<() => Promise<void>> {
@@ -92,18 +103,89 @@ test('a reload after a /clear is a reload of the new session', async ($, on) => 
 	expect(postsTo(w, '/session_start').map(s => [s.body?.session_id, s.body?.reload])).toEqual([['S1', false], ['S2', true]])
 })
 
-test('a server that never answers does not hold the swap up, and is logged', async ($, on) => {
+test('a server that never answers does not hold the swap up', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	w.hangFetch = true
 	expect(await $.session.load({ messages: [] })).toEqual(LOADED)
-	const logged = () => w.logs.filter(l => l.to === 'debug' && l.text.includes('could not report the new session')).map(l => l.text)
-	expect(logged()).toEqual([])
-	await w.clock.advance(1500)
 	await w.clock.settle()
-	expect(logged()).toHaveLength(1)
-	expect(logged()[0]).toContain('no answer within 1500 ms')
+	expect(seen(w)).toHaveLength(1)
+	await w.clock.advance(3500)
+	await w.clock.settle()
+	expect(seen(w)).toHaveLength(2)
+	await $.session.load({ messages: [] })
+	await w.clock.advance(3500)
+	await w.clock.settle()
+	expect(told(w)).toHaveLength(1)
+	expect(told(w)[0]).toContain('no answer within 1500 ms')
+	// Let the tries end with the test.
+	w.hangFetch = false
+	await pauses(w, 2)
 })
+
+test('a report the server does not take goes again until it does, while polls and a turn go on', async ($, on) => {
+	const w = world(on)
+	w.commands = [{ name: 'simplify', description: 'Tidy the code' }]
+	w.skills = ['simplify']
+	await startSession($, w)
+	w.seenStatus = 503
+	expect(await $.session.load({ id: 'S7' })).toEqual(LOADED)
+	await w.clock.settle()
+	const polls = inboxPolls(w).length
+	await pauses(w, 1)
+	await step($, { model: 'claude-opus-5-5', effort: 'high' })
+	expect(seen(w)).toHaveLength(2)
+	expect(inboxPolls(w).length).toBeGreaterThan(polls)
+	expect(commands(w, 'S7')).toEqual([])
+	w.seenStatus = 200
+	w.sent = []
+	await pauses(w, 1)
+	expect(seen(w)).toEqual([['S7/seen', { cwd: 'C:/Work/X', interactive: true, resumed: true }]])
+	expect(telemetry(w, 'S7')).toContainEqual({ model: 'claude-opus-5-5', effort: 'high' })
+	expect(commands(w, 'S7')).toEqual([COMMANDS])
+	await pauses(w, 5)
+	expect(seen(w)).toHaveLength(1)
+	expect(told(w)).toEqual(['switchboard: reported the new session on try 3, after: answered 503'])
+})
+
+test('after 30 tries the mod gives up, with one line in the debug log', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	await pauses(w, 28)
+	expect(seen(w)).toHaveLength(29)
+	expect(told(w)).toEqual([])
+	await pauses(w, 6)
+	expect(seen(w)).toHaveLength(30)
+	expect(told(w)).toEqual(['switchboard: could not report the new session (try 30): answered 503'])
+})
+
+test('a second swap ends the tries for the session left behind', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	w.seenStatus = 200
+	await $.session.load({ messages: [] })
+	await pauses(w, 5)
+	expect(seen(w).map(([path]) => path)).toEqual(['S7/seen', 'S8/seen'])
+	expect(told(w)).toEqual(['switchboard: could not report the new session (try 1): answered 503'])
+})
+
+for (const status of [401, 404]) {
+	test(`a ${status} is not asked again`, async ($, on) => {
+		const w = world(on)
+		await startSession($, w)
+		w.seenStatus = status
+		await $.session.load({ id: 'S7' })
+		await pauses(w, 5)
+		expect(seen(w)).toHaveLength(1)
+		expect(told(w)).toEqual([`switchboard: could not report the new session (try 1): answered ${status}`])
+	})
+}
 
 test('a swap goes through although the hook fails, and the failure is logged', async ($, on) => {
 	const w = world(on)
@@ -126,12 +208,11 @@ test('the title and the commands follow the answer, and wait for the next turn w
 	expect([telemetry(w), commands(w)]).toEqual([[{ title: TITLE }], [COMMANDS]])
 
 	w.seenGate = null
-	w.seenStatus = 429
+	w.seenStatus = 404
 	await $.session.load({ id: 'S5' })
 	await w.clock.settle()
 	expect(seen(w)).toHaveLength(1)
 	expect(commands(w, 'S5')).toEqual([])
-	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not report the new session: Error: answered 429'))).toBe(true)
 })
 
 test('what was reported before the server knew of the resume is reported again', async ($, on) => {

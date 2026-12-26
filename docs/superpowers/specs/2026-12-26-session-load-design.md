@@ -36,6 +36,7 @@ When `/clear`, `/branch` or `/resume` puts a running process under another sessi
 ## Mod
 
 - A `session.load` hook compares the id before and after `next(e)`. When it changed, and no handoff is switching over, it posts `/seen` with `resumed` true when `e.id` was given, and sets `startedId` to the new id. The post is not awaited by the swap.
+- A `/seen` the server does not take goes again every 2 s, up to 30 tries, since a service restart takes some seconds. It stops when the process moves to another session again or a handoff begins to switch over, because a late `resumed` would reopen a session that has ended since, and a 401 or a 404 is not repeated.
 - Once the server has answered, the title and the slash commands are reported, as at a session's start.
 - `interactive` is remembered from `session.start` in a module variable, which a `/clear` keeps.
 - A handoff's clear is reported by `succeed`. When `succeed` could not link the new session, the mod posts `/seen` for it.

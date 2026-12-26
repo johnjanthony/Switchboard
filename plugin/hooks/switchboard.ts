@@ -308,17 +308,51 @@ async function followSwap($: EngineInterface, from: string, resumed: boolean): P
 // reported meanwhile: until this answer the server may have had a resumed session as
 // ended, and it ignores what an ended one reports.
 async function reportSeen($: EngineInterface, sessionId: string, resumed: boolean): Promise<void> {
-	try {
-		const body = { cwd: await $.session.cwd(), interactive: isRepl, resumed }
-		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/seen`, body)
-		if (!res.ok) throw new Error(`answered ${res.status}`)
-	} catch (error) {
-		$.ui.log(`switchboard: could not report the new session: ${String(error)}`, { to: 'debug' })
-		return
-	}
+	const body = { cwd: await $.session.cwd(), interactive: isRepl, resumed }
+	// A late report would open a session again that has ended since.
+	const isLeft = async (): Promise<boolean> => isSwitching || (await $.session.id()) !== sessionId
+	if (!(await postReport($, 'the new session', `/sessions/${encodeURIComponent(sessionId)}/seen`, body, isLeft))) return
 	reportAfresh($, sessionId)
 	void refreshTitle($)
 	void reportCommands($)
+}
+
+const REPORT_ATTEMPTS = 30
+const REPORT_PAUSE_MS = 2000
+// Refusals another try does not change: a wrong token, and a server that knows no
+// such route or session.
+const FINAL_REFUSALS = [401, 404]
+
+// Posts what the server must not miss until it takes it, since a service restart takes
+// some seconds. Says whether it did. Failures in a row make one line in the debug log.
+async function postReport(
+	$: EngineInterface,
+	what: string,
+	path: string,
+	body: Record<string, unknown>,
+	isOver = async (): Promise<boolean> => false,
+): Promise<boolean> {
+	let failure = ''
+	for (let attempt = 1; ; attempt += 1) {
+		let status = 0
+		try {
+			const res = await postJson($, path, body)
+			if (res.ok) {
+				if (failure !== '') $.ui.log(`switchboard: reported ${what} on try ${attempt}, after: ${failure}`, { to: 'debug' })
+				return true
+			}
+			status = res.status
+			failure = `answered ${status}`
+		} catch (error) {
+			failure = String(error)
+		}
+		const isLast = attempt === REPORT_ATTEMPTS || FINAL_REFUSALS.includes(status)
+		if (!isLast) await $.clock.sleep(REPORT_PAUSE_MS)
+		if (isLast || (await isOver())) {
+			$.ui.log(`switchboard: could not report ${what} (try ${attempt}): ${failure}`, { to: 'debug' })
+			return false
+		}
+	}
 }
 
 // -- the phone's model and effort pick ------------------------------------------
@@ -716,11 +750,10 @@ let arrivedMeanwhile: string[] = []
 // Prompts the old session still answered after its summary was written.
 let lateTurns: string[] = []
 
-const REPORT_ATTEMPTS = 30
-
 async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
 	const from = await $.session.id()
 	let isCleared = false
+	let unlinked: string | null = null
 	let messages: string[] = []
 	try {
 		// A poll under way may hold a message or a stop: let it land first.
@@ -738,7 +771,7 @@ async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
 		isCleared = true
 		await update($, busy, () => true)
 		const isLinked = await reportSuccessor($, from, to)
-		if (!isLinked) void reportSeen($, to, false)
+		if (!isLinked) unlinked = to
 		messages = [...messages, ...arrivedMeanwhile.splice(0)]
 		if (!(await submitPrompt($, successorPrompt(h, { isAway: lastAway, isLinked, messages, lateTurns }), []))) throw new Error('its first prompt was refused')
 	} catch (error) {
@@ -746,6 +779,7 @@ async function switchOver($: EngineInterface, h: Handoff): Promise<void> {
 		await backOut($, from, handoffFailedText(h, error instanceof Error ? error.message : String(error), isCleared))
 	} finally {
 		isSwitching = false
+		if (unlinked !== null) void reportSeen($, unlinked, false)
 		lateTurns = []
 		await holdNotices($, arrivedMeanwhile.splice(0))
 	}
@@ -771,20 +805,9 @@ async function backOut($: EngineInterface, sessionId: string, message: string): 
 	await tellJohn($, message)
 }
 
-// Retried, since a service restart takes some seconds. False when the server has
-// no conversation for the old session, or never answered.
-async function reportSuccessor($: EngineInterface, from: string, to: string): Promise<boolean> {
-	for (let attempt = 1; attempt <= REPORT_ATTEMPTS; attempt += 1) {
-		try {
-			const res = await postJson($, `/sessions/${encodeURIComponent(to)}/succeed`, { from })
-			if (res.ok) return true
-			if (res.status === 404) return false
-		} catch (error) {
-			$.ui.log(`switchboard: could not report the handoff: ${String(error)}`, { to: 'debug' })
-		}
-		if (attempt < REPORT_ATTEMPTS) await $.clock.sleep(2000)
-	}
-	return false
+// False when the server has no conversation for the old session, or never answered.
+function reportSuccessor($: EngineInterface, from: string, to: string): Promise<boolean> {
+	return postReport($, 'the handoff', `/sessions/${encodeURIComponent(to)}/succeed`, { from })
 }
 
 async function withHeldContext($: EngineInterface, ran: ToolCallResult): Promise<ToolCallResult> {

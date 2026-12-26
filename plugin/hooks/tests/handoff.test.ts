@@ -145,10 +145,14 @@ test('the report is retried while the server restarts', async ($, on) => {
 	w.succeedStatus = 503
 	await end($, w)
 	expect(w.prompts).toEqual([])
+	await w.clock.advance(2000)
+	await w.clock.settle()
 	w.succeedStatus = 200
 	await w.clock.advance(2000)
 	for (let i = 0; i < 4; i += 1) await w.clock.settle()
-	expect(reports(w)).toHaveLength(2)
+	expect(reports(w)).toHaveLength(3)
+	const told = w.logs.filter(l => l.text.includes(' the handoff')).map(l => l.text)
+	expect(told).toEqual(['switchboard: reported the handoff on try 3, after: answered 503'])
 	expect(w.prompts).toHaveLength(1)
 	expect(w.prompts[0]?.text).not.toContain('join_conversation')
 })
@@ -172,6 +176,52 @@ test('a fresh session the server could not link is reported like one after a typ
 	expect(postsTo(w, '/seen').map(s => [s.url.split('/sessions/')[1], s.body])).toEqual([
 		['S2/seen', { cwd: 'C:/Work/X', interactive: true, resumed: false }],
 	])
+})
+
+test('that report goes again too, although the handoff itself made it', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.succeedStatus = 404
+	w.seenStatus = 503
+	await handOff($, w)
+	await end($, w)
+	w.seenStatus = 200
+	await poll(w)
+	await poll(w)
+	expect(postsTo(w, '/seen')).toHaveLength(2)
+})
+
+test('nor does a slow end of the handoff cut its tries short', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.succeedStatus = 404
+	w.seenStatus = 503
+	w.rejectSubmit = true
+	w.notifyAfterMs = 10_000
+	await handOff($, w)
+	await end($, w)
+	for (let i = 0; i < 7; i += 1) await poll(w)
+	expect(postsTo(w, '/seen').length).toBeGreaterThan(1)
+	// Let the tries end with the test.
+	w.seenStatus = 200
+	await poll(w)
+})
+
+test('a handoff that begins ends the tries to report the session it leaves', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	await handOff($, w)
+	w.onClear = async () => {
+		await w.clock.advance(2000)
+		await w.clock.settle()
+	}
+	await end($, w)
+	await poll(w)
+	expect(reports(w)).toEqual([['S8/succeed', { from: 'S7' }]])
+	expect(postsTo(w, '/seen')).toHaveLength(1)
 })
 
 test('a reload after a handoff is a reload of the fresh session', async ($, on) => {
