@@ -32,6 +32,7 @@ from server.gateway import (
 	build_tool_handlers,
 	dispatch_responses,
 )
+from server.gateway.handlers import illegal_suggestions_reason
 from server.gateway.dispatch import (
 	dispatch_combine_commands,
 	dispatch_message_commands,
@@ -52,6 +53,7 @@ from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_fa
 from server.http_auth import TokenAuthMiddleware
 from server.console_logs import DropPolledAccessLines
 from server.handoff import succeed as handoff_succeed
+from server.held_questions import PARKED_REPLY, HeldQuestions
 from server.held_replies import HeldReplies
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
@@ -143,17 +145,18 @@ def _build_stop_route(session_registry):
 	return stop
 
 
-# How often a held approval re-reads the service's stop flag.
-_APPROVAL_STOP_POLL_SECONDS = 0.25
+# How often a held request re-reads the service's stop flag.
+_HOLD_STOP_POLL_SECONDS = 0.25
 
 
-async def _await_approval(
+async def _await_hold(
 	request: Request, future: asyncio.Future, stop: ServiceStop | None,
-	poll_seconds: float = _APPROVAL_STOP_POLL_SECONDS,
+	poll_seconds: float = _HOLD_STOP_POLL_SECONDS,
 ) -> str:
-	"""Waits on a held approval while watching its hook's connection and the
-	service's stop flag: "outcome" once the future settles, "gone" when the hook
-	disconnects, "stopping" when the service stops. uvicorn waits for every
+	"""Waits on a held approval or question while watching its request's
+	connection and the service's stop flag: "outcome" once the future settles,
+	"gone" when the client disconnects, "stopping" when the service stops. It
+	never settles or cancels the future. uvicorn waits for every
 	response before it shuts down, so a hold must end promptly on a stop. Its
 	shutdown wakes the receive channel with a disconnect before the poll fires,
 	so the stop flag, which handle_exit raises first, decides over the disconnect."""
@@ -217,7 +220,7 @@ def _build_approvals_route(approvals, stop: ServiceStop | None):
 			tool_input=body.get("tool_input"),
 			cwd=cwd if isinstance(cwd, str) else "",
 		)
-		how = await _await_approval(request, approval.future, stop)
+		how = await _await_hold(request, approval.future, stop)
 		if how == "outcome":
 			outcome = approval.future.result()
 			if outcome.kind == "decided":
@@ -229,6 +232,76 @@ def _build_approvals_route(approvals, stop: ServiceStop | None):
 		await approvals.close(approval, Outcome("released", reason="hook_gone"))
 		return Response(status_code=204)
 	return approvals_route
+
+
+def _question_id(body) -> str | None:
+	question_id = body.get("id") if isinstance(body, dict) else None
+	return question_id if isinstance(question_id, str) and 1 <= len(question_id) <= 200 else None
+
+
+def _build_questions_route(held_questions: HeldQuestions, stop: ServiceStop):
+	"""POST /sessions/{sid}/questions {id, question, suggestions?, cwd?} - a
+	question the mod asks John, held until it ends: 200 {"reply"} with his words
+	or the ask's terminal text. 503 means ask again with the same id: the service
+	is stopping, or the session sweep parked the question. A dropped connection
+	leaves the question open for the next request."""
+	async def questions(request: Request):
+		try:
+			body = await request.json()
+		except ValueError:
+			body = None
+		question_id = _question_id(body)
+		if question_id is None:
+			return JSONResponse({}, status_code=400)
+		question, suggestions, cwd = body.get("question"), body.get("suggestions"), body.get("cwd", "")
+		if not isinstance(question, str) or not question or not isinstance(cwd, str) \
+				or illegal_suggestions_reason(suggestions) is not None:
+			return JSONResponse({}, status_code=400)
+		if stop.requested:
+			return JSONResponse({}, status_code=503)
+		reply = held_questions.wait_for(
+			request.path_params["sid"], question_id, question=question, suggestions=suggestions, cwd=cwd,
+		)
+		if await _await_hold(request, reply, stop) != "outcome" or reply.result() == PARKED_REPLY:
+			return JSONResponse({}, status_code=503)
+		return JSONResponse({"reply": reply.result()})
+	return questions
+
+
+def _build_question_withdraw_route(held_questions: HeldQuestions):
+	"""POST /sessions/{sid}/questions/withdraw {id} - the turn that asked was
+	interrupted: the question's card is cancelled, and the id is refused should
+	its question arrive only now."""
+	async def withdraw(request: Request):
+		try:
+			body = await request.json()
+		except ValueError:
+			body = None
+		question_id = _question_id(body)
+		if question_id is None:
+			return JSONResponse({}, status_code=400)
+		return JSONResponse({"withdrawn": await held_questions.withdraw(request.path_params["sid"], question_id)})
+	return withdraw
+
+
+def _build_notify_route(handlers):
+	"""POST /sessions/{sid}/notify {message, cwd?} - a notice from the mod
+	itself, sent as notify_human sends one; it needs no MCP connection, which may
+	be the very thing it is about."""
+	async def notify(request: Request):
+		try:
+			body = await request.json()
+		except ValueError:
+			body = None
+		if not isinstance(body, dict):
+			return JSONResponse({}, status_code=400)
+		message, cwd = body.get("message"), body.get("cwd", "")
+		if not isinstance(message, str) or not message or not isinstance(cwd, str):
+			return JSONResponse({}, status_code=400)
+		return JSONResponse({
+			"reply": await handlers.notify_human(message, "Claude", cli_session_id=request.path_params["sid"], cwd=cwd),
+		})
+	return notify
 
 
 def _build_approvals_settled_route(approvals):
@@ -1243,6 +1316,8 @@ async def _run(config: Config) -> None:
 	route_limiter = RateLimiter(config.route_rate_limit)
 	stop = ServiceStop()
 	handlers = build_tool_handlers(config, registry, backend, logger, limiter, session_registry=session_registry, stop=stop)
+	held_questions = HeldQuestions(handlers.ask_human, registry, session_registry, backend, logger)
+	registry.held_questions = held_questions
 	approvals = ApprovalRegistry(registry, session_registry, backend, logger)
 	registry.add_away_observer(approvals.on_away_change)
 
@@ -1386,6 +1461,23 @@ async def _run(config: Config) -> None:
 		_with_route_limit(
 			_build_approvals_settled_route(approvals), route_limiter, "/sessions/approvals/settled", logger,
 		),
+		methods=["POST"],
+	)
+	app.add_route(
+		"/sessions/{sid}/questions",
+		_with_route_limit(_build_questions_route(held_questions, stop), route_limiter, "/sessions/questions", logger),
+		methods=["POST"],
+	)
+	app.add_route(
+		"/sessions/{sid}/questions/withdraw",
+		_with_route_limit(
+			_build_question_withdraw_route(held_questions), route_limiter, "/sessions/questions/withdraw", logger,
+		),
+		methods=["POST"],
+	)
+	app.add_route(
+		"/sessions/{sid}/notify",
+		_with_route_limit(_build_notify_route(handlers), route_limiter, "/sessions/notify", logger),
 		methods=["POST"],
 	)
 	app.add_route(
@@ -1557,6 +1649,10 @@ async def _run(config: Config) -> None:
 			await conversation_sweep_task
 		with contextlib.suppress(asyncio.CancelledError):
 			await presence_task
+		# Held questions are cancelled only under the stop flag, which leaves them
+		# for hydration to park. serve() can end without a stop signal.
+		stop.raise_()
+		await held_questions.aclose()
 		# Flush outstanding fire-and-forget background writes (member removals,
 		# answer-history writes, pending-question cleanups, etc.) before the loop
 		# closes, so a clean shutdown doesn't drop them. Bounded so a stuck write

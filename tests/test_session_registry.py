@@ -137,6 +137,21 @@ def test_queue_and_pop_notices():
 	assert reg.pop_notices("sess-A") == []
 	assert reg.pop_notices("sess-UNKNOWN") == []
 
+def test_drop_notice_takes_back_one_queued_notice():
+	reg = _reg()
+	reg.record_session_start("sess-A", cwd="C:/Work/X")
+	for text in ("a", "b", "a"):
+		reg.queue_notice("sess-A", text)
+	mirrored = []
+	reg.set_mirror(lambda sid, payload: mirrored.append(payload["pending_notices"]))
+	mirrored.clear()
+	assert reg.drop_notice("sess-A", "a") is True
+	assert reg.get("sess-A").pending_notices == ["b", "a"]
+	assert mirrored == [["b", "a"]]
+	assert reg.drop_notice("sess-A", "c") is False
+	assert reg.drop_notice("sess-UNKNOWN", "a") is False
+	assert len(mirrored) == 1
+
 def test_notices_fire_mirror_and_hydrate():
 	calls = []
 	reg = _reg()

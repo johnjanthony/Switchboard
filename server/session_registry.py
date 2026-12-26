@@ -472,6 +472,16 @@ class SessionRegistry:
 		self._fire_mirror(rec)
 		return notices
 
+	def drop_notice(self, cli_session_id: str, text: str) -> bool:
+		"""Take back one queued notice equal to text; False when none is queued,
+		as after a poll has popped it."""
+		rec = self._records.get(cli_session_id)
+		if rec is None or text not in rec.pending_notices:
+			return False
+		rec.pending_notices.remove(text)
+		self._fire_mirror(rec)
+		return True
+
 	def request_stop(self, cli_session_id: str) -> bool:
 		"""Queue a stop for what the session is running; False for an unknown session."""
 		rec = self._records.get(cli_session_id)

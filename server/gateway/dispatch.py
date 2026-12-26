@@ -64,7 +64,7 @@ async def resolve_open_question(
 			from server.inbound import deliver_background_answer
 			await deliver_background_answer(registry, backend, session_registry, logger, record, text)
 		else:
-			await finish_parked_resolve(backend, session_registry, logger, record, text)
+			await finish_parked_resolve(registry, backend, session_registry, logger, record, text)
 	if wait_for_row:
 		await row
 	return True

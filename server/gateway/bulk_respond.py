@@ -54,7 +54,7 @@ async def _apply_bulk_respond_decision(
 				if req_id is None:
 					return
 				if p.future is None:
-					await finish_parked_resolve(backend, session_registry, logger, p, default_text)
+					await finish_parked_resolve(registry, backend, session_registry, logger, p, default_text)
 				await backend.write_conversation_message(
 					p.conversation_id, "John", "human", default_text,
 					attached_to_msg_id=p.msg_id,

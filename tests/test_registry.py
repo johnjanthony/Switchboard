@@ -408,3 +408,39 @@ async def test_park_live_refuses_a_background_record():
 	r = Registry()
 	r.add_background("conv-1", "sess-A", "Claude", "req-b", question="Also?")
 	assert r.park_live(r.find_by_request_id("conv-1", "req-b")) is None
+
+
+@pytest.mark.asyncio
+async def test_unpark_puts_a_future_back_in_a_parked_record_s_slot():
+	r = Registry()
+	asked = datetime.now(timezone.utc) - timedelta(hours=1)
+	r.add_parked("conv-1", "sess-A", "Claude", "req-1", msg_id="m1", question="Ship it?", started_at=asked)
+	parked = r.find_by_request_id("conv-1", "req-1")
+	parked.notices.append("a convene notice")
+	deltas = []
+	r.set_pending_mirror(lambda conversation_id, delta: deltas.append(delta))
+
+	fut = r.unpark(parked)
+
+	live = r.live_blocking_pending("conv-1", "sess-A")
+	assert live is not None and live is not parked and live.future is fut and not fut.done()
+	assert (live.sender, live.request_id, live.msg_id, live.question, live.started_at, live.notices) == (
+		"Claude", "req-1", "m1", "Ship it?", asked, ["a convene notice"])
+	assert (r.pending_count, r.parked_count, deltas) == (1, 0, [])
+	assert r.resolve("conv-1", "req-1", "yes") == "req-1"
+	assert fut.result() == "a convene notice\n\nyes"
+
+
+@pytest.mark.asyncio
+async def test_unpark_refuses_a_replaced_a_live_and_a_background_record():
+	r = Registry()
+	r.add_parked("conv-1", "sess-A", "Claude", "req-1")
+	old = r.find_by_request_id("conv-1", "req-1")
+	r.add("conv-1", "sess-A", "Claude", "req-2")
+	r.add_background("conv-1", "sess-A", "Claude", "req-b", question="Also?")
+	live = r.find_by_request_id("conv-1", "req-2")
+	future = live.future
+	assert r.unpark(old) is None
+	assert r.unpark(live) is None
+	assert r.unpark(r.find_by_request_id("conv-1", "req-b")) is None
+	assert r.find_by_request_id("conv-1", "req-2") is live and live.future is future

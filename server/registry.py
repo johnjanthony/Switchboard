@@ -120,6 +120,7 @@ class Registry:
 		self._background_pending: dict[tuple[str, str], PendingRequest] = {}
 		self.total_answered: int = 0
 		self.sessions = None  # SessionRegistry, attached by main.py; optional for tests
+		self.held_questions = None  # HeldQuestions, attached by main.py; optional for tests
 		self.spawn_catalog = None  # dict from spawn_catalog.build_catalog, attached by main.py; optional for tests
 		self._global_away = False
 		self._away_observers: list[Callable[[bool], None]] = []
@@ -325,6 +326,28 @@ class Registry:
 		)
 		self._pending[key] = parked
 		return parked
+
+	def unpark(self, record: "PendingRequest") -> "asyncio.Future | None":
+		"""The reverse of park_live: swap a parked blocking record for a live copy
+		with a fresh future, for an asker that came back to its question. No mirror
+		delta, since the slot stays occupied. None when the slot no longer holds
+		this record, or the record is a background or a live one."""
+		key = (record.conversation_id, record.cli_session_id)
+		if record.background or record.future is not None or self._pending.get(key) is not record:
+			return None
+		future = asyncio.get_running_loop().create_future()
+		self._pending[key] = PendingRequest(
+			conversation_id=record.conversation_id,
+			sender=record.sender,
+			request_id=record.request_id,
+			future=future,
+			cli_session_id=record.cli_session_id,
+			started_at=record.started_at,
+			msg_id=record.msg_id,
+			notices=list(record.notices),
+			question=record.question,
+		)
+		return future
 
 	def all_pending(self) -> list["PendingRequest"]:
 		"""Snapshot for bulk-respond on global exit (Slice I)."""

@@ -264,7 +264,7 @@ async def test_an_answer_to_a_parked_ask_queues_a_notice_for_the_killed_session(
 	assert registry.resolve("conv-1", "req-k", "yes") == "req-k"
 	backend = _Backend()
 
-	await finish_parked_resolve(backend, reg, JsonlLogger(str(tmp_path / "log.jsonl")), parked, "yes")
+	await finish_parked_resolve(registry, backend, reg, JsonlLogger(str(tmp_path / "log.jsonl")), parked, "yes")
 
 	assert backend.removed == [("conv-1", "req-k")]
 	assert reg.get("s-killed").pending_notices == ["John answered your earlier question 'Ship it?': yes"]

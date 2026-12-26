@@ -84,6 +84,8 @@ _SESSION_START = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
 def _new_request_id() -> str:
 	return uuid.uuid4().hex[:8]
 
+_AT_DESK_ERROR = "ERROR: John is at his desk. Ask this question via the terminal."
+
 def _locate_member(conv, cli_session_id: str):
 	"""Return the active member for this cli_session_id, or None."""
 	return conv.members_active.get(cli_session_id) if conv is not None else None
@@ -262,6 +264,93 @@ def build_tool_handlers(
 			await logger.tool_error(None, conversation_id, str(exc))
 			return f"ERROR: {exc}"
 
+	async def _await_answer(
+		future: asyncio.Future, *, conversation_id: str, request_id: str, cli_session_id: str,
+		started: datetime, timeout: float, correlation,
+	) -> str:
+		"""ask_human's wait on a registered question and all that follows it, the
+		same for a new question and an adopted one."""
+		try:
+			result = await asyncio.wait_for(future, timeout=timeout)
+		except asyncio.TimeoutError:
+			# terminate_pending pops the registry record synchronously before its
+			# first await, closing the window where a just-landed answer would be
+			# consumed against this already-timed-out future (REV-108). It also
+			# marks the question cancelled in Firebase, which removes the
+			# pending_questions record - without the cancelled flag a timed-out
+			# question stays pending on the phone forever (H05).
+			popped = False
+			record = registry.find_by_request_id(conversation_id, request_id)
+			if record is not None:
+				popped = await terminate_pending(registry, backend, logger, record)
+			await logger.timeout(request_id, conversation_id, config.timeout_seconds)
+			if popped:
+				try:
+					await backend.send_timeout_followup(
+						request_id, conversation_id, config.timeout_seconds, correlation,
+					)
+				except Exception as exc:
+					await logger.surface_error(f"timeout_followup_failed: {exc}", correlation=str(correlation))
+			return _envelope("timeout")
+		except asyncio.CancelledError:
+			# See ask_human's own cancel arm re: shielding. This is the live cancel-from-MCP
+			# path that the user observes when pressing Esc on the tool call.
+			# A service stop cancels the call the same way; then the question
+			# is left as it stands (its card and pending_questions record), so
+			# hydration parks it after the restart instead of cancelling it.
+			stopping = stop is not None and stop.requested
+			with anyio.CancelScope(shield=True):
+				if not stopping:
+					record = registry.find_by_request_id(conversation_id, request_id)
+					if record is not None:
+						await terminate_pending(registry, backend, logger, record)
+					else:
+						await _safe_mark_cancelled(backend, conversation_id, request_id, logger)
+				await logger.info(
+					f"ask_human_cancelled: request_id={request_id} conversation_id={conversation_id} "
+					f"stopping={stopping} stop_age_ms={stop.age_ms() if stopping else None}"
+				)
+			if session_registry is not None:
+				session_registry.mark_wait_cancelled(cli_session_id)
+			raise
+		except Exception as exc:
+			await logger.tool_error(request_id, conversation_id, str(exc))
+			record = registry.find_by_request_id(conversation_id, request_id)
+			if record is not None:
+				await terminate_pending(registry, backend, logger, record)
+			return f"ERROR: {exc}"
+
+		# Terminal sentinels, not answers: force-end/combine resolve the pending
+		# future with the __CONVERSATION_ENDED__ sentinel (T-145), a newer ask
+		# from this same session resolves it with __SUPERSEDED__ (REV-106), and
+		# the session sweep resolves it with __PARKED__ when the session looks
+		# gone. Hand the envelope straight back and skip the answered-path side
+		# effects: the terminating path (or the superseding asker's
+		# _safe_mark_cancelled) already cleaned up Firebase, and a parked
+		# question's card and pending_questions record must stay answerable.
+		if isinstance(result, str) and (
+			result.startswith("__CONVERSATION_ENDED__") or result in (SUPERSEDED_SENTINEL, PARKED_SENTINEL)
+		):
+			return _terminal_envelope(result)
+
+		# Successful resolution: clear the pending_questions record (read by
+		# the startup sweep). answered_question_msg_ids is NOT written: the
+		# phone derives answered-state from message flags, so that subtree had
+		# no reader (F-66/F-73, decided 2026-06-13).
+		_spawn_bg(
+			backend.remove_pending_question_record(conversation_id, request_id),
+			label=f"fb_remove_pending_question:resolved:{conversation_id}:{request_id}",
+		)
+
+		await _append_session_log(config.log_path, conversation_id, "←", result, logger)
+		duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
+		# correlation is always a plain conv-<uuid> string post-D4, so source
+		# classification never resolves to anything but "unknown"; inline it.
+		await logger.request_resolved(
+			request_id, conversation_id, response_text=result, source="unknown", duration_ms=duration_ms,
+		)
+		return result
+
 	@require_cli_session_id
 	@_touch_sessions
 	async def ask_human(
@@ -274,7 +363,10 @@ def build_tool_handlers(
 		*,
 		cli_session_id: str,
 		cwd: str,
+		request_id: str | None = None,
 	) -> str:
+		"""request_id is for server/held_questions.py alone: it names a question
+		that a later call may come back to. The MCP tool does not offer it."""
 		if err := _validate_sender(sender):
 			return err
 		if (reason := illegal_suggestions_reason(suggestions)) is not None:
@@ -305,6 +397,24 @@ def build_tool_handlers(
 		# disambiguated sender, not the raw agent-supplied name, so two agents
 		# sharing a name don't collide on the pending key and cancel each other.
 		sender = _canonical_sender(registry, conversation_id, cli_session_id, sender)
+
+		if request_id is not None:
+			parked = registry.find_by_request_id(conversation_id, request_id)
+			if parked is not None and parked.future is None and not parked.background and parked.cli_session_id == cli_session_id:
+				if not registry.global_away_mode:
+					await terminate_pending(registry, backend, logger, parked)
+					return _AT_DESK_ERROR
+				future = registry.unpark(parked)
+				age = (datetime.now(timezone.utc) - parked.started_at).total_seconds()
+				return await _await_answer(
+					future, conversation_id=conversation_id, request_id=request_id, cli_session_id=cli_session_id,
+					started=parked.started_at, timeout=max(1.0, config.timeout_seconds - age), correlation=conversation_id,
+				)
+			if registry.held_questions is not None and registry.held_questions.has_reply(request_id):
+				# John answered the parked question while this call was on its way
+				# here. Asking again would post a second card; the next request
+				# gets the answer.
+				return _envelope("parked")
 
 		if limiter is not None and not limiter.consume(conversation_id):
 			await logger.rate_limited(conversation_id, "ask_human")
@@ -396,9 +506,9 @@ def build_tool_handlers(
 				# Even if the Firebase write fails, return the at-desk sentinel:
 				# the agent's next action should still be to ask John in the
 				# terminal, not to surface a backend error.
-			return "ERROR: John is at his desk. Ask this question via the terminal."
+			return _AT_DESK_ERROR
 
-		request_id = _new_request_id()
+		request_id = request_id or _new_request_id()
 		started = datetime.now(timezone.utc)
 		correlation = None
 		# Register BEFORE the question write. registry.add is synchronous, so
@@ -440,7 +550,7 @@ def build_tool_handlers(
 				await logger.info(
 					f"ask_human_at_desk_after_add: request_id={request_id} conversation_id={conversation_id}"
 				)
-				return "ERROR: John is at his desk. Ask this question via the terminal."
+				return _AT_DESK_ERROR
 			# Persist pending_questions record per 2026-05-19 spec lines 349-355.
 			# Gated on the future still being open: an ask already answered
 			# mid-write, superseded, or drain-resolved must not spawn a phone
@@ -489,86 +599,10 @@ def build_tool_handlers(
 				await _safe_mark_cancelled(backend, conversation_id, prior_request_id, logger)
 			return f"ERROR: {exc}"
 
-		try:
-			result = await asyncio.wait_for(future, timeout=config.timeout_seconds)
-		except asyncio.TimeoutError:
-			# terminate_pending pops the registry record synchronously before its
-			# first await, closing the window where a just-landed answer would be
-			# consumed against this already-timed-out future (REV-108). It also
-			# marks the question cancelled in Firebase, which removes the
-			# pending_questions record - without the cancelled flag a timed-out
-			# question stays pending on the phone forever (H05).
-			popped = False
-			record = registry.find_by_request_id(conversation_id, request_id)
-			if record is not None:
-				popped = await terminate_pending(registry, backend, logger, record)
-			await logger.timeout(request_id, conversation_id, config.timeout_seconds)
-			if popped:
-				try:
-					await backend.send_timeout_followup(
-						request_id, conversation_id, config.timeout_seconds, correlation,
-					)
-				except Exception as exc:
-					await logger.surface_error(f"timeout_followup_failed: {exc}", correlation=str(correlation))
-			return _envelope("timeout")
-		except asyncio.CancelledError:
-			# See note above re: shielding. This is the live cancel-from-MCP
-			# path that the user observes when pressing Esc on the tool call.
-			# A service stop cancels the call the same way; then the question
-			# is left as it stands (its card and pending_questions record), so
-			# hydration parks it after the restart instead of cancelling it.
-			stopping = stop is not None and stop.requested
-			with anyio.CancelScope(shield=True):
-				if not stopping:
-					record = registry.find_by_request_id(conversation_id, request_id)
-					if record is not None:
-						await terminate_pending(registry, backend, logger, record)
-					else:
-						await _safe_mark_cancelled(backend, conversation_id, request_id, logger)
-				await logger.info(
-					f"ask_human_cancelled: request_id={request_id} conversation_id={conversation_id} "
-					f"stopping={stopping} stop_age_ms={stop.age_ms() if stopping else None}"
-				)
-			if session_registry is not None:
-				session_registry.mark_wait_cancelled(cli_session_id)
-			raise
-		except Exception as exc:
-			await logger.tool_error(request_id, conversation_id, str(exc))
-			record = registry.find_by_request_id(conversation_id, request_id)
-			if record is not None:
-				await terminate_pending(registry, backend, logger, record)
-			return f"ERROR: {exc}"
-
-		# Terminal sentinels, not answers: force-end/combine resolve the pending
-		# future with the __CONVERSATION_ENDED__ sentinel (T-145), a newer ask
-		# from this same session resolves it with __SUPERSEDED__ (REV-106), and
-		# the session sweep resolves it with __PARKED__ when the session looks
-		# gone. Hand the envelope straight back and skip the answered-path side
-		# effects: the terminating path (or the superseding asker's
-		# _safe_mark_cancelled) already cleaned up Firebase, and a parked
-		# question's card and pending_questions record must stay answerable.
-		if isinstance(result, str) and (
-			result.startswith("__CONVERSATION_ENDED__") or result in (SUPERSEDED_SENTINEL, PARKED_SENTINEL)
-		):
-			return _terminal_envelope(result)
-
-		# Successful resolution: clear the pending_questions record (read by
-		# the startup sweep). answered_question_msg_ids is NOT written: the
-		# phone derives answered-state from message flags, so that subtree had
-		# no reader (F-66/F-73, decided 2026-06-13).
-		_spawn_bg(
-			backend.remove_pending_question_record(conversation_id, request_id),
-			label=f"fb_remove_pending_question:resolved:{conversation_id}:{request_id}",
+		return await _await_answer(
+			future, conversation_id=conversation_id, request_id=request_id, cli_session_id=cli_session_id,
+			started=started, timeout=config.timeout_seconds, correlation=correlation,
 		)
-
-		await _append_session_log(config.log_path, conversation_id, "←", result, logger)
-		duration_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
-		# correlation is always a plain conv-<uuid> string post-D4, so source
-		# classification never resolves to anything but "unknown"; inline it.
-		await logger.request_resolved(
-			request_id, conversation_id, response_text=result, source="unknown", duration_ms=duration_ms,
-		)
-		return result
 
 	@require_cli_session_id
 	@_touch_sessions
