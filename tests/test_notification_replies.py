@@ -341,6 +341,17 @@ async def test_a_reply_to_an_agent_waiting_on_a_question_reaches_it_at_once(w):
 
 
 @pytest.mark.asyncio
+async def test_a_reply_to_an_agent_with_a_parked_question_of_the_bridge_says_that_it_closed(w):
+	w.registry.add_parked("conv-1", "sid-1", "A", "q-0123456789ab", msg_id="m1", question="Ship it?")
+	await w.send(("-R1", reply("About the design: shorter", type="document")))
+	assert w.sessions.pop_notices("sid-1") == [
+		"[John sent this instead of answering your open question, which is now closed. "
+		"Ask it again if you still need the answer.] About the design: shorter"
+	]
+	assert w.backend.cancelled == ["q-0123456789ab"] and w.backend.receipts["-R1"] == "delivered"
+
+
+@pytest.mark.asyncio
 async def test_reply_after_a_handoff_reaches_the_successor(w):
 	w.end("sid-1", "clear")
 	del w.conv.members_active["sid-1"]

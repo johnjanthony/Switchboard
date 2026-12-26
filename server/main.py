@@ -53,7 +53,7 @@ from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_fa
 from server.http_auth import TokenAuthMiddleware
 from server.console_logs import DropPolledAccessLines
 from server.handoff import succeed as handoff_succeed
-from server.held_questions import PARKED_REPLY, HeldQuestions, has_open_question
+from server.held_questions import PARKED_REPLY, HeldQuestions, parked_question
 from server.held_replies import HeldReplies
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
@@ -73,13 +73,16 @@ from server.claude_status import ClaudeStatusService
 
 def _has_pending_ask(registry: Registry, session_id: str) -> bool:
 	"""Whether the session's turn may end without asking John anything: it holds
-	a live blocking ask, or a question of the mod's is open. That one counts
-	parked too, since its agent was told not to ask it again. An agent's own
-	parked ask does not."""
+	a live blocking ask, or a parked question of the mod's, whose agent was told
+	not to ask it again. Only in the conversation it is bound to: a card it left
+	behind in another would switch the check off for what John asks of it here."""
 	conversation_id = registry.session_to_conversation_id.get(session_id)
-	if conversation_id and registry.live_blocking_pending(conversation_id, session_id) is not None:
-		return True
-	return has_open_question(registry, session_id)
+	if not conversation_id:
+		return False
+	return (
+		registry.live_blocking_pending(conversation_id, session_id) is not None
+		or parked_question(registry, conversation_id, session_id) is not None
+	)
 
 
 def _build_away_mode_route(registry: Registry, backend=None, logger=None):

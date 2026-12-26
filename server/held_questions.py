@@ -39,14 +39,13 @@ def held_request_id(cli_session_id: str, question_id: str) -> str:
 	return f"{HELD_PREFIX}{digest[:12]}"
 
 
-def has_open_question(registry, cli_session_id: str) -> bool:
-	"""Whether a question of the mod's for this session is on the phone, parked or
-	not. In whichever conversation: a convene moves the session and leaves the
-	card behind."""
-	return any(
-		r.cli_session_id == cli_session_id and not r.background and r.request_id.startswith(HELD_PREFIX)
-		for r in registry.all_pending()
-	)
+def parked_question(registry, conversation_id: str, cli_session_id: str) -> PendingRequest | None:
+	"""The session's parked question of the mod's in this conversation. An agent's
+	own parked ask is none."""
+	return next((
+		r for r in registry.pending_for_conversation(conversation_id)
+		if r.cli_session_id == cli_session_id and r.future is None and not r.background and r.request_id.startswith(HELD_PREFIX)
+	), None)
 
 
 def closed_notice(question: str | None, reply: str) -> str | None:
@@ -159,10 +158,10 @@ class HeldQuestions:
 		return ended
 
 	def note_answer(self, record, text: str, notice: str | None) -> None:
-		"""John answered a question, just resolved, and its session is told apart
-		from the reply: by notice, queued for it in case no request comes, or with
-		None in a way that is not taken back. A parked question's next request
-		gets the answer as the reply."""
+		"""John answered a question, just resolved, or closed a parked one with a
+		message, and its session is told apart from the reply: by notice, queued
+		for it in case no request comes, or with None in a way that is not taken
+		back. A parked question's next request gets the words as the reply."""
 		if record.background or not record.request_id.startswith(HELD_PREFIX):
 			return
 		if record.future is None:

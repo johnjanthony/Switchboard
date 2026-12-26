@@ -17,6 +17,7 @@ from datetime import datetime, timezone
 
 from server.approval_card import is_only_okay
 from server.command_freshness import command_age_seconds
+from server.held_questions import parked_question
 from server.inbound import NOTICE_PREFIX, deliver_to_session
 from server.session_registry import TERMINAL_STATES
 
@@ -108,7 +109,9 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 	if target is not None:
 		bound = registry.session_to_conversation_id.get(target)
 		noted = _noted(cmd, text)
-		waiting = bound is not None and registry.live_blocking_pending(bound, target) is not None
+		waiting = bound is not None and (
+			registry.live_blocking_pending(bound, target) is not None or parked_question(registry, bound, target) is not None
+		)
 		await deliver_to_session(
 			registry, backend, session_registry, logger, bound, target,
 			INSTEAD_PREFIX + noted if waiting else NOTICE_PREFIX + noted,

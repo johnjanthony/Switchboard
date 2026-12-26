@@ -494,13 +494,84 @@ async def test_a_question_parked_after_the_bridge_gave_up_still_ends_the_turn(tm
 
 
 @pytest.mark.asyncio
-async def test_a_bridge_s_question_in_another_conversation_still_ends_the_turn(tmp_path):
+async def test_a_bridge_s_question_in_a_conversation_the_session_left_does_not_end_the_turn(tmp_path):
 	service = _Service(tmp_path)
 	await _convened_while_parked(service)
-	assert await _pending_ask(service) == (True, True)
+	assert await _pending_ask(service) == (False, False)
 	service.ask()
 	await _until(lambda: any(p.future is not None for p in service.registry.all_pending()))
+	assert await _pending_ask(service) == (False, False)
+
+
+async def _to_everyone(service, text) -> str:
+	from server.inbound import INTERJECT_PREFIX, deliver_human_message
+	await deliver_human_message(service.registry, service.backend, service.sessions, service.logger, "conv-1", text)
+	return INTERJECT_PREFIX + text
+
+
+async def _to_the_session(service, text) -> str:
+	from server.inbound import deliver_to_session
+	await deliver_to_session(service.registry, service.backend, service.sessions, service.logger, "conv-1", "s1", text)
+	return text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deliver", [_to_everyone, _to_the_session])
+async def test_a_message_closes_a_parked_question_of_the_bridge(tmp_path, deliver):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await park_pending(service.registry, service.logger, service.record())
 	assert await _pending_ask(service) == (True, True)
+	service.record().notices.append("convened")
+	told = await deliver(service, "Forget that")
+	assert service.sessions.get("s1").pending_notices == ["convened", told]
+	assert service.backend.cancelled == [_RID]
+	assert service.registry.was_recently_resolved("conv-1", _RID)
+	assert await _answered(service.ask()) == (200, {"reply": told})
+	assert service.sessions.pop_notices("s1") == ["convened"]
+	assert len(service.backend.sent_questions) == 1
+	assert await _pending_ask(service) == (False, False)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deliver", [_to_everyone, _to_the_session])
+async def test_a_message_leaves_an_agent_s_own_parked_question_open(tmp_path, deliver):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", "abcd1234", msg_id="m1", question="Ship it?")
+	await deliver(service, "Forget that")
+	assert service.registry.find_by_request_id("conv-1", "abcd1234") is not None
+	assert service.backend.cancelled == []
+	(notice,) = service.sessions.pop_notices("s1")
+	assert notice.endswith("Forget that") and "interjected" not in notice
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("deliver", [_to_everyone, _to_the_session])
+async def test_a_message_that_wakes_a_wait_closes_a_parked_question_and_is_told_once(tmp_path, deliver):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", _RID, msg_id="m1", question="Ship it?")
+	conv = service.registry.conversations["conv-1"]
+	woken = asyncio.get_running_loop().create_future()
+	conv.wait_queue.append({
+		"member": conv.members_active["s1"], "future": woken, "waiting_kind": "msg_and_await", "block_position": 0.0,
+	})
+	told = await deliver(service, "Forget that")
+	assert "Forget that" in woken.result()
+	assert service.sessions.pop_notices("s1") == []
+	assert service.backend.cancelled == [_RID]
+	assert await _answered(service.ask()) == (200, {"reply": told})
+
+
+@pytest.mark.asyncio
+async def test_a_message_closes_the_parked_question_of_a_lost_session(tmp_path):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", _RID, msg_id="m1", question="Ship it?")
+	await make_member_dormant(
+		service.registry, "s1", reason="lost", message_for=lambda m: "lost", now=lambda: "2026-12-26T12:00:00+00:00",
+	)
+	told = await _to_everyone(service, "Forget that")
+	assert service.sessions.pop_notices("s1") == [told]
+	assert service.registry.pending_count == 0 and service.backend.cancelled == [_RID]
 
 
 @pytest.mark.asyncio

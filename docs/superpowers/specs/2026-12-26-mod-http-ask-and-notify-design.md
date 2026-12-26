@@ -30,7 +30,8 @@ The mod reaches John over the HTTP channel its inbox poll already uses, never th
 - 200 `{"reply": <the handler's text>}` is the end of it: John's words, a terminal envelope or an `ERROR:` line. The reply is kept for 15 minutes, so a request whose answer was lost on the way gets it again.
 - John's answer to a question that no request is waiting on is also queued as a session notice, since the mod may have given up. A request that still comes for it takes the notice back.
 - A question that ends without an answer while no request waits, parked or not (a timeout, a supersession, a combine, an `ERROR:` line that is not John's own words), queues a notice too, saying that it closed and why; a withdrawal, the session's end and John's force-end stay quiet.
-- An open question of the bridge counts as the session's live ask (`pending_ask` in the inbox answer) also while it is parked, in whichever conversation its card is, so a restart after the bridge gave up brings no redirect; an agent's own parked `ask_human` does not count.
+- An open question of the bridge counts as the session's live ask (`pending_ask` in the inbox answer) also while it is parked, in the conversation the session is bound to, so a restart after the bridge gave up brings no redirect; an agent's own parked `ask_human` does not count.
+- A message from John to the session instead of an answer closes the question, parked or not: the card is cancelled and the session is told in the message's own words, once. Left open, a parked one would keep the turn-end check off after John had moved on.
 - 503 means "ask again with the same id": the service is stopping, or the session sweep parked the question.
 - 400 is a malformed body.
 
