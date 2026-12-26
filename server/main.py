@@ -432,6 +432,51 @@ def _build_telemetry_route(session_registry, quota_store, backend, logger, regis
 	return telemetry
 
 
+async def _close_last_life(registry, backend, logger, session_id: str) -> None:
+	"""What a session kept for the life before this one goes: its member's revive window and its handoff."""
+	await close_revive_window(registry, backend, logger, session_id)
+	registry.handoffs.pop(session_id, None)
+
+
+async def _sign_of_life(
+	session_registry, registry, backend, logger, session_id: str, *,
+	cwd: str, interactive: bool | None, resumed: bool, trigger: str,
+) -> None:
+	"""A running process shows it is under this id: the same life, unless it resumed an ended session."""
+	rec = session_registry.get(session_id)
+	new_life = resumed and rec is not None and rec.state == "ended"
+	session_registry.record_seen(session_id, cwd=cwd, interactive=interactive, resumed=resumed)
+	if registry is None:
+		return
+	if new_life:
+		await _close_last_life(registry, backend, logger, session_id)
+	else:
+		await revive_member(registry, session_registry, backend, logger, session_id, trigger=trigger)
+
+
+def _build_seen_route(session_registry: SessionRegistry, logger, registry=None, backend=None):
+	"""POST /sessions/{sid}/seen {cwd, interactive, resumed} - the mod of a process
+	that moved to another session id (/clear, /branch, /resume). Always 200."""
+	async def seen(request: Request):
+		session_id = request.path_params["sid"]
+		try:
+			body = await request.json()
+			if not isinstance(body, dict):
+				raise ValueError(f"not an object: {type(body).__name__}")
+		except ValueError as exc:
+			await logger.info(f"session_seen_malformed: session={session_id} {exc!r}")
+			return JSONResponse({}, status_code=200)
+		cwd = body.get("cwd") if isinstance(body.get("cwd"), str) else ""
+		interactive = body.get("interactive")
+		await _sign_of_life(
+			session_registry, registry, backend, logger, session_id, cwd=cwd,
+			interactive=interactive if isinstance(interactive, bool) else None,
+			resumed=body.get("resumed") is True, trigger="load",
+		)
+		return JSONResponse({}, status_code=200)
+	return seen
+
+
 def _build_session_start_route(session_registry: SessionRegistry, logger, registry=None, backend=None):
 	"""POST /session_start — SessionStart hook ingest. Always 200 (hook contract)."""
 	async def session_start(request: Request):
@@ -453,18 +498,19 @@ def _build_session_start_route(session_registry: SessionRegistry, logger, regist
 					f"dormant supersession rules in the roadmap"
 				)
 		interactive = body.get("interactive")
-		session_registry.record_session_start(
-			session_id, cwd=cwd, start_source=source, interactive=interactive if isinstance(interactive, bool) else None,
-			reload=body.get("reload") is True,
-		)
+		if not isinstance(interactive, bool):
+			interactive = None
+		# The mod's session.start also fires after a hot reload inside the same
+		# process; that is the same life showing itself, not a new one.
+		if body.get("reload") is True:
+			await _sign_of_life(
+				session_registry, registry, backend, logger, session_id, cwd=cwd, interactive=interactive,
+				resumed=False, trigger="reload",
+			)
+			return JSONResponse({}, status_code=200)
+		session_registry.record_session_start(session_id, cwd=cwd, start_source=source, interactive=interactive)
 		if registry is not None:
-			# The mod's session.start also fires after a hot reload inside the same
-			# process; that is the same life showing itself, not a new one.
-			if body.get("reload") is True:
-				await revive_member(registry, session_registry, backend, logger, session_id, trigger="reload")
-			else:
-				await close_revive_window(registry, backend, logger, session_id)
-				registry.handoffs.pop(session_id, None)
+			await _close_last_life(registry, backend, logger, session_id)
 		return JSONResponse({}, status_code=200)
 	return session_start
 
@@ -1432,6 +1478,14 @@ async def _run(config: Config) -> None:
 		"/sessions/{sid}/inbox",
 		_build_inbox_route(registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox, held=held),
 		methods=["GET"],
+	)
+	app.add_route(
+		"/sessions/{sid}/seen",
+		_with_route_limit(
+			_build_seen_route(session_registry, logger, registry=registry, backend=backend),
+			route_limiter, "/sessions/seen", logger,
+		),
+		methods=["POST"],
 	)
 	app.add_route(
 		"/sessions/{sid}/succeed",

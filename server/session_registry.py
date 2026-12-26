@@ -221,7 +221,7 @@ class SessionRegistry:
 
 	def record_session_start(
 		self, cli_session_id: str, *, cwd: str, cli: str = "claude", start_source: str | None = None,
-		interactive: bool | None = None, reload: bool = False,
+		interactive: bool | None = None,
 	) -> SessionRecord:
 		from server.conversation_ops import _infer_surface
 		self._life[cli_session_id] = self._mono()
@@ -241,19 +241,51 @@ class SessionRegistry:
 		rec.last_transition_source = "session_start"
 		if interactive is not None:
 			rec.interactive = interactive
-		# A new process starts on the session's own model. A reload that still
-		# holds a pick reports it again at its first poll.
+		# A new process starts on the session's own model.
 		rec.control_supported = False
 		rec.control_model = None
 		rec.control_effort = None
-		# Reported again at the first poll, after a reload too.
+		# Reported again at the first poll.
 		rec.background_agents = None
 		rec.can_hand_off = False
-		if not reload:
-			rec.handoff_requested_at = None
-			rec.control_request = None
-			self._drop_stop(rec)
+		rec.handoff_requested_at = None
+		rec.control_request = None
+		self._drop_stop(rec)
 		self._fire_mirror(rec)
+		return rec
+
+	def record_seen(
+		self, cli_session_id: str, *, cwd: str, interactive: bool | None, resumed: bool,
+	) -> SessionRecord:
+		"""A running process is under this id now: its plugin reloaded, or it
+		cleared, branched or resumed. The same life, so what the record holds of the
+		turn, the phone's pick and the mod's reports stays. An ended record stays
+		ended unless resumed: the person opened that session again, a new life."""
+		existing = self._records.get(cli_session_id)
+		if existing is not None and existing.state == "ended":
+			if resumed:
+				return self.record_session_start(cli_session_id, cwd=cwd, start_source="resume", interactive=interactive)
+			self._life[cli_session_id] = self._mono()
+			return existing
+		self._life[cli_session_id] = self._mono()
+		rec = self._ensure(cli_session_id, source="hook")
+		before = None if existing is None else rec.to_payload()
+		if cwd and not rec.cwd:
+			from server.conversation_ops import _infer_surface
+			rec.cwd = cwd
+			rec.surface = _infer_surface(cwd)
+		if interactive is not None:
+			rec.interactive = interactive
+		if rec.state == "lost":
+			rec.state = "idle"
+			rec.end_reason = None
+			rec.last_transition_source = "seen"
+			# The stamp that lost it would lose it again before its next poll.
+			self._polls.pop(cli_session_id, None)
+		changed = before is None or rec.to_payload() != before
+		rec.last_event_at = self._now()
+		if changed:
+			self._fire_mirror(rec)
 		return rec
 
 	def upsert_from_hook(
