@@ -1,4 +1,4 @@
-import type { EngineInterface, FsStat, HttpInit, HttpResponse, McpToolResult, Register, Timer, ToolCallResult } from 'claude-code'
+import type { EngineInterface, FsStat, HttpResponse, McpToolResult, Register, ToolCallResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { AskQuestion } from './ask'
@@ -7,7 +7,7 @@ import type { InFlight, SettledBody } from './approval'
 import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './approval'
 import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
-import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, parseInboxBody, requestHeaders } from './client'
+import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, NOTIFY_TIMEOUT_MS, noticeRefusal, parseInboxBody, requestHeaders } from './client'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -70,33 +70,23 @@ async function noteUnauthorized($: EngineInterface, status: number): Promise<voi
 	$.ui.log('switchboard: the server refused this session (401). Set SWITCHBOARD_TOKEN to the server token; until then phone messages cannot reach this session.')
 }
 
-// $.http.fetch has no timeout of its own, and an awaited $ call does not count
-// against a hook's budget, so every server call is bounded here.
-async function fetchBounded($: EngineInterface, url: string, init: HttpInit): Promise<HttpResponse> {
-	let timer: Timer | undefined
-	const timedOut = new Promise<never>((_resolve, reject) => {
-		timer = $.clock.after(FETCH_TIMEOUT_MS, () => reject(new Error(`no answer within ${FETCH_TIMEOUT_MS} ms`)))
-	})
-	try {
-		return await Promise.race([$.http.fetch(url, init), timedOut])
-	} finally {
-		timer?.cancel()
-	}
-}
-
-async function postJson($: EngineInterface, path: string, body: Record<string, unknown>): Promise<HttpResponse> {
-	const res = await fetchBounded($, `${await baseUrl($)}${path}`, {
+// An awaited $ call does not count against a hook's budget, so every server call
+// carries its own timeout; the engine's default is 30 s.
+async function postJson($: EngineInterface, path: string, body: Record<string, unknown>, timeoutMs = FETCH_TIMEOUT_MS): Promise<HttpResponse> {
+	const res = await $.http.fetch(`${await baseUrl($)}${path}`, {
 		method: 'POST',
 		headers: await headers($, true),
 		body: JSON.stringify(body),
+		timeoutMs,
 	})
 	await noteUnauthorized($, res.status)
 	return res
 }
 
 async function fetchInbox($: EngineInterface, sessionId: string): Promise<InboxAnswer> {
-	const res = await fetchBounded($, `${await baseUrl($)}/sessions/${encodeURIComponent(sessionId)}/inbox`, {
+	const res = await $.http.fetch(`${await baseUrl($)}/sessions/${encodeURIComponent(sessionId)}/inbox`, {
 		headers: await headers($, false),
+		timeoutMs: FETCH_TIMEOUT_MS,
 	})
 	await noteUnauthorized($, res.status)
 	if (!res.ok) throw new Error(`inbox answered ${res.status}`)
@@ -853,15 +843,14 @@ async function notifyRedirectCap($: EngineInterface): Promise<void> {
 	await tellJohn($, REDIRECT_CAP_NOTICE)
 }
 
+// Over HTTP, not MCP: a notice must get through when the MCP connection is what broke.
 async function tellJohn($: EngineInterface, message: string): Promise<void> {
 	try {
-		const result = await $.mcp.call('switchboard', 'notify_human', {
-			message,
-			sender: 'Claude',
-			cli_session_id: await $.session.id(),
-			cwd: await $.session.cwd(),
-		})
-		if (result.isError) $.ui.log(`switchboard: could not notify John: ${replyText(result)}`, { to: 'debug' })
+		const path = `/sessions/${encodeURIComponent(await $.session.id())}/notify`
+		const res = await postJson($, path, { message, cwd: await $.session.cwd() }, NOTIFY_TIMEOUT_MS)
+		if (!res.ok) throw new Error(`answered ${res.status}`)
+		const refusal = noticeRefusal(res.text)
+		if (refusal !== null) $.ui.log(`switchboard: could not notify John: ${refusal}`, { to: 'debug' })
 	} catch (error) {
 		$.ui.log(`switchboard: could not notify John: ${String(error)}`, { to: 'debug' })
 	}
@@ -931,7 +920,7 @@ export const register: Register = on => {
 		const { tool, tool_use_id: toolUseId, agentId, ...input } = e
 		const sessionId = await $.session.id()
 		const cwd = await $.session.cwd()
-		// The mod's own $.mcp.call (the cap notice, the AskUserQuestion bridge) comes
+		// The mod's own $.mcp.call (the AskUserQuestion bridge) comes
 		// through here too. Its result goes back to the mod, never the model, so it
 		// takes no held messages; outside a turn it posts no status over the turn's clear.
 		const own = isOwnCall(next.origin)

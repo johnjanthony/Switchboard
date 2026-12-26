@@ -104,13 +104,14 @@ async function awayTurn($: Engine, w: ReturnType<typeof world>, id: string, inbo
 	await w.clock.settle()
 }
 
-const CAP_CALL = { server: 'switchboard', tool: 'notify_human', args: { message: REDIRECT_CAP_NOTICE, sender: 'Claude', cli_session_id: 'S1', cwd: 'C:/Work/X' } }
+const CAP_POST = ['S1/notify', { message: REDIRECT_CAP_NOTICE, cwd: 'C:/Work/X' }]
+const noticePosts = (w: ReturnType<typeof world>) => postsTo(w, '/notify').map(s => [s.url.split('/sessions/')[1], s.body])
 
 test('an agent that keeps answering in text gets two redirects, then John is told once', async ($, on) => {
 	const w = world(on)
 	for (const id of ['T1', 'T2', 'T3', 'T4']) await awayTurn($, w, id)
 	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 })
 
 test('a typed prompt starts a new chain', async ($, on) => {
@@ -119,7 +120,7 @@ test('a typed prompt starts a new chain', async ($, on) => {
 	await $.prompt.submit({ text: 'carry on', wait: false, origin: { kind: 'composer' } })
 	await awayTurn($, w, 'T4')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'carry on', R])
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 })
 
 test('messages riding the redirect start a new chain', async ($, on) => {
@@ -129,14 +130,14 @@ test('messages riding the redirect start a new chain', async ($, on) => {
 	await awayTurn($, w, 'T3', { notices: ['John (from phone): wait'] })
 	for (const id of ['T4', 'T5', 'T6']) await awayTurn($, w, id)
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, `John (from phone): wait\n\n${R}`, R, R])
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 })
 
 test('a phone message after the cap starts a new chain', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 	w.inbox.push({ away: true, notices: ['John (from phone): carry on'] })
 	await w.clock.advance(2000)
 	await awayTurn($, w, 'T4')
@@ -150,7 +151,7 @@ test('a blocking ask_human that ran starts a new chain', async ($, on) => {
 	await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })
 	await awayTurn($, w, 'T3')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, R])
-	expect(w.mcpCalls).toEqual([])
+	expect(noticePosts(w)).toEqual([])
 })
 
 test('an answered AskUserQuestion starts a new chain', async ($, on) => {
@@ -175,7 +176,7 @@ test('a rejected ask_human does not start a new chain', async ($, on) => {
 	await awayTurn($, w, 'T2')
 	await awayTurn($, w, 'T3')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 })
 
 test('a background ask_human does not start a new chain', async ($, on) => {
@@ -185,7 +186,7 @@ test('a background ask_human does not start a new chain', async ($, on) => {
 	await awayTurn($, w, 'T2')
 	await awayTurn($, w, 'T3')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(w.mcpCalls).toEqual([CAP_CALL])
+	expect(noticePosts(w)).toEqual([CAP_POST])
 })
 
 test('a live ask, or away mode off, at a turn end starts a new chain', async ($, on) => {
@@ -200,17 +201,61 @@ test('a live ask, or away mode off, at a turn end starts a new chain', async ($,
 	await w.clock.settle()
 	await awayTurn($, w, 'T7')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, R, R, R])
-	expect(w.mcpCalls).toEqual([])
+	expect(noticePosts(w)).toEqual([])
+})
+
+// Three away-mode turn ends: two redirects, then the cap notice.
+async function reachCap($: Engine, w: ReturnType<typeof world>): Promise<void> {
+	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
+}
+
+const refusals = (w: ReturnType<typeof world>) => w.logs.filter(l => l.to === 'debug' && l.text.includes('could not notify John'))
+
+test('a notice is sent although the MCP connection is down', async ($, on) => {
+	const w = world(on)
+	w.mcpError = 'switchboard is not connected'
+	await reachCap($, w)
+	expect(noticePosts(w)).toEqual([CAP_POST])
+	expect(refusals(w)).toEqual([])
+})
+
+test('a notice delivered to John at his desk is not logged as a failure', async ($, on) => {
+	const w = world(on)
+	w.notifyReply = 'ERROR: John is at his desk (notification delivered to phone anyway).'
+	await reachCap($, w)
+	expect(noticePosts(w)).toEqual([CAP_POST])
+	expect(refusals(w)).toEqual([])
+})
+
+test('a refused notice is logged with the server\'s reason', async ($, on) => {
+	const w = world(on)
+	w.notifyReply = 'ERROR: rate limited'
+	await reachCap($, w)
+	expect(refusals(w).map(l => l.text)).toEqual(['switchboard: could not notify John: ERROR: rate limited'])
 })
 
 test('a failed cap notice is only logged, and the session still goes idle', async ($, on) => {
 	const w = world(on)
-	w.mcpError = 'switchboard is not connected'
-	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
+	w.notifyStatus = 500
+	await reachCap($, w)
 	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not notify John'))).toBe(true)
+	expect(refusals(w).map(l => l.text)).toEqual(['switchboard: could not notify John: Error: answered 500'])
+	expect(w.mcpCalls).toEqual([])
 	await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'next'])
+})
+
+test('every request carries its own timeout, a notice the longer one', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await reachCap($, w)
+	await w.clock.advance(2000)
+	await $.session.end({ reason: 'prompt_input_exit', sessionId: 'S1', resume: { id: 'S1' } })
+	const routes = w.sent.map(s => [s.url.split('/').at(-1), s.timeoutMs])
+	for (const route of ['session_start', 'inbox', 'agent_status', 'telemetry', 'notify', 'session_end']) {
+		expect(routes.map(r => r[0])).toContain(route)
+	}
+	expect(routes.filter(r => r[1] !== (r[0] === 'notify' ? 15_000 : 1_500))).toEqual([])
 })
 
 test('at the desk, messages waiting at turn end are delivered on their own', async ($, on) => {

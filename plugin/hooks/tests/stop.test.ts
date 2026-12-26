@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { abortedTaskId, STOP_NOTE, wakeUpTaskId } from '../stop'
 import type { World } from './harness'
-import { postsTo, startSession, world } from './harness'
+import { notices, postsTo, startSession, world } from './harness'
 
 type $ = Parameters<typeof startSession>[0]
 const HI = 'John (from phone): hi'
@@ -172,7 +172,7 @@ test('an agent that cannot be stopped stays counted, John is told, and its own r
 	await poll(w)
 	expect(w.stoppedTasks).toEqual(['A2'])
 	expect(counts(w).at(-1)).toBe(1)
-	expect(w.mcpCalls.map(c => c.args.message)).toEqual(['Stop could not end 1 background agent, which is still working.'])
+	expect(notices(w)).toEqual(['Stop could not end 1 background agent, which is still working.'])
 	await end($, w, 'T-A', 'answer', 'A1')
 	await notified($, 'A1')
 	expect(w.prompts.map(p => p.text)).toEqual([wakeUp('A1')])

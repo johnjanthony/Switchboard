@@ -3,7 +3,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import type { Handoff } from '../handoff'
 import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, successorPrompt } from '../handoff'
 import type { World } from './harness'
-import { postsTo, startSession, world } from './harness'
+import { notices, postsTo, startSession, world } from './harness'
 
 type $ = Parameters<typeof startSession>[0]
 const HI = 'John (from phone): hi'
@@ -87,7 +87,7 @@ test('a turn John stopped after hand_off is not handed off, now or later', async
 	await handOff($, w)
 	await end($, w, 'aborted')
 	expect(w.commandsRun).toEqual([])
-	expect(w.mcpCalls.map(c => c.args.message)).toEqual([HANDOFF_CANCELLED])
+	expect(notices(w)).toEqual([HANDOFF_CANCELLED])
 	expect(cancels(w)).toBe(1)
 	await $.turn.start({ text: '', turnId: 'T1' })
 	await end($, w)
@@ -130,8 +130,8 @@ test('a session that was not cleared stays as it was, and John gets the prompt',
 	await poll(w, { notices: [HI] })
 	await end($, w)
 	expect(reports(w)).toEqual([])
-	expect(String(w.mcpCalls[0]?.args.message)).toContain(H.nextPrompt)
-	expect(String(w.mcpCalls[0]?.args.message)).toContain('still the same session')
+	expect(String(notices(w)[0])).toContain(H.nextPrompt)
+	expect(String(notices(w)[0])).toContain('still the same session')
 	expect(cancels(w)).toBe(1)
 	await poll(w)
 	expect(w.prompts.map(p => p.text)).toEqual([HI])
@@ -207,7 +207,7 @@ test('Stop pressed as the turn ends cancels the handoff', async ($, on) => {
 	await end($, w)
 	expect(w.commandsRun).toEqual([])
 	expect(cancels(w)).toBe(1)
-	expect(w.mcpCalls.map(c => c.args.message)).toEqual([HANDOFF_CANCELLED])
+	expect(notices(w)).toEqual([HANDOFF_CANCELLED])
 	await poll(w, { notices: [HI] })
 	expect(w.prompts.map(p => p.text)).toHaveLength(1)
 	expect(w.prompts[0]?.text).toContain(HI)
@@ -264,6 +264,6 @@ test('a fresh session that does not start is told to John as such', async ($, on
 	await handOff($, w)
 	w.rejectSubmit = true
 	await end($, w)
-	expect(String(w.mcpCalls[0]?.args.message)).toContain('was cleared')
-	expect(String(w.mcpCalls[0]?.args.message)).not.toContain('still the same session')
+	expect(String(notices(w)[0])).toContain('was cleared')
+	expect(String(notices(w)[0])).not.toContain('still the same session')
 })

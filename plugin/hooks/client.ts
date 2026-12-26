@@ -11,6 +11,9 @@ export const DEFAULT_BASE_URL = 'http://127.0.0.1:9876'
 // drops packets) must not stall a turn end or freeze the poller.
 export const FETCH_TIMEOUT_MS = 1_500
 
+// The server writes a notice to Firebase and sends its push before it answers.
+export const NOTIFY_TIMEOUT_MS = 15_000
+
 export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean; control: ControlRequest | null }
 
 export type StatusBody = { session_id: string; state: string; event: string; cwd?: string; detail?: string }
@@ -32,4 +35,16 @@ export function parseInboxBody(text: string): InboxAnswer {
 	const raw = data as Record<string, unknown>
 	const notices = Array.isArray(raw.notices) ? raw.notices.filter((n): n is string => typeof n === 'string') : []
 	return { notices, stop: raw.stop === true, away: raw.away === true, pending_ask: raw.pending_ask === true, control: parseControl(raw.control) }
+}
+
+// A notice sent while John is at his desk answers with an ERROR: line, and was
+// delivered all the same.
+const DELIVERED_AT_DESK = 'ERROR: John is at his desk (notification delivered to phone anyway)'
+
+// The server's reason for not delivering a notice, or null when it did. Throws on
+// a body with no reply.
+export function noticeRefusal(text: string): string | null {
+	const reply = (JSON.parse(text) as { reply?: unknown } | null)?.reply
+	if (typeof reply !== 'string') throw new Error(`notify answered without a reply: ${text}`)
+	return reply.startsWith('ERROR:') && !reply.startsWith(DELIVERED_AT_DESK) ? reply : null
 }

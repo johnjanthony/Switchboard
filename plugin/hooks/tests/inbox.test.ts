@@ -149,8 +149,11 @@ test('a poll the server never answers times out, and the poller recovers', async
 	await startSession($, w)
 	w.hangFetch = true
 	await w.clock.advance(2000)
-	await w.clock.advance(1500)
-	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('no answer within 1500 ms'))).toBe(true)
+	await w.clock.advance(1499)
+	const timedOut = () => w.logs.some(l => l.to === 'debug' && l.text.includes('no answer within 1500 ms'))
+	expect(timedOut()).toBe(false)
+	await w.clock.advance(1)
+	expect(timedOut()).toBe(true)
 	w.hangFetch = false
 	w.inbox.push({ notices: ['John (from phone): still there?'] })
 	await w.clock.advance(4000)

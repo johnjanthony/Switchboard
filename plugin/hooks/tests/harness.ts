@@ -5,7 +5,13 @@ import { mock } from 'claude-code/testing'
 // A fake world beneath the switchboard mod for `claude plugin test`. Set its
 // fields to shape what the "engine" answers; read them to see what the mod did.
 
-export type Sent = { url: string; method: string; headers: Record<string, string>; body: Record<string, unknown> | null }
+export type Sent = {
+	url: string
+	method: string
+	headers: Record<string, string>
+	body: Record<string, unknown> | null
+	timeoutMs: number | undefined
+}
 
 export type World = {
 	clock: ReturnType<typeof mock.clock>
@@ -38,6 +44,9 @@ export type World = {
 	clearRefused: boolean
 	// Runs while a clear is under way, before the session id changes.
 	onClear: (() => Promise<void>) | null
+	// The status and the reply the server answers a notice with.
+	notifyStatus: number
+	notifyReply: string
 	// The status the server answers a successor's report with.
 	succeedStatus: number
 	// Set to make $.turn.abort reject.
@@ -122,6 +131,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		commandsRun: [],
 		clearRefused: false,
 		onClear: null,
+		notifyStatus: 200,
+		notifyReply: 'ok',
 		succeedStatus: 200,
 		abortError: null,
 		mcpError: null,
@@ -239,10 +250,18 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('http.fetch', (_$, e) => {
 		// The mod sends only JSON text; a bytes body ({ base64 }) would be a bug.
 		const body = typeof e.init?.body === 'string' ? (JSON.parse(e.init.body) as Record<string, unknown>) : null
-		w.sent.push({ url: e.url, method: e.init?.method ?? 'GET', headers: e.init?.headers ?? {}, body })
+		const timeoutMs = e.init?.timeoutMs
+		w.sent.push({ url: e.url, method: e.init?.method ?? 'GET', headers: e.init?.headers ?? {}, body, timeoutMs })
 		if (w.fetchError !== null) return { deny: w.fetchError }
-		// A server that accepts the connection and never answers.
-		if (w.hangFetch) return new Promise<never>(() => {})
+		// A server that accepts the connection and never answers: only the call's own timeout ends it.
+		if (w.hangFetch) {
+			if (timeoutMs === undefined) return new Promise<never>(() => {})
+			return w.clock.sleep(timeoutMs).then(() => ({ deny: `no answer within ${timeoutMs} ms` }))
+		}
+		if (e.url.endsWith('/notify')) {
+			const text = JSON.stringify({ reply: w.notifyReply })
+			return { value: { status: w.notifyStatus, ok: w.notifyStatus === 200, headers: {}, text } }
+		}
 		if (e.url.endsWith('/telemetry')) return { value: { status: w.telemetryStatus, ok: w.telemetryStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
@@ -322,6 +341,11 @@ export function inboxPolls(w: World): Sent[] {
 
 export function postsTo(w: World, path: string): Sent[] {
 	return w.sent.filter(s => s.method === 'POST' && s.url.endsWith(path))
+}
+
+// The notices the mod sent John, as their texts.
+export function notices(w: World): unknown[] {
+	return postsTo(w, '/notify').map(s => s.body?.message)
 }
 
 // An interactive session, idle, with its poller started.

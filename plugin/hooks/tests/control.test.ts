@@ -2,7 +2,7 @@ import { describe, expect, test } from 'claude-code/testing'
 
 import { parseControl } from '../control'
 import type { World } from './harness'
-import { postsTo, runCommand, startSession, step, world } from './harness'
+import { notices, postsTo, runCommand, startSession, step, world } from './harness'
 
 type $ = Parameters<typeof startSession>[0]
 const OWN = { model: 'claude-opus-5-6', effort: 'xhigh' as const }
@@ -152,10 +152,10 @@ test('a pick whose first turn fails is dropped and John is told; a later failure
 	await startSession($, w)
 	await poll(w, PICK)
 	await end($, w, 'error')
-	expect(w.mcpCalls).toHaveLength(0)
+	expect(notices(w)).toEqual([])
 	await step($, OWN)
 	await end($, w, 'error')
-	expect(w.mcpCalls.map(c => c.args.message)).toEqual(['The first turn on sonnet at high effort ended in an error, so this session is back on its own model and effort.'])
+	expect(notices(w)).toEqual(['The first turn on sonnet at high effort ended in an error, so this session is back on its own model and effort.'])
 	await step($, OWN)
 	expect(w.requests.at(-1)).toEqual(OWN)
 
@@ -166,7 +166,7 @@ test('a pick whose first turn fails is dropped and John is told; a later failure
 	await end($, w, 'error')
 	await step($, OWN)
 	expect(w.requests.at(-1)).toEqual({ model: 'sonnet', effort: 'high' })
-	expect(w.mcpCalls).toHaveLength(1)
+	expect(notices(w)).toHaveLength(1)
 })
 
 test('after /clear the new session runs on its own model and reports so', async ($, on) => {
