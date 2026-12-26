@@ -54,7 +54,7 @@ describe('askedJohn', () => {
 test('the redirect text keeps its first and last lines and says a failed ask is not a live question', () => {
 	expect(R.startsWith('You are in away mode. John is on his phone, not watching the terminal.\n')).toBe(true)
 	expect(R.endsWith('Only call set_away_mode(False) if John has explicitly told you he is back.')).toBe(true)
-	expect(R).toContain('Only if your ask_human call came back saying it was moved to a background task (~120s) is a question still live')
+	expect(R).toContain('A question is still live only if your ask_human call came back saying it was moved to a background task (~120s), or your AskUserQuestion came back saying his reply will arrive as a message and none has answered or closed it since: then do NOT call ask_human again')
 	expect(R).toContain('An ask_human that was denied, rejected or returned an error is NOT a live question: call ask_human again.')
 	expect(REDIRECT_CAP_NOTICE).toBe('This session ended 3 turns in a row without asking you anything, so the away-mode reminder has stopped. It is idle now; reply here to give it its next instruction.')
 })

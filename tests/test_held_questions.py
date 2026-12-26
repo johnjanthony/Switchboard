@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock
 
 import pytest
+from starlette.requests import Request
 
 from server.config import Config
 from server.gateway import build_tool_handlers
@@ -15,7 +16,14 @@ from server.gateway.dispatch import resolve_open_question
 from server.gateway.pending_lifecycle import park_pending
 from server.held_questions import KEPT_SECONDS, HeldQuestions, held_request_id
 from server.logging_jsonl import JsonlLogger
-from server.main import _build_fastmcp, _build_notify_route, _build_question_withdraw_route, _build_questions_route
+from server.main import (
+	_build_away_mode_route,
+	_build_fastmcp,
+	_build_inbox_route,
+	_build_notify_route,
+	_build_question_withdraw_route,
+	_build_questions_route,
+)
 from server.member_lifecycle import make_member_dormant
 from server.registry import Registry
 from server.service_stop import ServiceStop
@@ -211,6 +219,7 @@ async def test_a_reply_that_was_lost_on_the_way_is_given_again_for_fifteen_minut
 	assert await _answered(asked_anew) == (200, {"reply": "No"})
 
 
+_RID = held_request_id("s1", "toolu_1-0")
 _NOTICE = "John answered your earlier question 'Ship it?': Yes"
 
 
@@ -302,25 +311,204 @@ async def test_an_old_request_dropping_while_its_replacement_waits_queues_no_not
 	assert service.sessions.pop_notices("s1") == []
 
 
+_CLOSED = "Your earlier question 'Ship it?' closed without an answer: "
+_AGAIN = " Ask it again if you still need the answer."
+_TIMED_OUT = _CLOSED + "John did not reply in time." + _AGAIN
+_REPLACED = _CLOSED + "a newer question from this session replaced it."
+_COMBINED = _CLOSED + "the conversation it was asked in was combined into another." + _AGAIN
+
+
+async def _next_question(service) -> asyncio.Task:
+	"""The session asks John something else, which supersedes an open question."""
+	newer = asyncio.create_task(service.handlers.ask_human("Merge it?", "Claude", cli_session_id="s1", cwd="C:/Work/X"))
+	await _until(lambda: any(p.question == "Merge it?" for p in service.registry.all_pending()))
+	return newer
+
+
+async def _combine(service) -> None:
+	await service.handlers.combine_conversations("conv-1", "conv-2", cli_session_id="s2", cwd="C:/Work/X")
+
+
 @pytest.mark.asyncio
-async def test_a_question_that_ends_without_an_answer_queues_no_notice(tmp_path):
-	from server.gateway.pending_lifecycle import terminate_pending
+async def test_a_question_that_times_out_with_nobody_waiting_is_told_until_a_request_collects_it(tmp_path):
+	service = _Service(tmp_path, timeout_seconds=0.2)
+	await _open_with_nobody_waiting(service)
+	await _ended(service)
+	assert service.sessions.get("s1").pending_notices == [_TIMED_OUT]
+	assert await _answered(service.ask()) == (200, {"reply": '{"status": "timeout"}'})
+	assert service.sessions.get("s1").pending_notices == []
+
+
+@pytest.mark.asyncio
+async def test_a_question_superseded_with_nobody_waiting_is_told(tmp_path):
 	service = _Service(tmp_path)
 	await _open_with_nobody_waiting(service)
-	await terminate_pending(
-		service.registry, service.backend, service.logger, service.record(), resolve_text="__CONVERSATION_ENDED__",
-	)
+	newer = await _next_question(service)
 	await _ended(service)
-	assert await _answered(service.ask()) == (200, {"reply": '{"status": "conversation_ended", "cause": "ended"}'})
-	assert service.sessions.pop_notices("s1") == []
+	assert service.sessions.pop_notices("s1") == [_REPLACED]
+	newer.cancel()
 
 
 @pytest.mark.asyncio
-async def test_an_error_nobody_waits_for_queues_no_notice(tmp_path):
+async def test_a_question_whose_conversation_is_combined_with_nobody_waiting_is_told(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await _combine(service)
+	await _ended(service)
+	assert service.sessions.pop_notices("s1") == [_COMBINED]
+
+
+@pytest.mark.asyncio
+async def test_a_question_that_fails_with_nobody_waiting_is_told_with_its_error(tmp_path):
 	service = _Service(tmp_path, away=False)
 	service.held.wait_for("s1", "toolu_1-0", question="Ship it?", suggestions=None, cwd="")
 	await _ended(service)
+	assert service.sessions.pop_notices("s1") == [
+		_CLOSED + "John is at his desk. Ask this question via the terminal." + _AGAIN]
+
+
+@pytest.mark.asyncio
+async def test_an_end_that_a_waiting_request_collects_is_not_told(tmp_path):
+	service = _Service(tmp_path, timeout_seconds=0.2)
+	assert await _answered(service.ask()) == (200, {"reply": '{"status": "timeout"}'})
 	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_an_answer_that_reads_like_an_error_is_an_answer(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	await service.answer("ERROR: is what the build says")
+	await _ended(service)
+	assert service.sessions.pop_notices("s1") == [
+		"John answered your earlier question 'Ship it?': ERROR: is what the build says"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parked", [False, True])
+async def test_a_question_john_force_ended_stays_quiet(tmp_path, parked):
+	from server.gateway.dispatch import handle_force_end
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	if parked:
+		await park_pending(service.registry, service.logger, service.record())
+	await handle_force_end(service.registry, "conv-1", service.backend, service.logger)
+	await _ended(service)
+	assert await _answered(service.ask()) == (200, {"reply": '{"status": "conversation_ended", "cause": "force-ended"}'})
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("parked", [False, True])
+async def test_the_end_of_the_session_stays_quiet(tmp_path, parked):
+	from server.cli_session_end import end_pendings
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	if parked:
+		await park_pending(service.registry, service.logger, service.record())
+	await end_pendings(service.registry, service.backend, service.logger, "conv-1", "s1", permanent=True)
+	await _until(lambda: not service.held._open and service.backend.cancelled == [_RID])
+	assert service.sessions.pop_notices("s1") == []
+
+
+async def _expire(service) -> None:
+	from server.gateway.dispatch import _parked_sweep_once
+	later = datetime.now(timezone.utc) + timedelta(hours=73)
+	assert await _parked_sweep_once(service.registry, service.backend, service.logger, max_age_hours=72, now=later) == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("end, reply, notice", [
+	(_expire, {"status": "timeout"}, _TIMED_OUT),
+	(_next_question, {"status": "superseded"}, _REPLACED),
+	(_combine, {"status": "conversation_ended", "cause": "combined into conv-2; re-ask your question there"}, _COMBINED),
+])
+async def test_a_parked_question_that_ends_without_an_answer_is_told_and_not_asked_again(tmp_path, end, reply, notice):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", _RID, msg_id="m1", question="Ship it?")
+	newer = await end(service)
+	assert service.sessions.get("s1").pending_notices == [notice]
+	cards = len(service.backend.sent_questions)
+	status, body = await _answered(service.ask())
+	assert (status, json.loads(body["reply"])) == (200, reply)
+	assert service.sessions.get("s1").pending_notices == []
+	assert len(service.backend.sent_questions) == cards
+	if newer is not None:
+		newer.cancel()
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_a_parked_twin_leaves_the_live_question_its_answer(tmp_path):
+	service = _Service(tmp_path)
+	await _open_with_nobody_waiting(service)
+	service.registry.add_parked("conv-0", "s1", "Claude", _RID, msg_id="m0", question="Ship it?")
+	await _expire(service)
+	assert service.sessions.pop_notices("s1") == []
+	await service.answer("Yes")
+	await _until(lambda: service.sessions.get("s1").pending_notices == [_NOTICE])
+
+
+@pytest.mark.asyncio
+async def test_the_end_of_an_agent_s_own_parked_question_is_not_told(tmp_path):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", "abcd1234", msg_id="m1", question="Ship it?")
+	await _expire(service)
+	assert service.sessions.pop_notices("s1") == []
+
+
+@pytest.mark.asyncio
+async def test_a_withdrawn_question_that_was_timing_out_is_not_told(tmp_path):
+	service = _Service(tmp_path, timeout_seconds=0.2)
+	service.backend.cancel_gate = asyncio.Event()
+	await _open_with_nobody_waiting(service)
+	await _until(lambda: service.backend.cancelling == 1)
+	withdrawal = asyncio.create_task(service.withdraw())
+	await asyncio.sleep(0.02)
+	service.backend.cancel_gate.set()
+	await withdrawal
+	assert service.sessions.pop_notices("s1") == []
+
+
+async def _pending_ask(service, sid="s1") -> tuple[bool, bool]:
+	"""What the inbox and GET /away-mode say of the session's question."""
+	inbox = await _build_inbox_route(service.registry, service.sessions, service.backend, service.logger)(
+		_request({}, asyncio.Event(), {"sid": sid}))
+	away = await _build_away_mode_route(service.registry)(
+		Request({"type": "http", "method": "GET", "headers": [], "query_string": f"session_id={sid}".encode()}))
+	return json.loads(inbox.body)["pending_ask"], json.loads(away.body)["pending_ask"]
+
+
+@pytest.mark.asyncio
+async def test_a_question_parked_after_the_bridge_gave_up_still_ends_the_turn(tmp_path):
+	before = _Service(tmp_path)
+	await _open_with_nobody_waiting(before)
+	assert await _pending_ask(before) == (True, True)
+	before.stop.raise_()
+	await before.held.aclose()
+	after = before.restarted(tmp_path)
+	assert after.record().future is None
+	assert await _pending_ask(after) == (True, True)
+	assert await _pending_ask(after, "s2") == (False, False)
+	await after.answer("Yes")
+	assert await _pending_ask(after) == (False, False)
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_s_question_in_another_conversation_still_ends_the_turn(tmp_path):
+	service = _Service(tmp_path)
+	await _convened_while_parked(service)
+	assert await _pending_ask(service) == (True, True)
+	service.ask()
+	await _until(lambda: any(p.future is not None for p in service.registry.all_pending()))
+	assert await _pending_ask(service) == (True, True)
+
+
+@pytest.mark.asyncio
+async def test_an_agent_s_own_parked_question_and_a_background_one_do_not_end_the_turn(tmp_path):
+	service = _Service(tmp_path)
+	service.registry.add_parked("conv-1", "s1", "Claude", "abcd1234", msg_id="m1", question="Ship it?")
+	service.registry.add_background("conv-1", "s1", "Claude", "q-background", question="Later?")
+	assert await _pending_ask(service) == (False, False)
 
 
 @pytest.mark.asyncio
@@ -393,9 +581,6 @@ async def test_withdrawing_drops_a_kept_answer(tmp_path):
 	await _answered(request)
 	assert await service.withdraw() == (200, {"withdrawn": False})
 	assert await _answered(service.ask()) == (200, {"reply": '{"status": "withdrawn"}'})
-
-
-_RID = held_request_id("s1", "toolu_1-0")
 
 
 async def _cleaning_up(service, first) -> asyncio.Task:

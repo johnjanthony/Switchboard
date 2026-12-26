@@ -53,7 +53,7 @@ from server.gateway.bg_tasks import BG_FAILURE_AUDIT_LABEL, _spawn_bg, set_bg_fa
 from server.http_auth import TokenAuthMiddleware
 from server.console_logs import DropPolledAccessLines
 from server.handoff import succeed as handoff_succeed
-from server.held_questions import PARKED_REPLY, HeldQuestions
+from server.held_questions import PARKED_REPLY, HeldQuestions, has_open_question
 from server.held_replies import HeldReplies
 from server.hydration import hydrate_from_firebase
 from server.logging_jsonl import JsonlLogger
@@ -71,11 +71,22 @@ from server.telemetry import parse_telemetry
 from server.claude_status import ClaudeStatusService
 
 
+def _has_pending_ask(registry: Registry, session_id: str) -> bool:
+	"""Whether the session's turn may end without asking John anything: it holds
+	a live blocking ask, or a question of the mod's is open. That one counts
+	parked too, since its agent was told not to ask it again. An agent's own
+	parked ask does not."""
+	conversation_id = registry.session_to_conversation_id.get(session_id)
+	if conversation_id and registry.live_blocking_pending(conversation_id, session_id) is not None:
+		return True
+	return has_open_question(registry, session_id)
+
+
 def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 	"""GET /away-mode - the global away flag. With session_id, the response also
-	reports pending_ask: whether the session holds a live blocking ask. It never
-	pops the session's notices (they stay queued for the mod's inbox poll);
-	notices is always empty and kept for response-shape stability.
+	reports pending_ask (_has_pending_ask). It never pops the session's notices
+	(they stay queued for the mod's inbox poll); notices is always empty and
+	kept for response-shape stability.
 	POST /away-mode - set away mode ON."""
 	async def away_mode(request: Request):
 		if request.method == "POST":
@@ -94,12 +105,8 @@ def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 							await logger.surface_error(f"http_away_mode_enter_persist_failed: {exc}")
 				if logger:
 					await logger.info("http_away_mode_enter_global")
-		pending_ask = False
 		session_id = request.query_params.get("session_id")
-		if session_id:
-			conversation_id = registry.session_to_conversation_id.get(session_id)
-			if conversation_id:
-				pending_ask = registry.live_blocking_pending(conversation_id, session_id) is not None
+		pending_ask = bool(session_id) and _has_pending_ask(registry, session_id)
 		return JSONResponse({"active": bool(registry.global_away_mode), "notices": [], "pending_ask": pending_ask})
 	return away_mode
 
@@ -109,10 +116,10 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 	polled every 2 s, and so the session's liveness heartbeat (note_poll). Pops
 	the session's queued notices, after anything John said to it while it was not
 	running (HeldReplies), and its stop, and reads away mode, the
-	session's live blocking ask and its unconfirmed model or effort pick fresh.
-	pending_ask is true as well for a session whose respond round waits on a
-	press of John's (PrInbox.holds): the round is its question, and one through
-	ask_human would only hold that press up.
+	session's open question (_has_pending_ask) and its unconfirmed model or
+	effort pick fresh. pending_ask is true as well for a session whose respond
+	round waits on a press of John's (PrInbox.holds): the round is its question,
+	and one through ask_human would only hold that press up.
 	An unknown session gets no notices, stop or pick, with away still read."""
 	async def inbox(request: Request):
 		session_id = request.path_params["sid"]
@@ -121,10 +128,7 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 		notices = await held.take(session_id) if held is not None else []
 		notices += session_registry.pop_notices(session_id)
 		stop = session_registry.take_stop(session_id)
-		pending_ask = False
-		conversation_id = registry.session_to_conversation_id.get(session_id)
-		if conversation_id:
-			pending_ask = registry.live_blocking_pending(conversation_id, session_id) is not None
+		pending_ask = _has_pending_ask(registry, session_id)
 		if pr_inbox is not None and pr_inbox.holds(session_id):
 			pending_ask = True
 		return JSONResponse({

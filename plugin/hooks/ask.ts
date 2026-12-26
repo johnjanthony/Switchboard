@@ -40,6 +40,15 @@ export function retryPauseMs(lastedMs: number, budget: () => NextBudget): number
 	return remainingMs < Math.min(RESERVE_MS, ms / 4) ? null : RETRY_PAUSE_MS
 }
 
+// A timer can fire a few ms ahead of the clock.
+const EARLY_MS = 100
+
+// Whether a failed request had simply been held for as long as it was sent for. The
+// server was there all along then; any other failure says that it may not be.
+export function ranItsTime(lastedMs: number, holdMs: number): boolean {
+	return lastedMs >= holdMs - EARLY_MS
+}
+
 // Why the bridge stopped waiting for a question that is out.
 export const STILL_OPEN = 'It is still open on his phone, but this call cannot wait for him any longer.'
 export function serverGone(reason: string): string {

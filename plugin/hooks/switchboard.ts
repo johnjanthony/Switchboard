@@ -2,7 +2,7 @@ import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, ToolC
 import { atom, read, update } from 'claude-code'
 
 import type { AskQuestion } from './ask'
-import { heldDeny, heldReply, isTerminal, outOfTimeDeny, phoneQuestion, retryPauseMs, serverGone, STILL_OPEN } from './ask'
+import { heldDeny, heldReply, isTerminal, outOfTimeDeny, phoneQuestion, ranItsTime, retryPauseMs, serverGone, STILL_OPEN } from './ask'
 import type { InFlight, SettledBody } from './approval'
 import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './approval'
 import { offeredCommands, RESEND_MS } from './commands'
@@ -705,20 +705,22 @@ type AskingHook = { readonly signal: AbortSignal; readonly budget: NextBudget }
 async function holdQuestion($: EngineInterface, sessionId: string, q: HeldQuestion, hook: AskingHook, until: number): Promise<{ reply: string } | { why: string }> {
 	for (;;) {
 		const sentAt = await $.clock.now()
+		const holdMs = Math.min(HOLD_MS, until - sentAt)
 		let res: HttpResponse | null = null
 		let failure = 'it answered 503'
 		try {
-			res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/questions`, q, Math.min(HOLD_MS, until - sentAt))
+			res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/questions`, q, holdMs)
 		} catch (error) {
 			if (hook.signal.aborted) throw error
 			failure = String(error)
 		}
 		if (res?.ok) return { reply: heldReply(res.text) }
 		if (res !== null && res.status !== 503) throw new Error(`the server answered ${res.status}`)
-		const pauseMs = retryPauseMs((await $.clock.now()) - sentAt, () => hook.budget)
+		const lastedMs = (await $.clock.now()) - sentAt
+		const pauseMs = retryPauseMs(lastedMs, () => hook.budget)
 		if (pauseMs === null) return { why: serverGone(failure) }
 		if (pauseMs > 0) await $.clock.sleep(pauseMs, { signal: hook.signal })
-		if (until - (await $.clock.now()) < MIN_HOLD_MS) return { why: STILL_OPEN }
+		if (until - (await $.clock.now()) < MIN_HOLD_MS) return { why: res === null && ranItsTime(lastedMs, holdMs) ? STILL_OPEN : serverGone(failure) }
 	}
 }
 

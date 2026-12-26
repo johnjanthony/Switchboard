@@ -43,7 +43,9 @@ async def terminate_pending(
 	  the window where a just-landed answer is consumed against a future that
 	  already timed out (REV-108).
 	- Settles the future: resolve_text=None cancels it; a string resolves it
-	  with that terminal sentinel. Parked records (future=None) skip this.
+	  with that terminal sentinel. A parked record (future=None) has none; the
+	  sentinel then goes to held_questions, which tells the session if the
+	  question was the mod's.
 	- mark_cancelled=True writes the Firebase cancelled flag (which also
 	  removes the pending_questions record). Pass False when the awaiting
 	  coroutine's own exception arm performs the Firebase cleanup.
@@ -58,6 +60,8 @@ async def terminate_pending(
 			record.future.cancel()
 		else:
 			record.future.set_result(resolve_text)
+	elif record.future is None and resolve_text is not None and registry.held_questions is not None:
+		registry.held_questions.note_closed(record, resolve_text)
 	if remember_resolved:
 		registry.remember_resolved(record.conversation_id, record.request_id)
 	if mark_cancelled and backend is not None:

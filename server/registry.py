@@ -220,6 +220,8 @@ class Registry:
 			prior_request_id = existing.request_id
 			if existing.future is not None and not existing.future.done():
 				existing.future.set_result(SUPERSEDED_SENTINEL)
+			elif self.held_questions is not None:
+				self.held_questions.note_closed(existing, SUPERSEDED_SENTINEL)
 			self._fire_pending_mirror(conversation_id, -1)
 		future = asyncio.get_event_loop().create_future()
 		self._pending[key] = PendingRequest(

@@ -2,7 +2,7 @@ import type { EngineInterface } from 'claude-code'
 import type { Engine, Plugin } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { heldDeny, isTerminal, phoneQuestion, serverGone, STILL_OPEN } from '../ask'
+import { heldDeny, isTerminal, phoneQuestion, ranItsTime, serverGone, STILL_OPEN } from '../ask'
 import { askFromPhone } from '../switchboard'
 import type { World } from './harness'
 import { postsTo, questionPosts, world } from './harness'
@@ -47,6 +47,12 @@ test('ask_human terminal answers are recognised', () => {
 })
 
 const TELLS_LATER = 'If he answers, his reply arrives as a message: do not ask it again before then, and end your turn if there is nothing else to do.'
+
+test('a request ran its time even when its timer fired a little early', () => {
+	expect(ranItsTime(590_000, 590_000)).toBe(true)
+	expect(ranItsTime(589_998, 590_000)).toBe(true)
+	expect(ranItsTime(589_000, 590_000)).toBe(false)
+})
 
 describe('heldDeny (the bridge stops waiting for a question that is out)', () => {
 	test('it names the question and why the wait ended, and says how the reply will come', () => {
@@ -186,6 +192,30 @@ test('after 19 minutes the bridge stops waiting, and leaves the question on the 
 	expect(new Set(ids(w)).size).toBe(1)
 	expect(questionPosts(w)).toHaveLength(2)
 	expect(postsTo(w, '/questions/withdraw')).toEqual([])
+})
+
+test('a question whose last request failed as the time ran out is not called still open', async ($, on) => {
+	const w = world(on)
+	w.questions.push({ dropsAfterMs: 589_000 }, { dropsAfterMs: 547_000 })
+	const call = askAway($, w, [BRANCH])
+	await w.clock.settle()
+	await w.clock.advance(589_000)
+	expect(postsTo(w, '/questions').map(s => s.timeoutMs)).toEqual([590_000, 551_000])
+	await w.clock.advance(547_000)
+	// 4 s are left: too little to send it again.
+	expect((await call).deny).toBe(heldDeny([BRANCH], 0, serverGone('HooksError: switchboard: $.http.fetch: socket closed'), {}))
+	expect(questionPosts(w)).toHaveLength(2)
+})
+
+test('a server that answers 503 as the time runs out is the reason the bridge gives', async ($, on) => {
+	const w = world(on)
+	w.questions.push({ dropsAfterMs: 589_000 }, { dropsAfterMs: 545_000 }, { status: 503 })
+	const call = askAway($, w, [BRANCH])
+	await w.clock.settle()
+	await w.clock.advance(1_134_000)
+	await w.clock.advance(2_000)
+	expect(questionPosts(w)).toHaveLength(3)
+	expect((await call).deny).toBe(heldDeny([BRANCH], 0, serverGone('it answered 503'), {}))
 })
 
 test('the 19 minutes are for all the questions of a call', async ($, on) => {

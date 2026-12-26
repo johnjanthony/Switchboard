@@ -13,6 +13,7 @@ from server.messenger import (
 	ConversationStore,
 )
 from server.gateway.bg_tasks import _spawn_bg
+from server.gateway.handlers import TIMEOUT_SENTINEL
 from server.gateway.parked import finish_parked_resolve
 from server.gateway.pending_lifecycle import park_pending, terminate_pending
 from server.firebase_supervisor import LoopSupervisor
@@ -798,7 +799,7 @@ async def _parked_sweep_once(registry, backend, logger, *, max_age_hours, now=No
 	now_dt = now if now is not None else datetime.now(timezone.utc)
 	expired = registry.expired_parked(now_dt, max_age_hours * 3600)
 	for record in expired:
-		await terminate_pending(registry, backend, logger, record)
+		await terminate_pending(registry, backend, logger, record, resolve_text=TIMEOUT_SENTINEL)
 		await logger.info(
 			f"parked_pending_expired: conversation_id={record.conversation_id} request_id={record.request_id}"
 		)
