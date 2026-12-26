@@ -18,7 +18,7 @@ When `/clear`, `/branch` or `/resume` puts a running process under another sessi
 
 ## Facts the design rests on (probed 2026-12-26)
 
-- `session.load` fires for `/clear`, `/branch`, `/resume`, `/rewind` and the mod's own clear, also in a headless run. `e.id` is there for a resume and a rewind only. `/rewind` keeps the id.
+- `session.load` fires for `/clear`, `/branch`, `/resume`, `/rewind` and the mod's own clear, also in a headless run. `e.id` is there for a resume and a rewind only, and a rewind has `e.messages` too. `/rewind` keeps the id and ends nothing. `/resume` of the session already running keeps the id as well, but `session.end` (reason `resume`) is raised for it.
 - `session.end` for the old id is raised before `next(e)` resolves. Afterwards `$.session.id()` and `$.session.cwd()` are the new session's.
 - `next.origin` does not tell the mod's own clear from a typed one.
 
@@ -36,8 +36,9 @@ When `/clear`, `/branch` or `/resume` puts a running process under another sessi
 ## Mod
 
 - A `session.load` hook compares the id before and after `next(e)`. When it changed, and no handoff is switching over, it posts `/seen` with `resumed` true when `e.id` was given, and sets `startedId` to the new id. The post is not awaited by the swap.
-- A `/seen` the server does not take goes again every 2 s, up to 30 tries, since a service restart takes some seconds. It stops when the process moves to another session again or a handoff begins to switch over, because a late `resumed` would reopen a session that has ended since, and a 401 or a 404 is not repeated.
-- Once the server has answered, the title and the slash commands are reported, as at a session's start.
+- A `/resume` of the session already running (`e.id` without `e.messages`, equal to the current id) is reported in the same way, since the engine has just ended that session. A rewind and a refused swap are not.
+- A `/seen` the server does not take goes again every 2 s, up to 30 tries, since a service restart takes some seconds. It stops when the session ends, which the mod notes at `session.end` because the process keeps the old id for a moment longer, when the process moves to another session again or a handoff begins to switch over, because a late `resumed` would reopen a session that has ended since, and a 401 or a 404 is not repeated.
+- Once the server has answered, the title and the slash commands are reported, as at a session's start. What the mod had told the server of that id goes again too, the last context included, because an ended session's reports are ignored and a new life starts without some of them.
 - `interactive` is remembered from `session.start` in a module variable, which a `/clear` keeps.
 - A handoff's clear is reported by `succeed`. When `succeed` could not link the new session, the mod posts `/seen` for it.
 

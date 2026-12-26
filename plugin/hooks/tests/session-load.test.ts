@@ -77,6 +77,21 @@ test('/resume says so', async ($, on) => {
 	expect(seen(w)).toEqual([['S7/seen', { cwd: 'C:/Work/X', interactive: true, resumed: true }]])
 })
 
+test('/resume of the session already running is reported, and tried again, since the engine ends it first', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await poll(w)
+	w.seenStatus = 503
+	await $.session.end({ sessionId: 'S1', reason: 'resume', resume: { id: 'S1' } })
+	await $.session.load({ id: 'S1' })
+	await w.clock.settle()
+	w.seenStatus = 200
+	w.sent = []
+	await pauses(w, 2)
+	expect(seen(w)).toEqual([['S1/seen', { cwd: 'C:/Work/X', interactive: true, resumed: true }]])
+	expect(telemetry(w)).toContainEqual({ background_agents: 0, can_hand_off: true })
+})
+
 test('a session that is no terminal says that too', async ($, on) => {
 	const w = world(on)
 	await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
@@ -175,6 +190,43 @@ test('a second swap ends the tries for the session left behind', async ($, on) =
 	expect(told(w)).toEqual(['switchboard: could not report the new session (try 1): answered 503'])
 })
 
+test('the end of the session ends the tries, before the next one is bound or the process is gone', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	w.seenStatus = 200
+	await $.session.end({ sessionId: 'S7', reason: 'clear', resume: { id: 'S7' } })
+	await pauses(w, 3)
+	expect(seen(w)).toHaveLength(1)
+	expect(told(w)).toEqual(['switchboard: could not report the new session (try 1): answered 503'])
+})
+
+test('the end of the session before does not end them', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.end({ sessionId: 'S1', reason: 'resume', resume: { id: 'S1' } })
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	w.seenStatus = 200
+	await pauses(w, 1)
+	expect(seen(w)).toHaveLength(2)
+})
+
+test('tries that break off are logged', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.seenStatus = 503
+	await $.session.load({ id: 'S7' })
+	await w.clock.settle()
+	w.sessionIdError = 'gone'
+	await pauses(w, 1)
+	expect(told(w)).toHaveLength(1)
+	expect(told(w)[0]).toContain('gone')
+})
+
 for (const status of [401, 404]) {
 	test(`a ${status} is not asked again`, async ($, on) => {
 		const w = world(on)
@@ -224,6 +276,8 @@ test('what was reported before the server knew of the resume is reported again',
 	w.files[PATH] = ''
 	const answer = await resumeUnanswered($, w)
 	await step($, { model: 'claude-opus-5-5', effort: 'high' })
+	await $.session.measure({ context: { tokens: 5, window: 100 }, rateLimits: [], changed: ['context'] })
+	await $.session.measure({ context: { tokens: 5, window: 100 }, rateLimits: [], changed: ['cost'] })
 	// A title the transcript does not hold: only the report itself can go again.
 	await runCommand($, 'rename', 'Mine')
 	await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'T1', reason: 'answer' })
@@ -231,9 +285,10 @@ test('what was reported before the server knew of the resume is reported again',
 	const print = telemetry(w).find(body => body !== null && 'mod_fingerprint' in body)
 	const model = { model: 'claude-opus-5-5', effort: 'high' }
 	const title = { title: { name: 'Mine', source: 'custom-title' } }
+	const context = { context: { tokens: 5, window: 100 } }
 	const reports = [{ control: { id: null, model: null, effort: null } }, { background_agents: 0, can_hand_off: true }]
 	expect(print).toBeDefined()
-	for (const report of [model, title, ...reports]) expect(telemetry(w)).toContainEqual(report)
+	for (const report of [model, title, context, ...reports]) expect(telemetry(w)).toContainEqual(report)
 	expect(commands(w)).toEqual([COMMANDS])
 
 	await answer()
@@ -241,7 +296,7 @@ test('what was reported before the server knew of the resume is reported again',
 	await step($, { model: 'claude-opus-5-5', effort: 'high' })
 	await w.clock.settle()
 	expect(telemetry(w)).toHaveLength(4)
-	for (const report of [{ ...model, ...title }, print, ...reports]) expect(telemetry(w)).toContainEqual(report)
+	for (const report of [{ ...model, ...title, ...context }, print, ...reports]) expect(telemetry(w)).toContainEqual(report)
 	expect(commands(w)).toEqual([COMMANDS])
 	w.sent = []
 	await poll(w)
@@ -257,6 +312,7 @@ test('a report still under way when the answer comes does not count as told', as
 	const control = { control: { id: null, model: null, effort: null } }
 	expect(telemetry(w)).toEqual([control])
 	await answer()
+	expect(telemetry(w)).toEqual([])
 	w.telemetryGate = null
 	open()
 	await w.clock.settle()

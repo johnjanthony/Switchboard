@@ -1,4 +1,4 @@
-import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, ToolCallResult } from 'claude-code'
+import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, SessionLoadInput, ToolCallResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { AskQuestion } from './ask'
@@ -112,6 +112,7 @@ type Sent = {
 	model?: string
 	effort?: string | null
 	title?: Title
+	context?: unknown
 	// The command list the server last accepted, as sent, and when.
 	commands?: { key: string; at: number }
 	// The server knows this session can take a phone pick, and which it is on.
@@ -153,9 +154,10 @@ async function telemetryFor($: EngineInterface): Promise<Telemetry> {
 function reportAfresh($: EngineInterface, sessionId: string): void {
 	const t = telemetry
 	if (t?.sessionId !== sessionId) return
-	const { model, effort, title } = t.sent
-	t.sent = { model, effort, title }
-	postTelemetry($, sessionId, { ...(model === undefined ? {} : { model, effort }), ...(title === undefined ? {} : { title }) })
+	const { model, effort, title, context } = t.sent
+	const known = { model, effort, title, context }
+	t.sent = known
+	if (Object.values(known).some(value => value !== undefined)) postTelemetry($, sessionId, known)
 	void reportFingerprint($, sessionId)
 }
 
@@ -294,24 +296,35 @@ async function reportCommands($: EngineInterface): Promise<void> {
 
 // Whether this process is a terminal REPL. A module variable: a /clear resets $.state.
 let isRepl = false
+// The session the engine ended last, until it is bound again. The process keeps its id
+// for a moment longer.
+let endedId: string | null = null
 
-// After every session.load. A /rewind keeps the id, and so does a refused swap.
-async function followSwap($: EngineInterface, from: string, resumed: boolean): Promise<void> {
+// After every session.load. A /rewind keeps the id, and so does a refused swap. A
+// /resume of the running session keeps it too, but the engine ends the session first.
+async function followSwap($: EngineInterface, from: string, e: SessionLoadInput): Promise<void> {
 	const to = await $.session.id()
-	if (to === from) return
+	if (to === endedId) endedId = null
+	const isReopened = e.id === to && e.messages === undefined
+	if (to === from && !isReopened) return
 	await update($, startedId, () => to)
 	// The handoff reports its own clear (reportSuccessor). No swap waits for the server.
-	if (!isSwitching) void reportSeen($, to, resumed)
+	if (!isSwitching) void reportSeen($, to, e.id !== undefined)
 }
 
 // The title and the commands follow, as at a session's start. So does all that was
 // reported meanwhile: until this answer the server may have had a resumed session as
 // ended, and it ignores what an ended one reports.
 async function reportSeen($: EngineInterface, sessionId: string, resumed: boolean): Promise<void> {
-	const body = { cwd: await $.session.cwd(), interactive: isRepl, resumed }
-	// A late report would open a session again that has ended since.
-	const isLeft = async (): Promise<boolean> => isSwitching || (await $.session.id()) !== sessionId
-	if (!(await postReport($, 'the new session', `/sessions/${encodeURIComponent(sessionId)}/seen`, body, isLeft))) return
+	try {
+		const body = { cwd: await $.session.cwd(), interactive: isRepl, resumed }
+		// A late report would open a session again that has ended since.
+		const isLeft = async (): Promise<boolean> => isSwitching || endedId === sessionId || (await $.session.id()) !== sessionId
+		if (!(await postReport($, 'the new session', `/sessions/${encodeURIComponent(sessionId)}/seen`, body, isLeft))) return
+	} catch (error) {
+		$.ui.log(`switchboard: could not report the new session: ${String(error)}`, { to: 'debug' })
+		return
+	}
 	reportAfresh($, sessionId)
 	void refreshTitle($)
 	void reportCommands($)
@@ -1133,7 +1146,7 @@ export const register: Register = on => {
 	on('session.load', async ($, e, next) => {
 		const from = await $.session.id()
 		const loaded = await next(e)
-		await followSwap($, from, e.id !== undefined)
+		await followSwap($, from, e)
 		return loaded
 	}).catch(($, e, next) => {
 		$.ui.log(`switchboard: could not follow a session swap: ${next.error.message ?? next.error.kind}`, { to: 'debug' })
@@ -1270,6 +1283,7 @@ export const register: Register = on => {
 	// hook, this POST lands before the process exits. The silence sweep is the
 	// backstop for one that does not.
 	on('session.end', async ($, e, next) => {
+		endedId = e.sessionId
 		try {
 			await postJson($, '/session_end', { session_id: e.sessionId, reason: e.reason })
 		} catch (error) {
@@ -1286,6 +1300,7 @@ export const register: Register = on => {
 		const t = await telemetryFor($)
 		const report = measureReport(e, t.freshLimits)
 		if ('rate_limits' in report) t.freshLimits = false
+		if ('context' in report) t.sent.context = report.context
 		postTelemetry($, t.sessionId, report)
 		return next(e)
 	})
