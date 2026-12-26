@@ -1,13 +1,13 @@
-import type { EngineInterface, FsStat, HttpResponse, McpToolResult, Register, ToolCallResult } from 'claude-code'
+import type { EngineInterface, FsStat, HttpResponse, NextBudget, Register, ToolCallResult } from 'claude-code'
 import { atom, read, update } from 'claude-code'
 
 import type { AskQuestion } from './ask'
-import { backgroundedDeny, backgroundedTaskId, isTerminal, phoneQuestion, raceAbort, replyText } from './ask'
+import { heldDeny, heldReply, isTerminal, outOfTimeDeny, phoneQuestion, retryPauseMs, serverGone, STILL_OPEN } from './ask'
 import type { InFlight, SettledBody } from './approval'
 import { inFlightCall, predictsDialog, REPORTED_TOOL, settledBody } from './approval'
 import { offeredCommands, RESEND_MS } from './commands'
 import type { InboxAnswer, StatusBody } from './client'
-import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, NOTIFY_TIMEOUT_MS, noticeRefusal, parseInboxBody, requestHeaders } from './client'
+import { DEFAULT_BASE_URL, FETCH_TIMEOUT_MS, HOLD_MS, HOOK_LIMIT_MS, MIN_HOLD_MS, NOTIFY_TIMEOUT_MS, noticeRefusal, parseInboxBody, requestHeaders } from './client'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
 import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
@@ -689,37 +689,80 @@ function reportDecided($: EngineInterface, sessionId: string, toolUseId: string,
 }
 
 // -- AskUserQuestion from the phone --------------------------------------------
-// In away mode each question goes to John's phone through ask_human, one after
-// another, and his replies come back as the tool's answers.
+// In away mode each question goes to John's phone, one after another, and his
+// replies come back as the tool's answers. Each is a request the server holds until
+// he replies. The server keeps the question when the request drops or it restarts,
+// so asking again under the same id goes on with it. Over HTTP, not MCP: Claude Code
+// moves the mod's MCP calls to the background after two minutes too.
 
-async function askFromPhone($: EngineInterface, questions: readonly AskQuestion[], signal: AbortSignal): Promise<ToolCallResult> {
+type HeldQuestion = { id: string; question: string; suggestions: string[]; cwd: string }
+
+// What the bridge reads of the hook's `next`; `budget` is fresh on each access.
+type AskingHook = { readonly signal: AbortSignal; readonly budget: NextBudget }
+
+// John's reply, or why the wait for it ended at `until` or before. Throws when the
+// turn is interrupted, and on an answer that asking again would not change.
+async function holdQuestion($: EngineInterface, sessionId: string, q: HeldQuestion, hook: AskingHook, until: number): Promise<{ reply: string } | { why: string }> {
+	for (;;) {
+		const sentAt = await $.clock.now()
+		let res: HttpResponse | null = null
+		let failure = 'it answered 503'
+		try {
+			res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/questions`, q, Math.min(HOLD_MS, until - sentAt))
+		} catch (error) {
+			if (hook.signal.aborted) throw error
+			failure = String(error)
+		}
+		if (res?.ok) return { reply: heldReply(res.text) }
+		if (res !== null && res.status !== 503) throw new Error(`the server answered ${res.status}`)
+		const pauseMs = retryPauseMs((await $.clock.now()) - sentAt, () => hook.budget)
+		if (pauseMs === null) return { why: serverGone(failure) }
+		if (pauseMs > 0) await $.clock.sleep(pauseMs, { signal: hook.signal })
+		if (until - (await $.clock.now()) < MIN_HOLD_MS) return { why: STILL_OPEN }
+	}
+}
+
+async function withdrawQuestion($: EngineInterface, sessionId: string, id: string): Promise<void> {
+	try {
+		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/questions/withdraw`, { id })
+		if (!res.ok) throw new Error(`answered ${res.status}`)
+	} catch (error) {
+		$.ui.log(`switchboard: could not withdraw a question from John's phone: ${String(error)}`, { to: 'debug' })
+	}
+}
+
+// Exported for its tests, which set the budget. `callId` tells this call's questions
+// from any other's; `startedAt` is when the hook began to wait on `$` calls. A question
+// it stops waiting for stays open on the server: it counts as the session's live ask,
+// so the turn ends with no redirect, and the late answer comes as a phone message.
+export async function askFromPhone(
+	$: EngineInterface,
+	questions: readonly AskQuestion[],
+	callId: string,
+	hook: AskingHook,
+	startedAt: number,
+): Promise<ToolCallResult> {
 	const sessionId = await $.session.id()
 	const cwd = await $.session.cwd()
+	// As for an ask_human call: the session shows as waiting for John.
+	postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', state: 'clear' })
+	const until = startedAt + HOOK_LIMIT_MS
 	const answers: Record<string, string> = {}
 	for (const [index, q] of questions.entries()) {
-		let result: McpToolResult
+		const held = { id: `${callId}-${index}`, question: phoneQuestion(q, index, questions.length), suggestions: q.options.map(option => option.label), cwd }
+		let outcome: { reply: string } | { why: string }
 		try {
-			// The mod's own $.mcp.call passes through its tool.call hook too, but the
-			// ids are passed here so the call does not depend on that.
-			result = await raceAbort(
-				$.mcp.call('switchboard', 'ask_human', {
-					question: phoneQuestion(q, index, questions.length),
-					suggestions: q.options.map(option => option.label),
-					sender: 'Claude',
-					cli_session_id: sessionId,
-					cwd,
-				}),
-				signal,
-			)
+			if (index > 0 && until - (await $.clock.now()) < MIN_HOLD_MS) return { deny: outOfTimeDeny(questions, index, answers) }
+			outcome = await holdQuestion($, sessionId, held, hook, until)
 		} catch (error) {
-			if (signal.aborted) return { deny: 'The turn was interrupted while the question was on John\'s phone.' }
-			return { deny: `Could not reach John's phone through switchboard: ${String(error)}` }
+			if (!hook.signal.aborted) return { deny: `Could not reach John's phone through switchboard: ${error instanceof Error ? error.message : String(error)}` }
+			// From a timer: an aborted turn aborts every `$` call this hook makes after it.
+			$.clock.after(0, () => void withdrawQuestion($, sessionId, held.id))
+			return { deny: 'The turn was interrupted while the question was on John\'s phone.' }
 		}
-		const reply = replyText(result)
-		const taskId = backgroundedTaskId(reply)
-		if (taskId !== undefined) return { deny: backgroundedDeny(questions, index, taskId, answers) }
-		if (result.isError || isTerminal(reply)) return { deny: `John's phone did not answer this question: ${reply}` }
-		answers[q.question] = reply
+		if ('why' in outcome) return { deny: heldDeny(questions, index, outcome.why, answers) }
+		if (isTerminal(outcome.reply)) return { deny: `John's phone did not answer this question: ${outcome.reply}` }
+		answers[q.question] = outcome.reply
 	}
 	return { result: { questions, answers } }
 }
@@ -735,7 +778,13 @@ async function readInboxInTurn($: EngineInterface): Promise<InboxAnswer> {
 
 // undefined: run the dialog in the terminal as usual (at the desk, or away
 // mode unreadable).
-async function answerIfAway($: EngineInterface, questions: readonly AskQuestion[], signal: AbortSignal): Promise<ToolCallResult | undefined> {
+async function answerIfAway(
+	$: EngineInterface,
+	questions: readonly AskQuestion[],
+	toolUseId: string | undefined,
+	hook: AskingHook,
+): Promise<ToolCallResult | undefined> {
+	const startedAt = await $.clock.now()
 	let away: boolean
 	try {
 		away = (await readInboxInTurn($)).away
@@ -745,7 +794,8 @@ async function answerIfAway($: EngineInterface, questions: readonly AskQuestion[
 	}
 	if (!away) return undefined
 	const waiting = await takeHeld($)
-	return waiting.length > 0 ? { deny: overtakenText(waiting) } : askFromPhone($, questions, signal)
+	if (waiting.length > 0) return { deny: overtakenText(waiting) }
+	return askFromPhone($, questions, toolUseId ?? crypto.randomUUID(), hook, startedAt)
 }
 
 // -- send_document_human from WSL ----------------------------------------------
@@ -920,14 +970,14 @@ export const register: Register = on => {
 		const { tool, tool_use_id: toolUseId, agentId, ...input } = e
 		const sessionId = await $.session.id()
 		const cwd = await $.session.cwd()
-		// The mod's own $.mcp.call (the AskUserQuestion bridge) comes
-		// through here too. Its result goes back to the mod, never the model, so it
+		// The mod's own $.tool.call (a stop's TaskStop) comes through here too.
+		// Its result goes back to the mod, never the model, so it
 		// takes no held messages; outside a turn it posts no status over the turn's clear.
 		const own = isOwnCall(next.origin)
 		const reports = !own || (await read($, turnId)) !== null
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', ...preToolState(tool, input as Record<string, unknown>) })
 		let call = SWITCHBOARD_TOOL.test(tool) ? ({ ...e, cli_session_id: sessionId, cwd } as typeof e) : e
-		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, next.signal) : undefined
+		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, toolUseId, next) : undefined
 		if (agentId === undefined && !own && isBlockingAsk(tool, input as Record<string, unknown>)) {
 			// Held messages ride a tool result, and this one comes only when John replies.
 			await readInboxInTurn($).catch((error: unknown) => $.ui.log(`switchboard: asking without a look at the inbox: ${String(error)}`, { to: 'debug' }))

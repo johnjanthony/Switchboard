@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { backoffMs } from '../inbox'
-import { inboxPolls, startSession, world } from './harness'
+import { inboxPolls, questionPosts, startSession, world } from './harness'
 
 const HI = 'John (from phone): hi'
 
@@ -221,7 +221,7 @@ test('a waiting message also overtakes an AskUserQuestion bound for the phone', 
 	const questions = [{ question: 'Which one?', header: 'Pick', options: [{ label: 'A', description: '' }, { label: 'B', description: '' }], multiSelect: false }]
 	const ran = await $.tool.call({ tool: 'AskUserQuestion', questions } as Parameters<typeof $.tool.call>[0])
 	expect(String(ran.deny ?? ran.result)).toContain(HI)
-	expect(w.mcpCalls).toEqual([])
+	expect(questionPosts(w)).toEqual([])
 })
 
 test('a background question, a subagent\'s and one at the desk go out as before', async ($, on) => {

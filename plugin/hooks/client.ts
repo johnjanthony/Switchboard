@@ -14,6 +14,17 @@ export const FETCH_TIMEOUT_MS = 1_500
 // The server writes a notice to Firebase and sends its push before it answers.
 export const NOTIFY_TIMEOUT_MS = 15_000
 
+// The server holds a question until John replies; ten minutes is the engine's limit
+// for one request, so a longer wait takes several.
+export const HOLD_MS = 590_000
+
+// How long one call waits for John, all its questions together. The engine allows a
+// tool.call hook 20 minutes of `$` calls in all, which next.budget does not show; past
+// that it skips the hook, and the dialog opens in the terminal.
+export const HOOK_LIMIT_MS = 19 * 60_000
+// With less than this left a question is not sent.
+export const MIN_HOLD_MS = 5_000
+
 export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean; control: ControlRequest | null }
 
 export type StatusBody = { session_id: string; state: string; event: string; cwd?: string; detail?: string }

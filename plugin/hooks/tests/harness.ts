@@ -13,6 +13,9 @@ export type Sent = {
 	timeoutMs: number | undefined
 }
 
+// What the server does with one held question: answer it, at once or later, or drop the connection.
+export type Held = { reply: string; afterMs?: number } | { status: number; text?: string } | { dropsAfterMs: number }
+
 export type World = {
 	clock: ReturnType<typeof mock.clock>
 	sessionId: string
@@ -53,7 +56,9 @@ export type World = {
 	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
 	mcpError: string | null
-	mcpReplies: string[]
+	// What becomes of each held question in turn. Past the last one the server holds
+	// the request, as it does while John has not replied.
+	questions: Held[]
 	sent: Sent[]
 	prompts: Array<{ text: string; context: readonly string[] }>
 	aborted: string[]
@@ -136,7 +141,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		succeedStatus: 200,
 		abortError: null,
 		mcpError: null,
-		mcpReplies: [],
+		questions: [],
 		sent: [],
 		prompts: [],
 		aborted: [],
@@ -245,7 +250,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('mcp.call', (_$, e) => {
 		if (w.mcpError !== null) return { deny: w.mcpError }
 		w.mcpCalls.push({ server: e.server, tool: e.tool, args: e.args })
-		return { value: { content: [{ type: 'text', text: w.mcpReplies.shift() ?? '' }], isError: false } }
+		return { value: { content: [{ type: 'text', text: '' }], isError: false } }
 	})
 	on('http.fetch', (_$, e) => {
 		// The mod sends only JSON text; a bytes body ({ base64 }) would be a bug.
@@ -254,9 +259,20 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		w.sent.push({ url: e.url, method: e.init?.method ?? 'GET', headers: e.init?.headers ?? {}, body, timeoutMs })
 		if (w.fetchError !== null) return { deny: w.fetchError }
 		// A server that accepts the connection and never answers: only the call's own timeout ends it.
-		if (w.hangFetch) {
+		const hang = (): Promise<{ deny: string }> => {
 			if (timeoutMs === undefined) return new Promise<never>(() => {})
 			return w.clock.sleep(timeoutMs).then(() => ({ deny: `no answer within ${timeoutMs} ms` }))
+		}
+		if (w.hangFetch) return hang()
+		if (e.url.endsWith('/questions')) {
+			const held = w.questions.shift()
+			if (held === undefined) return hang()
+			if ('dropsAfterMs' in held) return w.clock.sleep(held.dropsAfterMs).then(() => ({ deny: 'socket closed' }))
+			if ('reply' in held) {
+				const answer = { value: { status: 200, ok: true, headers: {}, text: JSON.stringify({ reply: held.reply }) } }
+				return held.afterMs === undefined ? answer : w.clock.sleep(held.afterMs).then(() => answer)
+			}
+			return { value: { status: held.status, ok: held.status === 200, headers: {}, text: held.text ?? '{}' } }
 		}
 		if (e.url.endsWith('/notify')) {
 			const text = JSON.stringify({ reply: w.notifyReply })
@@ -341,6 +357,11 @@ export function inboxPolls(w: World): Sent[] {
 
 export function postsTo(w: World, path: string): Sent[] {
 	return w.sent.filter(s => s.method === 'POST' && s.url.endsWith(path))
+}
+
+// The questions the mod asked John, a repeated request included.
+export function questionPosts(w: World): Array<Record<string, unknown> | null> {
+	return postsTo(w, '/questions').map(s => s.body)
 }
 
 // The notices the mod sent John, as their texts.

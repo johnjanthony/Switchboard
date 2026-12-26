@@ -2,7 +2,7 @@ import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
 import { askedJohn, isOwnSubmit, REDIRECT_CAP, REDIRECT_CAP_NOTICE, REDIRECT_REASON_AWAY_MODE, redirectPlan } from '../turn-end'
-import { inboxPolls, postsTo, startSession, world } from './harness'
+import { inboxPolls, postsTo, questionPosts, startSession, world } from './harness'
 
 const R = REDIRECT_REASON_AWAY_MODE
 
@@ -159,12 +159,12 @@ test('an answered AskUserQuestion starts a new chain', async ($, on) => {
 	await awayTurn($, w, 'T1')
 	await awayTurn($, w, 'T2')
 	w.inbox.push({ away: true })
-	w.mcpReplies.push('yes')
+	w.questions.push({ reply: 'yes' })
 	const question = { question: 'Push now?', header: 'Push', options: [{ label: 'yes', description: '' }], multiSelect: false }
 	await $.tool.call({ tool: 'AskUserQuestion', questions: [question] })
 	await awayTurn($, w, 'T3')
 	expect(w.prompts.map(p => p.text)).toEqual([R, R, R])
-	expect(w.mcpCalls.map(c => c.tool)).toEqual(['ask_human'])
+	expect(questionPosts(w)).toHaveLength(1)
 })
 
 test('a rejected ask_human does not start a new chain', async ($, on) => {

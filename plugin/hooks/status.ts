@@ -10,7 +10,7 @@ const DETAIL_CAP = 200
 
 export type ToolState = { state: string; detail?: string }
 
-// A tool call this mod raised itself (its $.mcp.call), which the engine runs
+// A tool call this mod raised itself (its TaskStop), which the engine runs
 // through the mod's own tool.call hook like the model's.
 export function isOwnCall(origin: Origin): boolean {
 	return origin.plugin === 'switchboard'
