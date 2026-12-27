@@ -373,3 +373,28 @@ def test_a_report_of_only_a_wait_is_proof_of_life():
 	mono["now"] = 200.0
 	reg.apply_telemetry("s1", {"waiting_for": None})
 	assert reg.last_life("s1") == 200.0
+
+
+def test_parse_keeps_a_folder_and_drops_a_bad_one():
+	assert parse_telemetry({"cwd": "C:\\Work\\X"}) == {"cwd": "C:\\Work\\X"}
+	for bad in ("", "  ", None, 5, "x" * 5000):
+		assert parse_telemetry({"cwd": bad}) == {}
+
+
+def test_a_reported_folder_replaces_the_one_the_session_started_in():
+	mirrored = []
+	reg = _reg()
+	reg.set_mirror(lambda sid, payload: mirrored.append(payload))
+	reg.record_session_start("s1", cwd="C:\\Users\\J\\.claude\\spares\\spare-x", interactive=False)
+	mirrored.clear()
+	reg.apply_telemetry("s1", {"cwd": "/home/john/work/x"})
+	rec = reg.get("s1")
+	assert (rec.cwd, rec.surface) == ("/home/john/work/x", "wsl")
+	assert len(mirrored) == 1
+
+
+def test_a_report_without_a_folder_leaves_it():
+	reg = _reg()
+	reg.record_session_start("s1", cwd="C:/Work/X")
+	reg.apply_telemetry("s1", {"model": "claude-opus-5-6"})
+	assert reg.get("s1").cwd == "C:/Work/X"

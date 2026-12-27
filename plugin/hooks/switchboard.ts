@@ -113,6 +113,8 @@ type Sent = {
 	effort?: string | null
 	title?: Title
 	context?: unknown
+	// The session's folder the server last accepted.
+	root?: string
 	// The command list the server last accepted, as sent, and when.
 	commands?: { key: string; at: number }
 	// The server knows this session can take a phone pick, and which it is on.
@@ -202,6 +204,22 @@ async function reportFingerprint($: EngineInterface, sessionId: string): Promise
 		if (fingerprint !== undefined) postTelemetry($, sessionId, { mod_fingerprint: fingerprint })
 	} catch (error) {
 		$.ui.log(`switchboard: could not fingerprint the mod: ${String(error)}`, { to: 'debug' })
+	}
+}
+
+// The desktop app starts a session in a spare folder of its own and then moves it to
+// the project; /cd and a worktree move one too. The root, not the cwd: a shell cd is no
+// move. Tried again at the next turn when the server did not take it.
+async function reportRoot($: EngineInterface): Promise<void> {
+	try {
+		const { sessionId, sent } = await telemetryFor($)
+		const root = await $.session.root()
+		if (sent.root === root) return
+		const res = await postJson($, `/sessions/${encodeURIComponent(sessionId)}/telemetry`, { cwd: root })
+		if (!res.ok) throw new Error(`answered ${res.status}`)
+		sent.root = root
+	} catch (error) {
+		$.ui.log(`switchboard: could not report the session's folder: ${String(error)}`, { to: 'debug' })
 	}
 }
 
@@ -1172,7 +1190,8 @@ export const register: Register = on => {
 			const sessionId = await $.session.id()
 			const reload = (await read($, startedId)) === sessionId
 			if (!reload) await update($, startedId, () => sessionId)
-			await postJson($, '/session_start', { session_id: sessionId, cwd: e.cwd, interactive: isRepl, reload })
+			const res = await postJson($, '/session_start', { session_id: sessionId, cwd: e.cwd, interactive: isRepl, reload })
+			if (res.ok && !reload) (await telemetryFor($)).sent.root = e.cwd
 		} catch (error) {
 			$.ui.log(`switchboard: session start post failed: ${String(error)}`, { to: 'debug' })
 		}
@@ -1285,6 +1304,7 @@ export const register: Register = on => {
 			await update($, turnId, () => e.turnId)
 			if (stopDue) $.clock.after(0, () => void stopSession($))
 			stopDue = false
+			void reportRoot($)
 		}
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'UserPromptSubmit', state: 'thinking' })
 		return next(e)

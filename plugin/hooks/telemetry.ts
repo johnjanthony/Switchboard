@@ -57,9 +57,13 @@ const TITLE_ROWS = [
 	{ type: 'ai-title', field: 'aiTitle' },
 ] as const
 
+// What the desktop app writes as a custom title until it has named the session.
+const PLACEHOLDER_TITLE = 'New session'
+
 // The session's latest title: the last custom-title row (a /rename) wins over
-// the last ai-title row. Rows are found by string search, not by parsing every
-// line, since a transcript can run to megabytes.
+// the last ai-title row, and the desktop app's placeholder is no title. Rows are
+// found by string search, not by parsing every line, since a transcript can run
+// to megabytes.
 export function latestTitle(transcript: string): Title | undefined {
 	for (const row of TITLE_ROWS) {
 		const name = lastRowField(transcript, row.type, row.field)
@@ -87,7 +91,8 @@ function rowField(line: string, type: string, field: string): string | undefined
 	try {
 		const row = JSON.parse(line) as Record<string, unknown>
 		const value = row[field]
-		return row.type === type && typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+		if (row.type !== type || typeof value !== 'string' || value.trim() === '') return undefined
+		return type === 'custom-title' && value.trim() === PLACEHOLDER_TITLE ? undefined : value.trim()
 	} catch {
 		return undefined
 	}

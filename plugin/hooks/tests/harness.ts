@@ -25,6 +25,8 @@ export type World = {
 	sessionIdError: string | null
 	// What $.session.cwd() answers: a WSL session's is a POSIX path.
 	cwd: string
+	// What $.session.root() answers: the folder a host's move or /cd took the session to.
+	root: string
 	surfaces: Array<'terminal' | 'desktop' | 'mobile' | 'vscode'>
 	draft: string
 	inbox: Array<Record<string, unknown>>
@@ -154,6 +156,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		sessionId: 'S1',
 		sessionIdError: null,
 		cwd: 'C:/Work/X',
+		root: 'C:/Work/X',
 		surfaces: [],
 		draft: '',
 		inbox: [],
@@ -226,6 +229,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		return { value: w.sessionId }
 	})
 	on('session.cwd', () => ({ value: w.cwd }))
+	on('session.root', () => ({ value: w.root }))
 	on('session.info', () => {
 		if (w.infoError !== null) return { deny: w.infoError }
 		return { value: { transcriptPath: '', ...(w.state === undefined ? {} : { state: w.state }) } }

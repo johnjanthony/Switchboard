@@ -398,6 +398,12 @@ class SessionRegistry:
 			rec.model = report["model"]
 		if "effort" in report:
 			rec.effort = report["effort"]
+		if "cwd" in report:
+			# The session was moved since it started: the desktop app starts one in a
+			# spare folder of its own, and /cd or a worktree moves one too.
+			from server.conversation_ops import _infer_surface
+			rec.cwd = report["cwd"]
+			rec.surface = _infer_surface(rec.cwd)
 		title = report.get("title")
 		if title is not None:
 			rec.name = title["name"]

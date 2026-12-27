@@ -65,6 +65,12 @@ describe('latestTitle', () => {
 		expect(latestTitle([custom('Mine'), ai('Generated'), ''].join('\n'))).toEqual({ name: 'Mine', source: 'custom-title' })
 	})
 
+	test("the desktop app's placeholder is no title", () => {
+		expect(latestTitle(custom('New session'))).toBeUndefined()
+		expect(latestTitle([custom('New session'), custom('Pick a color'), ''].join('\n'))).toEqual({ name: 'Pick a color', source: 'custom-title' })
+		expect(latestTitle([ai('Generated'), custom('New session'), ''].join('\n'))).toEqual({ name: 'Generated', source: 'ai-title' })
+	})
+
 	test('no title rows means no title', () => {
 		expect(latestTitle([user('hi'), ''].join('\n'))).toBeUndefined()
 	})

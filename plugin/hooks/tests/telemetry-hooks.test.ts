@@ -16,6 +16,11 @@ function telemetry(w: World, sessionId = 'S1'): Array<Record<string, unknown> | 
 	return postsTo(w, `/sessions/${sessionId}/telemetry`).map(s => s.body)
 }
 
+// The title reports alone: a session the server was never told of reports its folder too.
+function titles(w: World): Array<Record<string, unknown> | null> {
+	return telemetry(w).filter(body => body !== null && 'title' in body)
+}
+
 async function turn($: Parameters<typeof startSession>[0], w: World, id: string): Promise<void> {
 	await $.turn.start({ text: 'go', turnId: id })
 	await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: id, reason: 'answer' })
@@ -119,7 +124,7 @@ test('a transcript over 4 MiB ends the title search for the session', async ($, 
 	await turn($, w, 'T1')
 	await turn($, w, 'T2')
 	expect(w.reads).toHaveLength(1)
-	expect(telemetry(w)).toEqual([])
+	expect(titles(w)).toEqual([])
 	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not read the transcript'))).toBe(true)
 })
 
@@ -131,7 +136,7 @@ test('/rename reads the transcript again and posts the custom title', async ($, 
 	w.files[PATH] = ai('Generated') + custom('Mine')
 	await runCommand($, 'rename', 'Mine')
 	await w.clock.settle()
-	expect(telemetry(w)).toEqual([
+	expect(titles(w)).toEqual([
 		{ title: { name: 'Generated', source: 'ai-title' } },
 		{ title: { name: 'Mine', source: 'custom-title' } },
 	])
@@ -147,7 +152,7 @@ test('a title goes again when its name or its source changed, and only then', as
 		await runCommand($, 'rename', name)
 		await w.clock.settle()
 	}
-	expect(telemetry(w)).toEqual([
+	expect(titles(w)).toEqual([
 		{ title: { name: 'One', source: 'ai-title' } },
 		{ title: { name: 'One', source: 'custom-title' } },
 		{ title: { name: 'Two', source: 'custom-title' } },
@@ -177,7 +182,7 @@ test('the transcript is found under USERPROFILE when HOME holds none', async ($,
 	w.dirs = ['C--Work-X']
 	w.files[PATH] = ai('Fix undo')
 	await turn($, w, 'T1')
-	expect(telemetry(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
+	expect(titles(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
 })
 
 test('a title scan already running is not started again by the first turn end', async ($, on) => {
@@ -472,4 +477,56 @@ test('a telemetry route that hangs holds up neither a phone message nor the poll
 	await w.clock.advance(8000)
 	expect(inboxPolls(w).length - before).toBe(5)
 	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes('telemetry post failed'))).toHaveLength(1)
+})
+
+test("the desktop app's placeholder title does not end the search for the real one", async ($, on) => {
+	const w = world(on, HOME)
+	w.dirs = ['C--Work-X']
+	w.files[PATH] = custom('New session')
+	await startSession($, w)
+	await turn($, w, 'T1')
+	expect(telemetry(w)).toEqual([])
+	w.files[PATH] += custom('Pick a color')
+	await turn($, w, 'T2')
+	expect(telemetry(w)).toEqual([{ title: { name: 'Pick a color', source: 'custom-title' } }])
+})
+
+test('a session the desktop app moved out of its spare folder reports the project, once', async ($, on) => {
+	const w = world(on)
+	w.root = 'C:/Users/J/.claude/spares/spare-x'
+	await $.session.start({ cwd: w.root, surface: null, isInteractive: false })
+	await w.clock.settle()
+	w.root = 'C:/Work/X'
+	await turn($, w, 'T1')
+	await turn($, w, 'T2')
+	expect(telemetry(w)).toEqual([{ cwd: 'C:/Work/X' }])
+})
+
+test('a shell cd is no move: the folder is not reported again', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.cwd = 'C:/Work/X/sub'
+	await turn($, w, 'T1')
+	expect(telemetry(w)).toEqual([])
+})
+
+test("a subagent's turn reports no folder", async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.root = 'C:/Work/X-worktree'
+	await $.turn.start({ text: 'go', turnId: 'T1', agentId: 'A1' })
+	await w.clock.settle()
+	expect(telemetry(w)).toEqual([])
+})
+
+test('a folder the server did not take is reported again at the next turn', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.root = 'C:/Work/Y'
+	w.telemetryStatus = 503
+	await turn($, w, 'T1')
+	w.telemetryStatus = 200
+	await turn($, w, 'T2')
+	await turn($, w, 'T3')
+	expect(telemetry(w)).toEqual([{ cwd: 'C:/Work/Y' }, { cwd: 'C:/Work/Y' }])
 })

@@ -12,6 +12,7 @@ EFFORT_LEVELS = ("low", "medium", "high", "xhigh", "max")
 TITLE_SOURCES = ("custom-title", "ai-title")
 QUOTA_KINDS = ("five_hour", "seven_day")
 _FINGERPRINT = re.compile(r"[0-9a-f]{64}")
+_MAX_CWD = 4096
 
 
 def _is_int(value) -> bool:
@@ -91,6 +92,9 @@ def parse_telemetry(body) -> dict:
 		report["model"] = model.strip()
 	if "effort" in body and (body["effort"] is None or body["effort"] in EFFORT_LEVELS):
 		report["effort"] = body["effort"]
+	cwd = body.get("cwd")
+	if isinstance(cwd, str) and cwd.strip() and len(cwd) <= _MAX_CWD:
+		report["cwd"] = cwd
 	title = _title(body.get("title"))
 	if title is not None:
 		report["title"] = title
