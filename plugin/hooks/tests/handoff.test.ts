@@ -57,6 +57,19 @@ describe('the pure parts', () => {
 		expect(desk).toContain('join_conversation with ref "conv-1"')
 		expect(away).not.toContain('join_conversation')
 	})
+
+	test('the take line of a ticket is run whatever is approved, and only the work after it waits for John', () => {
+		const take = successorPrompt({ ...H, approved: false }, AWAY)
+		for (const part of ['Run the take line', 'has not approved', 'change nothing more', 'ask_human']) expect(take).toContain(part)
+		const padded = successorPrompt({ ...H, approved: false, nextPrompt: `\n ${H.nextPrompt}\n\nStart it in C:\\Work\\x.` }, AWAY)
+		expect(padded).toContain('Run the take line')
+		const work = successorPrompt({ ...H, approved: false, nextPrompt: 'Read the plan, then /cerebro:work-ticket DM-1.' }, AWAY)
+		expect(work).not.toContain('take line')
+		expect(work).toContain('change nothing:')
+		const other = successorPrompt({ ...H, approved: false, nextPrompt: '/cerebro:work-ticket DM-1' }, AWAY)
+		expect(other).not.toContain('take line')
+		expect(successorPrompt(H, AWAY)).not.toContain('take line')
+	})
 })
 
 test('a handed-off session clears itself after its turn and starts the fresh one, with no redirect', async ($, on) => {

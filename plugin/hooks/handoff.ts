@@ -37,6 +37,10 @@ export function acceptedHandoff(input: Readonly<Record<string, unknown>>, ran: u
 	return null
 }
 
+// A ticket's next prompt opens with cerebro's take line, which ends the handoff John asked for: it makes the fresh
+// session the ticket's, and until it runs the round is nobody's.
+const TAKE_LINE = /^\s*\/\S*handoff-ticket take\s/
+
 // Never starts with the next prompt itself: the engine refuses a submitted text
 // that starts with a slash, and a ticket's take line does.
 export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boolean; messages: readonly string[]; lateTurns: readonly string[] }): string {
@@ -44,7 +48,9 @@ export function successorPrompt(h: Handoff, at: { isAway: boolean; isLinked: boo
 	const ask = at.isAway ? 'with ask_human' : 'here'
 	const go = h.approved
 		? `John has already approved this. Tell him ${tell}, in one line, that you have taken over, then carry on.`
-		: `John has not approved this yet. Read what you need, but change nothing: tell him in one line that you have taken over, and ask him ${ask} whether to go ahead.`
+		: TAKE_LINE.test(h.nextPrompt)
+			? `Run the take line first, as it stands: it ends the handoff John asked for and makes you the ticket's session. John has not approved anything beyond it: read what you need, but change nothing more, tell him in one line that you have taken over, and ask him ${ask} whether to go ahead.`
+			: `John has not approved this yet. Read what you need, but change nothing: tell him in one line that you have taken over, and ask him ${ask} whether to go ahead.`
 	const thread = `You are in the same switchboard conversation, under the same name: pass sender "${h.sender}" to the switchboard tools.`
 	return [
 		'You are taking over from an earlier session in this window, which John asked to hand off. All you know of it is written here.',

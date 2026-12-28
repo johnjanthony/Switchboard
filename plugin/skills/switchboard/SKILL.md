@@ -173,7 +173,7 @@ John hands a session off when he wants a fresh one to carry on: with the Hand of
 1. Finish the step you are on. Wait for your background agents or stop them: they outlive the switch, and their results would reach a session that does not know them.
 2. Run your handoff routine (`/handoff`, if you have it). If it offers to start the successor itself, such as cerebro's `start_successor`, decline.
 3. Call `hand_off` last. `summary` is the routine's summary, any command left running included. `next_prompt` is what the fresh session should read and do first; for a ticket, the take line. Together they are all it will know.
-4. `approved` is true only if John has already approved that next step. When in doubt pass false: the fresh session then asks him before it changes anything.
+4. `approved` is true only if John has already approved that next step. When in doubt pass false: the fresh session then asks him before it changes anything. A ticket's take line is run either way, since it ends the handoff he asked for; there `approved` is about the work after it.
 5. End your turn and say nothing more. The session is cleared, and the fresh one takes over your name and this conversation.
 
 Call `hand_off` only when John asked for the handoff from his phone, or said yes to starting the fresh session here. A `/handoff` he types at his desk prints its summary first and then asks him that; without his yes, stop at the summary.
