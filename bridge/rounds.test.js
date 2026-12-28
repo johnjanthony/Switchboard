@@ -127,6 +127,20 @@ test('the replies carry the person\'s edit, their tasks, commits and tests', opt
 	assert.deepEqual(drawn.top_comment, { pr: 'DM/rpdmx/7', text: 'All answered.' })
 })
 
+test('the top-level comment is the text that posts: the edit of the person while it is current', opts, () => {
+	const top = (stored, seen) => {
+		const r = whole('DM-7', 'replies-ready', { batch: { threads: [], resets: [], tickets: [], top_comment: stored } })
+		return draw({ ...r, view: view(r, seen === undefined ? {} : { top_comment: seen }) }).top_comment
+	}
+	const own = { pr: 'DM/rpdmx/7', text: 'All answered.', rev: 3, edit: null }
+	const edited = { ...own, edit: { text: 'All answered, thank you.', rev: 3 } }
+	assert.deepEqual(top(own, { edited: false, edit_stale: false }), { pr: 'DM/rpdmx/7', text: 'All answered.' })
+	assert.deepEqual(top(edited, { edited: true, edit_stale: false }), { pr: 'DM/rpdmx/7', text: 'All answered, thank you.' })
+	assert.deepEqual(top({ ...edited, rev: 4 }, { edited: true, edit_stale: true }), { pr: 'DM/rpdmx/7', text: 'All answered.' }, 'the session rewrote it since')
+	assert.deepEqual(top({ pr: 'DM/rpdmx/7', text: 'All answered.' }), { pr: 'DM/rpdmx/7', text: 'All answered.' }, 'a store that keeps no edit of it')
+	assert.equal(top(null, null), null)
+})
+
 const old = '2026-12-22T17:50:00Z'
 const working = ({ view: seen = {}, ...over } = {}) => {
 	const r = whole('DM-7', 'fixing', { updated_at: old, ...over })

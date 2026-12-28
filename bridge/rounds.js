@@ -106,6 +106,18 @@ function drawReply(r, t) {
 	}
 }
 
+/**
+ * The top-level comment as it posts: the person's edit while the store's view calls it current, else the session's words.
+ * A store that keeps no edit of it has neither `edit` nor a view of it.
+ */
+function drawTopComment(r) {
+	const top = r.batch?.top_comment ?? null
+	if (top === null) return null
+	const seen = r.view.top_comment
+	const current = top.edit != null && seen?.edited === true && seen.edit_stale === false
+	return { pr: top.pr, text: current ? top.edit.text : top.text }
+}
+
 /** The one press the round's phase waits for, as the store words and pins it; a resolve only once its merge check passed. */
 function drawPress(rules, r, merges, respondOn) {
 	const which = PRESS_OF[r.phase]
@@ -162,7 +174,7 @@ export function drawRound(rules, answer, c) {
 		replies: (r.batch?.threads ?? []).map(t => drawReply(r, t)),
 		resets: (r.batch?.resets ?? []).map(({ id, pr, reviewer, reason, struck }) => ({ id, pr, reviewer, reason: reason ?? null, struck: struck === true })),
 		tickets: (r.batch?.tickets ?? []).map(({ id, action, project, summary, key }) => ({ id, action, project: project ?? null, summary: summary ?? null, key: key ?? null })),
-		top_comment: r.batch?.top_comment ?? null,
+		top_comment: drawTopComment(r),
 		report: r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] },
 		press: drawPress(rules, r, c.merges, c.respondOn), auto_send_reasons: r.view.auto_send_reasons ?? [], presses: rules.pressLine(r),
 		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes: shown.yes, warn: shown.warn },

@@ -313,3 +313,4 @@ Two rounds on a throwaway ticket (CER-198), each on one pull request in `DM/scra
 - **The pane says "in the pane" of a phone press.** The store has no word of its own for it.
 - **The bundle of cerebro's code is named by what the bridge asks of it,** not by cerebro's fingerprint alone. Otherwise a bridge that asks for more reuses an older bundle and loads nothing.
 - **The automatic send cannot see an edit nobody has saved,** in the pane's editor or on the phone.
+- **The top-level comment is shown as it posts** (2026-12-27): from cerebro 8.18.0 the pane can edit it as it edits a reply, and the bridge sends the edit's text while the store's view calls the edit current, else the session's. The phone does not say whose words they are, and cannot edit it. Checked on a scratch round through cerebro's store tool (8.20.0): written, edited, rewritten by the session, cleared, edited again, and what a Send then froze to post.
