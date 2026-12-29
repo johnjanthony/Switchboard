@@ -49,7 +49,7 @@ Switchboard is a local MCP gateway that lets you reach John on his phone while h
 **Active tools:**
 
 - **`ask_human(question, sender, title?, format?, suggestions?, background?)`** — blocks until John replies. Returns the reply text; if no reply can arrive it returns one-line JSON: `{"status":"timeout"}` (window elapsed), `{"status":"superseded"}` (a newer ask_human from your own session replaced this call - the newer question is the live one; do not retry this one), `{"status":"conversation_ended","cause":...}` (conversation ended out from under you), or `{"status":"parked"}` (the server judged your session gone and parked the question; see Status envelopes). `cause` values: `force-ended` and `merged into target` are terminal - stop, do NOT retry; `combined into <conv-id>; re-ask your question there` means John merged your conversation while your question was pending - you are already a member of the target conversation, so re-ask the same question once. Pass `background=true` for a non-blocking ask: it returns one-line JSON `{"status":"pending","request_id":...}` immediately, and John's answer arrives later — as the resolution of your next blocking `ask_human`, a `message_and_await_agent` wake, or an injected notice. A second background ask from the same session appends to the first card instead of opening a new one: the question text grows with an `Also: <new question>` line, the original `request_id` is kept, and one reply resolves the whole slot. At-desk, `background=true` returns a different sentinel than the blocking form: `"ERROR: John is at his desk. State your question in the terminal and continue working."` — state the question and keep working, do NOT convert it into a blocking terminal ask. A pending background ask does not count as a live question when an away-mode turn ends: end the turn as you would without it (see Ending a turn in away mode). A blocking ask the harness has moved to a background task does count: end the turn, do not re-ask.
-- **`notify_human(message, sender, title?, format?)`** — fire-and-forget. Returns `"ok"` when away mode is on. At-desk it still delivers the notification and returns `"ERROR: John is at his desk (notification delivered to phone anyway)."`; that is routing guidance (continue in the terminal), not a failure, and there is nothing to re-send.
+- **`notify_human(message, sender, title?, format?, suggestions?)`** — fire-and-forget. `suggestions` are replies John can send you with one tap (see Replies you offer without asking). Returns `"ok"` when away mode is on. At-desk it still delivers the notification and returns `"ERROR: John is at his desk (notification delivered to phone anyway)."`; that is routing guidance (continue in the terminal), not a failure, and there is nothing to re-send.
 - **`send_document_human(path, sender, title?, caption?)`** - deliver a file. path relative to your cwd or absolute. Max 5 MB; shareable file types only (see Constraints). Returns `"ok"` or `"ERROR: ..."`.
 - **The conversation tools**, for working with other agents: `join_conversation(sender, ref?, title?)`, `message_and_await_agent(sender, message, title?, timeout_seconds?)`, `post_agent_message(sender, message, title?)`, `lookup_conversation_ids(cwd_filter?, sender_contains?, title_contains?)`, `combine_conversations(source_id, target_id)` and `leave_conversation(sender, parting_message)`. Their contracts, and the rules for using them, are in `collaboration.md` beside this file: read it before your first message to another agent (see Working with other agents). What you need without it: `join_conversation` never blocks, is idempotent, and returns the history you have not seen in `log`.
 - **`hand_off(sender, summary, next_prompt, approved)`** - hand this session to a fresh one in the same window and the same conversation. The last call of a handoff; see Handing off below. Returns one-line JSON `{"status":"ok","conversation_id":...,"next":...}`, or `"ERROR: ..."` when this session cannot be cleared (not in a terminal or the desktop app, or an older mod): then give John the summary and the next-session prompt yourself.
@@ -97,6 +97,19 @@ ask_human("Overwrite foo.java?", sender="Claude Win", suggestions=["yes", "no", 
 ```
 
 Use suggestions for binary or small-choice decisions where tapping beats typing on mobile. Keep suggestion labels short (under 64 characters each). When suggestions are present, John can still type a free-text reply if they want to say something other than the suggestions.
+
+### Replies you offer without asking
+
+A message that is no question can carry up to four replies, each a button on John's phone. Offer them only when the message proposes a next step that he can accept as it stands. A plain report offers none.
+
+- **His words to you,** short (64 characters at most), the one you recommend first: "Merge it", not "Option A". Never an "OK" or a "No": no reply already means no.
+- **The message itself says what you propose.** In the car he hears only the message, not the buttons.
+- **Never a way to ask.** A question you need answered is an `ask_human`. To an offer he may reply with a tap, which reaches you as a message of his, or in other words, or not at all.
+
+There are two ways to offer them:
+
+- With `notify_human`, pass `suggestions=["Merge it", "Leave the branch"]`.
+- In a closing message (see Ending a turn in away mode), end with a line like this one, as plain text and never in a code block: `Reply buttons: Merge it | Leave the branch`
 
 ## Formatting messages
 
@@ -152,6 +165,8 @@ The same applies to `notify_human`'s at-desk return `"ERROR: John is at his desk
 If you need a decision, call `ask_human`. If you need nothing, just end your turn: John can write to you at any time, and his message wakes you. Never ask "What's next?" to stay alive.
 
 After a turn that ended without a live question, the plugin asks you once for a closing message to John. Write it as your plain reply, short, for someone who has seen nothing of this terminal: what is done, or what you are waiting for, and the answer itself if he asked you something. It goes to his phone as a quiet update and the turn is over. If he knows it all already, for example from a `notify_human` you just sent, or because a scheduled check found nothing new, reply with only `nothing new`, and nothing is sent.
+
+If your closing message proposes a next step that he can accept as it stands, end it with the replies he could send you (see Replies you offer without asking).
 
 A message of John's that starts a turn brings the same request with it, so what you say at the end of that turn goes straight to him. If he asked you something, always answer it: `nothing new` alone sends him nothing.
 
