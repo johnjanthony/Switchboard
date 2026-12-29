@@ -137,6 +137,10 @@ class SessionRecord:
 	# and when a handoff now under way was asked for (server/handoff.py).
 	can_hand_off: bool = False
 	handoff_requested_at: str | None = None
+	# The end of what the session last said, and when (server/last_words.py). The
+	# whole text is in session_last/<sid>.
+	last_line: str | None = None
+	last_said_at: str | None = None
 
 	def to_payload(self) -> dict:
 		payload = asdict(self)
@@ -370,6 +374,23 @@ class SessionRegistry:
 		rec.last_event_at = self._now()
 		self._fire_mirror(rec)
 		return rec
+
+	def has_said_since(self, cli_session_id: str, said_at: str) -> bool:
+		"""Whether what the session said at said_at, or something later, is known."""
+		rec = self._records.get(cli_session_id)
+		if rec is None or rec.last_said_at is None:
+			return False
+		return datetime.fromisoformat(rec.last_said_at) >= datetime.fromisoformat(said_at)
+
+	def note_last_words(self, cli_session_id: str, line: str, said_at: str) -> bool:
+		"""Keep the end of what a running session last said. No event of the
+		session: a later last_event_at would mark one John has already looked at."""
+		rec = self._records.get(cli_session_id)
+		if rec is None or rec.state == "ended" or self.has_said_since(cli_session_id, said_at):
+			return False
+		rec.last_line, rec.last_said_at = line, said_at
+		self._fire_mirror(rec)
+		return True
 
 	def apply_telemetry(self, cli_session_id: str, report: dict) -> SessionRecord | None:
 		"""Apply a validated telemetry report (server/telemetry.py) from the
@@ -761,6 +782,8 @@ class SessionRegistry:
 			control_request=_control_request(data.get("control_request")),
 			can_hand_off=data.get("can_hand_off") is True,
 			handoff_requested_at=data.get("handoff_requested_at"),
+			last_line=data.get("last_line"),
+			last_said_at=data.get("last_said_at"),
 			waiting_for=data.get("waiting_for"),
 			waiting_since=data.get("waiting_since"),
 			background_agents=data.get("background_agents") if isinstance(data.get("background_agents"), int) else None,

@@ -1,0 +1,68 @@
+"""Pure: what a session last said, as the Claude Code mod posts it to
+POST /sessions/{sid}/last_words, and the one line of it the board shows."""
+
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass
+
+MAX_TEXT = 10_000
+MAX_LINE = 140
+# A clock that runs ahead by more would keep every later report out.
+_MAX_AHEAD_MS = 60_000
+
+_FENCE = re.compile(r"\s*(```|~~~)")
+_RULE = re.compile(r"[-*_=\s]{3,}")
+_LEAD = re.compile(r"(>\s*)*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?")
+_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
+_EMPHASIS = re.compile(r"(?<![\w*])(\*{1,3})(\S|\S.*?\S)\1(?![\w*])")
+_CODE = re.compile(r"(`+)(.+?)\1")
+
+
+@dataclass(frozen=True)
+class LastWords:
+	text: str
+	failed: bool
+	cut: bool
+	said_at_ms: float
+
+
+def parse_last_words(body: object, now_ms: float) -> LastWords | None:
+	"""The report, its text cut at the start since a question stands at the end;
+	None when it has no words."""
+	text = body.get("text") if isinstance(body, dict) else None
+	if not isinstance(text, str) or not text.strip():
+		return None
+	text = text.strip()
+	at = body.get("said_at")
+	is_time = isinstance(at, (int, float)) and not isinstance(at, bool) and math.isfinite(at) and 0 < at <= now_ms + _MAX_AHEAD_MS
+	return LastWords(text[-MAX_TEXT:], body.get("failed") is True, len(text) > MAX_TEXT, at if is_time else now_ms)
+
+
+def last_line(text: str, limit: int = MAX_LINE) -> str:
+	"""The last line that reads as words, as plain text: no table, no code block.
+	Too long, it loses its start. Empty when there is none."""
+	lines = text.splitlines()
+	# An odd fence closes a block whose start was cut off.
+	in_code = sum(bool(_FENCE.match(line)) for line in lines) % 2 == 1
+	found = ""
+	for line in lines:
+		if _FENCE.match(line):
+			in_code = not in_code
+			continue
+		line = line.strip()
+		if in_code or not line or line.startswith("|") or _RULE.fullmatch(line):
+			continue
+		found = _plain(line) or found
+	if len(found) <= limit:
+		return found
+	tail = found[-(limit - 3):]
+	return "..." + (tail.split(" ", 1)[1] if " " in tail[:30] else tail).lstrip()
+
+
+def _plain(line: str) -> str:
+	line = _LEAD.sub("", line, count=1)
+	line = _LINK.sub(r"\1", line)
+	line = _CODE.sub(r"\2", _EMPHASIS.sub(r"\2", line))
+	return " ".join(line.split())

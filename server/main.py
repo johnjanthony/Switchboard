@@ -66,6 +66,7 @@ from server.firebase_supervisor import LoopSupervisor
 from server.rules_audit import audit_rtdb_rules
 from server.pr_inbox import PrInbox, build_pr_commands_route, build_pr_result_route, build_pr_snapshot_route
 from server.quota_store import QuotaStore
+from server.last_words import MAX_LINE, last_line, parse_last_words
 from server.session_commands import parse_commands
 from server.telemetry import parse_telemetry
 from server.claude_status import ClaudeStatusService
@@ -403,6 +404,36 @@ def _build_session_commands_route(session_registry, backend, logger):
 			return JSONResponse({}, status_code=503)
 		return JSONResponse({}, status_code=200)
 	return commands
+
+
+def _build_last_words_route(session_registry, backend, logger, clock_ms=lambda: time.time() * 1000):
+	"""POST /sessions/{sid}/last_words {text, failed?, said_at} - what the session
+	last said, or why its turn died (server/last_words.py). The text goes to
+	session_last/<sid>, a line of it to the session record. The mod sends it
+	again until it gets a 200, a 400 or a 404."""
+	async def last_words(request: Request):
+		session_id = request.path_params["sid"]
+		rec = session_registry.get(session_id)
+		if rec is None or rec.state == "ended":
+			return JSONResponse({}, status_code=404)
+		try:
+			words = parse_last_words(await request.json(), clock_ms())
+		except ValueError:
+			words = None
+		if words is None:
+			return JSONResponse({}, status_code=400)
+		said_at = datetime.fromtimestamp(words.said_at_ms / 1000, timezone.utc).isoformat()
+		if session_registry.has_said_since(session_id, said_at):
+			return JSONResponse({}, status_code=200)
+		try:
+			await backend.write_session_last(session_id, {"text": words.text, "failed": words.failed, "cut": words.cut, "said_at": said_at})
+		except Exception as exc:
+			await logger.surface_error(f"session_last_write_error: {session_id} {exc!r}")
+			return JSONResponse({}, status_code=503)
+		line = last_line(words.text) or "(a table or code)"
+		session_registry.note_last_words(session_id, f"Stopped: {line}"[:MAX_LINE] if words.failed else line, said_at)
+		return JSONResponse({}, status_code=200)
+	return last_words
 
 
 def _build_telemetry_route(session_registry, quota_store, backend, logger, registry=None, clock=None):
@@ -1550,6 +1581,14 @@ async def _run(config: Config) -> None:
 		_with_route_limit(
 			_build_session_commands_route(session_registry, backend, logger),
 			route_limiter, "/sessions/commands", logger,
+		),
+		methods=["POST"],
+	)
+	app.add_route(
+		"/sessions/{sid}/last_words",
+		_with_route_limit(
+			_build_last_words_route(session_registry, backend, logger),
+			route_limiter, "/sessions/last_words", logger,
 		),
 		methods=["POST"],
 	)

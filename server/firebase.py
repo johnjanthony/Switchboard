@@ -895,6 +895,7 @@ class FirebaseBackend(
 			db.reference(f"sessions/{cli_session_id}").delete()
 			db.reference(f"session_acks/{cli_session_id}").delete()
 			db.reference(f"session_commands/{cli_session_id}").delete()
+			db.reference(f"session_last/{cli_session_id}").delete()
 		await asyncio.to_thread(_delete)
 
 	async def write_session_commands(self, cli_session_id: str, commands: list[dict]) -> None:
@@ -903,6 +904,10 @@ class FirebaseBackend(
 		sessions/ and every status change rewrites a record there."""
 		ref = db.reference(f"session_commands/{cli_session_id}")
 		await asyncio.to_thread(lambda: ref.set({"commands": commands}))
+
+	async def write_session_last(self, cli_session_id: str, node: dict) -> None:
+		"""Publish what a session last said, in a node of its own for the same reason."""
+		await asyncio.to_thread(lambda: db.reference(f"session_last/{cli_session_id}").set(node))
 
 	async def set_session_home(self, session_id: str, conv_id: str | None) -> None:
 		"""Persist a cli session's home-conversation pointer.
