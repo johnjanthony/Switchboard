@@ -1,5 +1,6 @@
 package io.github.johnjanthony.switchboard.ui
 
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,9 +20,11 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -147,7 +150,13 @@ private fun LastWordsSection(rec: RegistrySession, words: LastWords?, onReply: (
 	) {
 		// Anew for each text, so that each opens at its end.
 		key(words?.saidAt) {
-			Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(12.dp)) {
+			val scroll = rememberScrollState(Int.MAX_VALUE)
+			val isDragged by scroll.interactionSource.collectIsDraggedAsState()
+			var hasScrolled by remember { mutableStateOf(false) }
+			if (isDragged) hasScrolled = true
+			// A table gets its height after the first layout, which pushes the end out of view again.
+			LaunchedEffect(scroll.maxValue) { if (!hasScrolled) scroll.scrollTo(scroll.maxValue) }
+			Column(Modifier.heightIn(max = 320.dp).verticalScroll(scroll).padding(12.dp)) {
 				if (words?.cut == true) Text("(the start is cut)", style = MaterialTheme.typography.labelSmall)
 				MarkdownText(
 					content = words?.text ?: lastLineOf(rec).orEmpty(),
