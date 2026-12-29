@@ -81,7 +81,8 @@ class Rig:
 		with open(self.folder / "log" / "out.log", "a") as out:
 			self.process = subprocess.Popen(
 				[sys.executable, str(HERE / "rigserver.py"), str(self.folder), str(self.port), str(self.control)],
-				cwd=self.folder, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+				# The server ends when this pipe does, so none outlives a run that was killed.
+				cwd=self.folder, stdin=subprocess.PIPE, stdout=out, stderr=subprocess.STDOUT,
 				# A group of its own, so that a Ctrl+Break reaches it alone.
 				creationflags=getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0),
 			)
@@ -103,13 +104,16 @@ class Rig:
 		try:
 			return self.process.wait(seconds)
 		except subprocess.TimeoutExpired:
-			self.kill()
 			raise RuntimeError(f"the rig server did not stop in {seconds} s") from None
+		finally:
+			self.kill()
 
 	def kill(self) -> None:
-		if self.process is not None and self.process.poll() is None:
-			self.process.kill()
-			self.process.wait()
+		if self.process is not None:
+			if self.process.poll() is None:
+				self.process.kill()
+				self.process.wait()
+			self.process.stdin.close()
 
 	def output(self) -> str:
 		return (self.folder / "log" / "out.log").read_text(encoding="utf-8", errors="replace")
@@ -183,7 +187,7 @@ class Session:
 		self._driver = subprocess.Popen(
 			[sys.executable, str(HERE / "driver.py"), str(self.folder), *claude(rig, "--session-id", self.id, "--permission-mode", mode,
 				"--model", model, "--debug-file", str(self.folder / "debug.log"), *args)],
-			cwd=self.cwd, env=session_env(rig, env), stdin=subprocess.DEVNULL, stdout=open(self.folder / "driver.log", "w"), stderr=subprocess.STDOUT,
+			cwd=self.cwd, env=session_env(rig, env), stdin=subprocess.PIPE, stdout=open(self.folder / "driver.log", "w"), stderr=subprocess.STDOUT,
 		)
 
 	def screen(self) -> str:
@@ -237,18 +241,23 @@ class Session:
 			self._driver.wait(15)
 		except subprocess.TimeoutExpired:
 			self._driver.kill()
+		self._driver.stdin.close()
 
 
 def claude(rig: Rig, *args: str) -> list[str]:
 	"""The command line of a session on the rig: its server alone, and the working tree's mod."""
 	config = rig.folder / "mcp.json"
 	config.write_text(json.dumps({"mcpServers": {"switchboard": {"type": "http", "url": f"{rig.base}/mcp"}}}))
-	plugin = os.environ.get("RIG_PLUGIN") or str(REPO / "plugin")
+	plugin = Path(os.environ.get("RIG_PLUGIN") or REPO / "plugin").resolve()
+	if not (plugin / "hooks" / "hooks.json").exists():
+		raise RuntimeError(f"no mod in {plugin}")
 	return [
-		shutil.which("claude"), "--strict-mcp-config", "--mcp-config", str(config), "--settings", str(HERE / "settings.json"), "--plugin-dir", plugin, *args,
+		shutil.which("claude"), "--strict-mcp-config", "--mcp-config", str(config), "--settings", str(HERE / "settings.json"),
+		"--plugin-dir", str(plugin), *args,
 	]
 
 
 def session_env(rig: Rig, more: dict | None = None) -> dict:
-	env = {k: v for k, v in os.environ.items() if k not in _OF_THE_PARENT and not k.startswith("CLAUDE_SECRET")}
+	"""The environment without what belongs to the session that runs the rig, or to the real service."""
+	env = {k: v for k, v in os.environ.items() if k not in _OF_THE_PARENT and not k.startswith(("CLAUDE_SECRET", "SWITCHBOARD_", "FIREBASE_"))}
 	return {**env, "SWITCHBOARD_BASE_URL": rig.base, "CLAUDE_CODE_FORCE_SESSION_PERSISTENCE": "1", **(more or {})}

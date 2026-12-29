@@ -28,13 +28,14 @@ Not goals: replacing the live smoke run after a deploy, since the stand-in is a 
 |---|---|
 | `fakedb.py` | the stand-in for `firebase_admin.db`: a tree in memory, kept in one JSON file |
 | `rigserver.py` | the real `server.main` over it, with a second port that reads and writes the tree, which is how a test plays the phone |
+| `guard.py` | keeps that server to itself |
 | `rig.py` | starts and stops a rig server and a session, and reads what became of them |
 | `driver.py` | an interactive session in a pseudo console, its screen in a file |
 | `fake_api.py` | a stand-in for the Messages API, for a turn that has to fail |
 | `cases.py` | the 19 cases, and the command that runs one, some or all of them |
 
 - Each run picks free ports and has a folder of its own under the temp folder, so its sessions load no `CLAUDE.md` of a workspace.
-- **The guard** is a Python audit hook in the server's process. It refuses every new process and every connection that leaves this machine, and writes down what it refused. The launcher of terminal tabs and the push function are replaced by ones that only write down what they were asked.
+- **The guard** is a Python audit hook in the server's process, and a check in asyncio's own connect on Windows, which no audit event tells of. It refuses every new process and every connection that leaves this machine, and writes down what it refused. The launcher of terminal tabs and the push function are replaced by ones that only write down what they were asked.
 - **The stand-in refuses what the real client refuses:** writing None, an empty update, a path with an illegal character. A test runs the same calls against both.
 - **A stop goes the service's way.** Ctrl+Break ended the old rig with exit code 3, past everything `_run` does on its way out. The rig hands it on as the Ctrl+C that NSSM sends.
 
@@ -60,3 +61,14 @@ One server for the file, on the stand-in:
 1. `fakedb.py` with its test, `rigserver.py`, `rig.py`, then the boot test.
 2. The driver and the cases, run live.
 3. `test-all.sh`, the docs, then one review by a fresh reviewer.
+
+## As built
+
+Built on 2026-12-29, with one review by a fresh reviewer. What came out differently, or was found on the way:
+
+- **The review's ten findings** were confirmed by running them, and all are fixed. The worst: a failing boot test could leave pytest waiting for ever, and `restart-service.ps1` runs pytest while the service is stopped. Everything the test waits for now has a limit or ends with the server.
+- **It tried 161 breaks of the wiring,** one at a time, and the boot test missed 56, some of them harmless. The ones that matter have a check now: a handoff taken over, the result of a press, held replies and their restart, approvals when away mode goes off and when the service stops. Not covered: the later rounds of the sweeps, which take minutes, and the token gate, since a caller on this machine needs no token.
+- **A rig server ends with whoever started it,** through a pipe on its standard input. A killed run used to leave it behind.
+- **The old rig lost a write now and then:** on Windows a virus scanner can hold `db.json` for a moment while it is replaced. The stand-in tries again.
+- **Cases must be able to fail.** Three of them were run against the mod from before the change they test, and failed at the right place. `RIG_PLUGIN` and `RIG_REPO` refuse a folder that holds no mod or no server; before, such a run quietly compared a tree with itself.
+- **Cost, measured:** 1.7 million weighted tokens and about four minutes for all 19 cases. The boot test takes 10 s alone, the whole suite about 40 s in parallel parts.

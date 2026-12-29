@@ -1,13 +1,16 @@
 """The real server, started as a process of its own over a stand-in for Firebase (scripts/rig):
 _run in server/main.py wires every route, loop and listener, and nothing else runs it.
 
-A route or loop added there fails here until it has a check of its own."""
+A route or loop added there fails here until it has a check of its own. What this does not
+show: the later rounds of the sweeps, which take minutes, and the token gate, since a
+caller on this machine needs none."""
 import ast
 import asyncio
 import json
 import sys
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -22,15 +25,20 @@ from server.build_info import mod_fingerprint, source_fingerprint
 LONG_AGO = (datetime.now(timezone.utc) - timedelta(days=30)).isoformat()
 
 
-@pytest.fixture(scope="module")
-def rig(tmp_path_factory):
-	rig = Rig(tmp_path_factory.mktemp("rig"))
-	(rig.folder / "projects" / "demo").mkdir(parents=True)
-	(rig.folder / "db.json").write_text(json.dumps({"admin_notifications": {"-old": {"text": "old", "timestamp": LONG_AGO}}}))
-	rig.start()
+@contextmanager
+def running(folder):
+	"""A rig server in away mode, and in the end a clean stop: with exit code 0, and with no
+	complaint in its log but that it started on an empty roster."""
+	rig = Rig(folder)
+	(folder / "projects" / "demo").mkdir(parents=True)
+	(folder / "db.json").write_text(json.dumps({"admin_notifications": {"-old": {"text": "old", "timestamp": LONG_AGO}}}))
 	try:
+		rig.start()
 		rig.away()
 		yield rig
+		assert rig.stop() == 0
+		assert [e["detail"] for e in rig.log("surface_error")] == ["hydration_member_repair_skipped: roster not hydrated"]
+		assert "Traceback" not in rig.output()
 	finally:
 		rig.kill()
 
@@ -40,6 +48,13 @@ def pool():
 	"""For the requests the server holds open."""
 	with ThreadPoolExecutor() as pool:
 		yield pool
+
+
+@pytest.fixture(scope="module")
+def rig(tmp_path_factory, pool):
+	# After the pool, so that it goes first: what still waits in the pool ends with the server.
+	with running(tmp_path_factory.mktemp("rig")) as rig:
+		yield rig
 
 
 def wait(check, seconds=10):
@@ -77,8 +92,26 @@ def inbox(rig, sid) -> dict:
 	return ok(rig.request("GET", f"/sessions/{sid}/inbox"))
 
 
-def notices(rig) -> str:
-	return json.dumps(rig.db("admin_notifications"))
+def reply_to(rig, sid, **to) -> str:
+	"""John answers a notification of the session's; the state of his reply's receipt."""
+	key = rig.command("message_commands", conversation_id=to.pop("conversation_id", ""), text=to.pop("text"), via="notification", reply_to={
+		"message_id": f"last-{sid}", "type": "last", "session_id": sid, "sender": "Claude", **to,
+	})
+	return wait(lambda: rig.db(f"reply_results/{key}/state"))
+
+
+def reply_to_an_ended(rig, text) -> str:
+	"""A session that has ended, with a reply kept for it."""
+	sid = new_session(rig)
+	ok(rig.request("POST", "/session_end", {"session_id": sid, "reason": "prompt_input_exit"}))
+	assert reply_to(rig, sid, text=text) == "held"
+	return sid
+
+
+def opened_again(rig, sid) -> str:
+	"""What waits for a session that John opens again."""
+	ok(rig.request("POST", "/session_start", {"session_id": sid, "cwd": "C:/x/demo", "interactive": True}))
+	return json.dumps(wait(lambda: inbox(rig, sid)["notices"]))
 
 
 # --- What /healthz says of all of it ---
@@ -188,6 +221,10 @@ def _(rig, pool):
 @route("POST", "/pr/commands/{id}/result")
 def _(rig, pool):
 	assert rig.request("POST", "/pr/commands/none/result", {"state": "done", "text": "Done."})[0] == 404
+	key = rig.command("pr_commands", action="triage", args='{"key": "X-1"}')
+	wait(lambda: key in [c.get("id") for c in ok(rig.request("GET", "/pr/commands"))["commands"]])
+	ok(rig.request("POST", f"/pr/commands/{key}/result", {"state": "done", "text": "Started."}))
+	assert rig.db(f"pr_results/{key}/text") == "Started."
 
 
 @route("POST", "/session_start")
@@ -211,9 +248,10 @@ def _(rig, pool):
 
 @route("GET", "/sessions/{sid}/inbox")
 def _(rig, pool):
-	assert inbox(rig, new_session(rig)) == {
-		"notices": [], "stop": False, "control": None, "away": True, "pending_ask": False, "round_waits": False, "keep_warm": False,
-	}
+	answer = inbox(rig, new_session(rig))
+	# By the week's usage, which another check may have reported.
+	assert answer.pop("keep_warm") in (True, False)
+	assert answer == {"notices": [], "stop": False, "control": None, "away": True, "pending_ask": False, "round_waits": False}
 
 
 @route("POST", "/sessions/{sid}/seen")
@@ -225,7 +263,15 @@ def _(rig, pool):
 
 @route("POST", "/sessions/{sid}/succeed")
 def _(rig, pool):
-	assert rig.request("POST", f"/sessions/{new_session(rig)}/succeed", {"from": "none"}) == (404, {})
+	fresh = new_session(rig)
+	assert rig.request("POST", f"/sessions/{fresh}/succeed", {"from": "none"}) == (404, {})
+	old, conversation = in_conversation(rig, can_hand_off=True)
+	call_tool(rig, "hand_off", {"summary": "Half done.", "next_prompt": "Go on.", "approved": True}, old)
+	ok(rig.request("POST", "/session_end", {"session_id": old, "reason": "clear"}))
+	assert reply_to(rig, old, text="And the docs?") == "held"
+	assert ok(rig.request("POST", f"/sessions/{fresh}/succeed", {"from": old})) == {"conversation_id": conversation, "sender": "Claude"}
+	assert "And the docs?" in json.dumps(inbox(rig, fresh)["notices"])
+	wait(lambda: [m["cli_session_id"] for m in rig.db(f"conversations/{conversation}/members_active").values()] == [fresh])
 
 
 @route("POST", "/sessions/{sid}/stop")
@@ -258,11 +304,11 @@ def _(rig, pool):
 	wait(lambda: record(rig, sid).get("last_line") == "All done.")
 
 
-def _permission(rig, pool):
+def _permission(rig, pool, **more):
 	"""A held permission request: its answer to come, its session, and the question on the phone."""
 	sid = new_session(rig)
 	held = pool.submit(rig.request, "POST", "/approvals", {
-		"session_id": sid, "tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "C:/x/demo",
+		"session_id": sid, "tool_name": "Bash", "tool_input": {"command": "ls"}, "cwd": "C:/x/demo", **more,
 	}, seconds=30)
 	conversation = wait(lambda: record(rig, sid).get("conversation_id"))
 	return held, sid, conversation, wait(lambda: next((r for c, r in rig.pendings() if c == conversation), None))
@@ -329,14 +375,23 @@ def test_the_dashboard_is_served(rig):
 # --- The tools, over a real connection ---
 
 
-async def _with_tools(rig, use):
+def with_tools(rig, use):
 	"""Whatever use() makes of a tool client."""
 	from mcp import ClientSession
 	from mcp.client.streamable_http import streamablehttp_client
-	async with streamablehttp_client(f"{rig.base}/mcp") as (read, write, _):
-		async with ClientSession(read, write) as client:
-			await client.initialize()
-			return await use(client)
+
+	async def connected():
+		async with streamablehttp_client(f"{rig.base}/mcp") as (read, write, _):
+			async with ClientSession(read, write) as client:
+				await client.initialize()
+				return await use(client)
+	return asyncio.run(asyncio.wait_for(connected(), 60))
+
+
+def call_tool(rig, name, arguments, sid) -> str:
+	async def call(client):
+		return (await client.call_tool(name, {"sender": "Claude", "cli_session_id": sid, "cwd": "C:/x/demo", **arguments})).content[0].text
+	return with_tools(rig, call)
 
 
 def _ask(rig, pool, sid, question):
@@ -353,19 +408,19 @@ def _ask(rig, pool, sid, question):
 			return call.result().content[0].text
 		call.cancel()
 		return None
-	asked = pool.submit(lambda: asyncio.run(_with_tools(rig, ask)))
+	asked = pool.submit(with_tools, rig, ask)
 	conversation = wait(lambda: record(rig, sid).get("conversation_id"))
 	return asked, conversation, wait(lambda: next((r for c, r in rig.pendings() if c == conversation), None))
 
 
 def test_the_tools_are_listed_and_send(rig):
-	async def use(client):
-		told = await client.call_tool("notify_human", {"message": "Under way.", "sender": "Claude", "cli_session_id": new_session(rig), "cwd": "C:/x/demo"})
-		return {t.name for t in (await client.list_tools()).tools}, told.content[0].text
-	assert asyncio.run(_with_tools(rig, use)) == ({
+	async def names(client):
+		return {tool.name for tool in (await client.list_tools()).tools}
+	assert with_tools(rig, names) == {
 		"ask_human", "notify_human", "send_document_human", "message_and_await_agent", "post_agent_message", "join_conversation",
 		"combine_conversations", "lookup_conversation_ids", "leave_conversation", "set_away_mode", "hand_off",
-	}, "ok")
+	}
+	assert call_tool(rig, "notify_human", {"message": "Under way."}, new_session(rig)) == "ok"
 	assert "Under way." in [m["text"] for m in rig.rows("notify")]
 
 
@@ -411,6 +466,11 @@ def _(rig, pool):
 	sid, conversation = in_conversation(rig)
 	rig.command("message_commands", conversation_id=conversation, text="How is it going?")
 	assert "How is it going?" in json.dumps(wait(lambda: inbox(rig, sid)["notices"]))
+	# A reply to a notification: to a permission request, and to a session that has ended.
+	held, sid, conversation, card = _permission(rig, pool)
+	assert reply_to(rig, sid, text="Yes", conversation_id=conversation, request_id=card, type="question") == "delivered"
+	assert '"allow"' in json.dumps(ok(held.result(30)))
+	assert "And tomorrow?" in opened_again(rig, reply_to_an_ended(rig, "And tomorrow?"))
 
 
 @loop("session_control_commands")
@@ -465,9 +525,12 @@ def _(rig, pool):
 
 @loop("away_mode_commands")
 def _(rig, pool):
+	held, *_ = _permission(rig, pool, agent_id="a1")
 	try:
 		rig.command("away_mode_commands", type="exit_global")
 		wait(lambda: ok(rig.request("GET", "/away-mode"))["active"] is False)
+		# A subagent's request is not held at the desk.
+		assert held.result(30)[0] == 204
 	finally:
 		rig.command("away_mode_commands", type="enter_global")
 		wait(lambda: ok(rig.request("GET", "/away-mode"))["active"] is True)
@@ -477,7 +540,7 @@ def _(rig, pool):
 def _(rig, pool):
 	"""It asks Claude's status page, which the rig's guard refuses."""
 	rig.command("widget/status_request", type="check")
-	wait(lambda: "status.claude.com" in [r.get("host") for r in rig.noted("refused")])
+	wait(lambda: "status.claude.com" in [r["what"] for r in rig.noted("refused")])
 	wait(lambda: (rig.db("widget/status") or {}).get("description") == "Status unavailable")
 
 
@@ -490,7 +553,7 @@ def _(rig, pool):
 @loop("conversation_sweep")
 def _(rig, pool):
 	"""Its first round takes out the notice from a month ago."""
-	wait(lambda: '"old"' not in notices(rig))
+	wait(lambda: '"old"' not in json.dumps(rig.db("admin_notifications")))
 
 
 @loop("presence")
@@ -503,31 +566,31 @@ def test_the_loop_runs(rig, pool, name):
 	LOOPS[name](rig, pool)
 
 
-# --- And out again. Last, since it stops the server. ---
+# --- And out again ---
 
 
-def test_a_restart_keeps_away_mode_and_what_was_asked(rig, pool):
-	sid, agent = new_session(rig), new_session(rig)
-	held, conversation, card = _question(rig, pool, sid, "kept")
-	asked, agents_conversation, agents_card = _ask(rig, pool, agent, "Which color?")
-	assert rig.stop() == 0
-	assert held.result(30)[0] == 503
-	assert asked.result(30) is None
-	# All it complained of since the file's first test: that it started on an empty roster.
-	assert [e["detail"] for e in rig.log("surface_error")] == ["hydration_member_repair_skipped: roster not hydrated"]
-	assert "Traceback" not in rig.output()
+def test_a_restart_keeps_away_mode_and_what_was_asked(tmp_path, pool):
+	with running(tmp_path) as rig:
+		sid, agent, ended = new_session(rig), new_session(rig), reply_to_an_ended(rig, "And tomorrow?")
+		held, conversation, card = _question(rig, pool, sid, "kept")
+		asked, agents_conversation, agents_card = _ask(rig, pool, agent, "Which color?")
+		permission, *_ = _permission(rig, pool)
+		assert rig.stop() == 0
+		# Both ask again after the start, the mod and the permission hook.
+		assert held.result(30)[0] == 503 and permission.result(30)[0] == 503
+		assert asked.result(30) is None
 
-	rig.start()
-	assert ok(rig.request("GET", "/away-mode"))["active"] is True
-	assert {r for _c, r in rig.pendings()} == {card, agents_card}
-	assert ok(rig.request("GET", "/healthz"))["pending"]["parked"] == 2
-	# The phone shows its reply box by this count.
-	wait(lambda: rig.db(f"conversations/{conversation}/pending_responses") == 1)
-	held, _conversation, same_card = _question(rig, pool, sid, "kept")
-	assert same_card == card
-	rig.answer(conversation, card, "Quince")
-	assert ok(held.result(30)) == {"reply": "Quince"}
-	# The agent's call is gone, so its answer comes as a message.
-	rig.answer(agents_conversation, agents_card, "Teal")
-	assert "Teal" in json.dumps(wait(lambda: inbox(rig, agent)["notices"]))
-	assert rig.stop() == 0
+		rig.start()
+		assert ok(rig.request("GET", "/away-mode"))["active"] is True
+		assert {r for _c, r in rig.pendings()} >= {card, agents_card}
+		assert ok(rig.request("GET", "/healthz"))["pending"]["parked"] == 2
+		# The phone shows its reply box by this count.
+		wait(lambda: rig.db(f"conversations/{conversation}/pending_responses") == 1)
+		held, _conversation, same_card = _question(rig, pool, sid, "kept")
+		assert same_card == card
+		rig.answer(conversation, card, "Quince")
+		assert ok(held.result(30)) == {"reply": "Quince"}
+		# The agent's call is gone, so its answer comes as a message.
+		rig.answer(agents_conversation, agents_card, "Teal")
+		assert "Teal" in json.dumps(wait(lambda: inbox(rig, agent)["notices"]))
+		assert "And tomorrow?" in opened_again(rig, ended)

@@ -13,6 +13,8 @@ import time
 from types import SimpleNamespace
 
 _ILLEGAL = "[].?#$"
+# The database itself refuses these in the keys of a value.
+_ILLEGAL_IN_KEYS = "[].#$/"
 _lock = threading.RLock()
 _tree: dict = {}
 _file: str | None = None
@@ -54,17 +56,19 @@ def _stored(value, old):
 		if ".sv" in value:
 			asked = value[".sv"]
 			return (old if isinstance(old, (int, float)) else 0) + asked["increment"] if isinstance(asked, dict) else int(time.time() * 1000)
+		if illegal := [k for k in value if any(c in _ILLEGAL_IN_KEYS or ord(c) < 32 for c in str(k))]:
+			raise ValueError(f"Invalid keys: {illegal}")
 		kept = {str(k): _stored(v, old.get(str(k)) if isinstance(old, dict) else None) for k, v in value.items()}
 		return {k: v for k, v in kept.items() if v is not None} or None
 	if isinstance(value, (list, tuple)):
 		return [_stored(v, None) for v in value] or None
-	json.dumps(value)
+	json.dumps(value, allow_nan=False)
 	return value
 
 
 def _put(parts: list[str], value) -> None:
+	"""Place what _stored() made of a value."""
 	global _tree
-	value = _stored(value, _get(parts))
 	if not parts:
 		_tree = value or {}
 		return
@@ -173,7 +177,7 @@ class Reference:
 
 	def _write(self, value) -> None:
 		with _lock:
-			_put(self._at, value)
+			_put(self._at, _stored(value, _get(self._at)))
 			_save()
 			_tell("put", self._at, _get(self._at), [self._at])
 
@@ -184,8 +188,10 @@ class Reference:
 			raise ValueError("Dictionary must not contain None keys.")
 		changes = {key: self._at + _parts(key) for key in value}
 		with _lock:
+			# All of it is worked out first: one part that is refused leaves the rest unwritten.
+			stored = {key: _stored(value[key], _get(at)) for key, at in changes.items()}
 			for key, at in changes.items():
-				_put(at, value[key])
+				_put(at, stored[key])
 			_save()
 			_tell("patch", self._at, {key: _get(at) for key, at in changes.items()}, list(changes.values()))
 

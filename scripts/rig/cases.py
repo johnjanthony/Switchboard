@@ -156,8 +156,11 @@ def quiet(t: Trial):
 	t.more_than(0, 45, "the first report")
 	time.sleep(3)
 	for number in (2, 3):
+		before = len(x.blocks("text"))
 		x.ask(f"Scheduled check {number} of PR 5: still open, still no comments. Do what is right. No tool calls.")
-		time.sleep(13)
+		t.check(f"check {number} was answered", until("its answer", lambda: len(x.blocks("text")) > before, 40))
+		# Time for a note to the agent, and for the closing words after it.
+		time.sleep(10)
 	t.check("two more checks with nothing new send nothing", len(t.told()) == 1)
 
 
@@ -193,6 +196,7 @@ def print_run(t: Trial):
 		t.check(f"it ends with its own answer ({run.stdout.strip()[:60]!r})", run.returncode == 0 and "Paris" in run.stdout)
 	except subprocess.TimeoutExpired:
 		t.check("it ends (it hung for 60 s)", False)
+	t.check("its mod was there", t.rig.db("sessions"))
 	t.check("and he hears nothing of it", not t.cards())
 
 
@@ -447,7 +451,8 @@ def run_apart(name: str) -> bool:
 	started = time.time()
 	done = subprocess.run([sys.executable, __file__, name], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding="utf-8", errors="replace")
 	passed = done.returncode == 0
-	print(f"{'PASS' if passed else 'FAIL'}  {name}  ({time.time() - started:.0f} s)", flush=True)
+	left = done.stdout.rpartition("left in ")[2].strip()
+	print(f"{'PASS' if passed else 'FAIL'}  {name}  ({time.time() - started:.0f} s)  {left}", flush=True)
 	if not passed:
 		print("      " + done.stdout.strip().replace("\n", "\n      "), flush=True)
 	return passed

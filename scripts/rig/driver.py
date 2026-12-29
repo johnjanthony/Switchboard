@@ -2,7 +2,8 @@
 
 It keeps the live screen in <folder>/screen.txt and every changed one in history.txt, and
 types what is appended to input.txt: a line as it stands, or one of <ENTER> <ESC> <UP>
-<DOWN> <CTRLC> <TAB>, <SLEEP n> to wait n seconds, <QUIT> to end the program."""
+<DOWN> <CTRLC> <TAB>, <SLEEP n> to wait n seconds, <QUIT> to end the program, which ends
+too when the driver's standard input does."""
 from __future__ import annotations
 
 import os
@@ -88,7 +89,14 @@ def type_lines() -> None:
 		time.sleep(0.2)
 
 
-for work in (read, record, type_lines):
+def end_with_the_starter() -> None:
+	while os.read(0, 1024):
+		pass
+	done.set()
+	program.terminate(force=True)
+
+
+for work in (read, record, type_lines, end_with_the_starter):
 	threading.Thread(target=work, daemon=True).start()
 while not done.is_set() and program.isalive():
 	time.sleep(0.25)

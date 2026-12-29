@@ -7,7 +7,8 @@ pushes.jsonl, launches.jsonl (terminal tabs it was asked to open) and refused.js
 The control port reads and writes the database: GET /db?path=..., POST /db?path=...
 with a JSON value, null to delete. That is how a test plays the phone.
 
-RIG_REPO names another source tree to take the server from."""
+It ends when its standard input does. RIG_REPO names another source tree to take the
+server from."""
 from __future__ import annotations
 
 import json
@@ -22,6 +23,10 @@ from urllib.parse import parse_qs, urlparse
 
 HERE = Path(__file__).resolve().parent
 FOLDER, PORT, CONTROL = Path(sys.argv[1]).resolve(), int(sys.argv[2]), int(sys.argv[3])
+SOURCE = Path(os.environ.get("RIG_REPO") or HERE.parent.parent).resolve()
+if not (SOURCE / "server" / "main.py").exists():
+	# The installed package would step in, and the run would compare this tree with itself.
+	sys.exit(f"no server in {SOURCE}")
 
 for name in [n for n in os.environ if n.startswith(("SWITCHBOARD_", "FIREBASE_", "GOOGLE_"))]:
 	del os.environ[name]
@@ -38,7 +43,7 @@ os.environ.update({
 (FOLDER / "log").mkdir(parents=True, exist_ok=True)
 # Where no .env lies, which the server would read.
 os.chdir(FOLDER)
-sys.path[:0] = [os.environ.get("RIG_REPO") or str(HERE.parent.parent), str(HERE)]
+sys.path[:0] = [str(SOURCE), str(HERE)]
 
 
 def note(name: str, **row) -> None:
@@ -46,20 +51,18 @@ def note(name: str, **row) -> None:
 		f.write(json.dumps({"t": time.strftime("%H:%M:%S"), **row}) + "\n")
 
 
-def guard(event: str, args: tuple) -> None:
-	"""Nothing leaves this machine and nothing starts on it, whatever the server is asked."""
-	if event == "subprocess.Popen":
-		note("refused.jsonl", process=str(args[1]))
-		raise PermissionError(f"the rig starts no process: {args[1]}")
-	if event in ("socket.connect", "socket.getaddrinfo"):
-		address = args[1] if event == "socket.connect" else args[0]
-		host = address[0] if isinstance(address, tuple) else address
-		if host not in ("127.0.0.1", "::1", "localhost", None):
-			note("refused.jsonl", host=str(host))
-			raise PermissionError(f"the rig stays on this machine: {host}")
+def end_with_the_starter() -> None:
+	"""Whoever started this holds the other end of its standard input: when that goes, so does this."""
+	while os.read(0, 1024):
+		pass
+	os._exit(1)
 
 
-sys.addaudithook(guard)
+threading.Thread(target=end_with_the_starter, daemon=True).start()
+
+import guard
+
+guard.install(lambda what: note("refused.jsonl", what=what))
 
 import fakedb
 import firebase_admin

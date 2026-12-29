@@ -13,6 +13,8 @@ alone="tests/test_mod_plugin.py tests/test_bridge.py tests/test_boot.py"
 halved=tests/test_permission_request_script.py
 for file in $alone; do echo "$file" > "$work/part-$(basename "$file" .py)"; done
 "$python" -m pytest "$halved" --collect-only -q 2>/dev/null | tr -d '\r' | grep "::" | awk -v to="$work/part-halved" '{print > (to NR % 2)}'
+# One that cannot be read is run whole, to fail there.
+ls "$work"/part-halved* > /dev/null 2>&1 || echo "$halved" > "$work/part-halved"
 ls tests/test_*.py | grep -vxF "$(printf '%s\n' $alone $halved)" | awk -v to="$work/part-" '{print > (to NR % 6)}'
 
 for part in "$work"/part-*; do
@@ -27,7 +29,8 @@ wait
 
 grep -h "^FAILED\|^ERROR" "$work"/out-*
 passed=$(cat "$work"/out-* | grep -o '[0-9]* passed' | awk '{sum += $1} END {print sum + 0}')
-if [ "$(cat "$work"/exit-* | sort -u)" = 0 ]; then
+# Each part has to have ended, and well.
+if [ "$(ls "$work"/part-* | wc -l)" = "$(cat "$work"/exit-* | grep -cx 0)" ]; then
 	echo "$passed passed"
 	rm -rf "$work"
 else

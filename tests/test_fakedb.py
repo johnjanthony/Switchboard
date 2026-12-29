@@ -68,6 +68,18 @@ def test_what_is_empty_is_not_there():
 	assert fakedb.reference("/").get() is None
 
 
+@pytest.mark.parametrize("value", [{"a.b": 1}, {"deep": {"a/b": 1}}, {"a\n": 1}, float("nan"), {"n": float("inf")}])
+def test_the_database_refuses_such_a_value(value):
+	with pytest.raises(ValueError):
+		fakedb.reference("x").set(value)
+
+
+def test_an_update_is_all_or_nothing():
+	with pytest.raises(ValueError):
+		fakedb.reference("/").update({"a": 1, "b": {"no.key": 1}})
+	assert fakedb.reference("/").get() is None
+
+
 def test_server_values():
 	fakedb.reference("n").set({".sv": {"increment": 2}})
 	fakedb.reference("/").update({"n": {".sv": {"increment": -1}}, "at": {".sv": "timestamp"}})
