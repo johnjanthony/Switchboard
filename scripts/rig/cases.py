@@ -97,6 +97,41 @@ def plain(t: Trial):
 	t.check("so did the answer to his message, with nothing asked", len(t.told()) == 2 and "semaphore" in t.told()[1].lower())
 	requests = len({r["message"].get("id") for r in x.transcript() if r.get("type") == "assistant" and not r.get("isSidechain")})
 	t.check(f"in three model requests or fewer ({requests})", requests <= 3)
+	t.check("a plain report offers no replies", not any(c.get("suggestions") for c in t.cards()))
+
+
+@case
+def offer(t: Trial):
+	"""A step it proposes comes with replies to tap, and a tap starts its next turn."""
+	t.rig.away()
+	x = t.open(model="opus")
+	x.ask(
+		"No tool call. There are two fruits in the bowl, a plum and a pear. Say which third fruit you would add. "
+		"I may or may not want it added."
+	)
+	t.more_than(0, 60)
+	time.sleep(4)
+	conversation, message_id, row = next((
+		(c, key, m) for c, node in (t.rig.db("messages") or {}).items() for key, m in node.items()
+		if isinstance(m, dict) and m.get("type") == "notify"
+	), (None, None, {}))
+	replies = row.get("suggestions") or []
+	t.check(
+		f"its message offers replies ({replies})",
+		1 <= len(replies) <= 4 and all(len(r) <= 64 and r.lower().strip(" .!") not in ("ok", "okay", "no") for r in replies),
+	)
+	shown = [row.get("text"), t.last().get("text"), x.record().get("last_line")]
+	t.check("their line is in no text of it, on the phone or on the board", all(text and "reply buttons" not in text.lower() for text in shown))
+	t.check("one message, and nothing asked", len(t.told()) == 1)
+	if not replies:
+		return
+	say("John taps:", replies[0])
+	receipt = t.rig.command("message_commands", conversation_id=conversation, text=replies[0], via="notification", reply_to={
+		"message_id": message_id, "type": "notify", "session_id": x.id, "sender": row["sender"],
+	})
+	t.more_than(1, 45, "its answer to the tap")
+	time.sleep(2)
+	t.check("the tap was delivered, and answered with a message", t.rig.db(f"reply_results/{receipt}/state") == "delivered" and len(t.told()) == 2)
 
 
 @case
