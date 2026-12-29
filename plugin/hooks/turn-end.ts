@@ -5,8 +5,8 @@ export const AWAY_NOTE = [
 	'If you need a decision or an answer from him, call ask_human() now, with suggestions where they fit.',
 	'If you need nothing from him, do not ask. Write him a short message that stands on its own: what is done, or what you are waiting for. He has seen nothing you wrote here, your last message included, so if it answered him, give the answer itself. The message goes to his phone quietly, and your turn ends.',
 	'If you propose a next step that he can accept as it stands, say so in the message, and end it with one line of the replies he could send you, the one you recommend first, like this:',
-	'Reply buttons: Merge it | Leave the branch',
-	'Each becomes a button on his phone. At most four, short, in his words to you. Offer none with a plain report, and never an "OK" or a "No": no reply already means no.',
+	'Reply buttons: Merge it | Run the full suite first',
+	'Each becomes a button on his phone. At most four, each 64 characters or fewer, in his words to you, and never an "OK" or a "No": no reply already means no. With a plain report, leave the line out. If you cannot go on without his answer, that is a question: ask it with ask_human().',
 	'If he asked you nothing and knows all that already, reply with only: nothing new',
 	'His reply, or your own background work, wakes you again. Only call set_away_mode(False) if John has explicitly told you he is back.',
 ].join('\n')
@@ -36,18 +36,23 @@ function plainLabel(label: string): string {
 	return [...marks].some(mark => plain.includes(mark)) ? label.trim() : plain
 }
 
+// Whether a label offers a reply, and does not say that there is none, as in: (none)
+function isLabel(label: string): boolean {
+	const words = label.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '').toLowerCase()
+	return !/^[\p{P}\s]*$/u.test(label) && words !== 'none' && words !== 'n/a'
+}
+
 // The replies an agent offers John on the last line of its closing message, and the message
-// without that line. A line that offers nothing usable stays in the text.
+// without that line. A label that can be no button leaves the line in the text: whatever the
+// agent wrote for him reaches him.
 export function offeredReplies(said: string): { text: string; replies: string[] } {
 	const lines = said.trimEnd().split(/\r?\n/)
-	const labels = MARKER.exec(lines.pop() ?? '')?.[1]?.split('|') ?? []
-	const replies: string[] = []
-	for (const label of labels.map(plainLabel)) {
-		const isRepeat = replies.some(reply => reply.toLowerCase() === label.toLowerCase())
-		if (label !== '' && label.length <= MAX_REPLY_CHARS && !isRepeat) replies.push(label)
-	}
-	if (replies.length === 0) return { text: said, replies }
-	return { text: lines.join('\n').trimEnd(), replies: replies.slice(0, MAX_REPLIES) }
+	const line = MARKER.exec(lines.pop() ?? '')?.[1]
+	if (line === undefined) return { text: said, replies: [] }
+	const labels = line.split('|').map(plainLabel).filter(isLabel)
+	const distinct = labels.filter((label, i) => labels.findIndex(other => other.toLowerCase() === label.toLowerCase()) === i)
+	const replies = distinct.filter(label => label.length <= MAX_REPLY_CHARS).slice(0, MAX_REPLIES)
+	return { text: replies.length === distinct.length ? lines.join('\n').trimEnd() : said, replies }
 }
 
 export type TurnEnd = { submit: string } | { tell: string; replies: string[] } | { quiet: true } | { owe: true }

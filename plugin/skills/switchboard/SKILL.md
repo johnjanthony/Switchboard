@@ -105,11 +105,12 @@ A message that is no question can carry up to four replies, each a button on Joh
 - **His words to you,** short (64 characters at most), the one you recommend first: "Merge it", not "Option A". Never an "OK" or a "No": no reply already means no.
 - **The message itself says what you propose.** In the car he hears only the message, not the buttons.
 - **Never a way to ask.** A question you need answered is an `ask_human`. To an offer he may reply with a tap, which reaches you as a message of his, or in other words, or not at all.
+- **Not while a blocking question of yours is still live** (see Questions still live). The offer is not shown then, and a tap on it is not delivered.
 
 There are two ways to offer them:
 
-- With `notify_human`, pass `suggestions=["Merge it", "Leave the branch"]`.
-- In a closing message (see Ending a turn in away mode), end with a line like this one, as plain text and never in a code block: `Reply buttons: Merge it | Leave the branch`
+- With `notify_human`, pass `suggestions=["Merge it", "Run the full suite first"]`.
+- In a closing message (see Ending a turn in away mode), end with a line like this one, as plain text and never in a code block: `Reply buttons: Merge it | Run the full suite first`
 
 ## Formatting messages
 

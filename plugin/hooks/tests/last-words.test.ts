@@ -32,6 +32,8 @@ describe('lastWordsReport', () => {
 		expect(lastWordsReport('answer', said, '', 5, false)?.text).toBe(said)
 		expect(lastWordsReport('answer', said, '', 5)?.text).toBe(said)
 		expect(lastWordsReport('answer', 'Reply buttons: Merge it', '', 5, true)).toBe(null)
+		const long = `Not merged.\nReply buttons: ${'x'.repeat(65)} | Leave it`
+		expect(lastWordsReport('answer', long, '', 5, true)?.text).toBe(long)
 	})
 
 	test('a very long text goes out as its end', () => {

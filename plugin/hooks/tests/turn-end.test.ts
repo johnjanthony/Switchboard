@@ -40,6 +40,8 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 		expect(turnEndPlan({ ...told, said: 'Reply buttons: Merge it' })).toEqual({ quiet: true })
 		expect(turnEndPlan({ ...told, said: 'Nothing new.\nReply buttons: Merge it' })).toEqual({ quiet: true })
 		expect(turnEndPlan({ ...AT, said: 'Not merged.\nReply buttons: Merge it' })).toEqual({ owe: true })
+		expect(turnEndPlan({ ...told, said: 'Merged.\nReply buttons: none' })).toEqual({ tell: 'Merged.', replies: [] })
+		expect(turnEndPlan({ ...told, said: 'Reply buttons: none' })).toEqual({ quiet: true })
 	})
 
 	test('a run that does not poll ends silently', () => {
@@ -100,16 +102,37 @@ describe('offeredReplies', () => {
 		expect(labels('`develop` first | Both')).toEqual(['`develop` first', 'Both'])
 	})
 
-	test('four at most, none over 64 characters, none twice, none empty', () => {
-		expect(labels('a | b | c | d | e')).toEqual(['a', 'b', 'c', 'd'])
-		expect(labels(`ok | ${'x'.repeat(65)} | OK | | ${'y'.repeat(64)}`)).toEqual(['ok', 'y'.repeat(64)])
+	test('an empty label and a repeated one go without a word', () => {
+		expect(offeredReplies(`Done.\nReply buttons: ok | OK | | ${'y'.repeat(64)} | b | c`)).toEqual({ text: 'Done.', replies: ['ok', 'y'.repeat(64), 'b', 'c'] })
+	})
+
+	test('a label that can be no button leaves the line in the text, beside the buttons there are', () => {
+		const long = `Done.\n\nReply buttons: ${'x'.repeat(65)} | Leave it`
+		expect(offeredReplies(long)).toEqual({ text: long, replies: ['Leave it'] })
+		const five = 'Done.\nReply buttons: a | b | c | d | e'
+		expect(offeredReplies(five)).toEqual({ text: five, replies: ['a', 'b', 'c', 'd'] })
+	})
+
+	test('an emoji alone is a label, and punctuation alone is none', () => {
+		expect(offeredReplies('Done.\nReply buttons: \u{1f44d} | Leave it')).toEqual({ text: 'Done.', replies: ['\u{1f44d}', 'Leave it'] })
+		expect(labels('\u2764\ufe0f')).toEqual(['\u2764\ufe0f'])
+		for (const mark of ['-', '...', '\u2026', '\u2013', '( )']) {
+			expect(offeredReplies(`Done.\nReply buttons: Merge it | ${mark}`)).toEqual({ text: 'Done.', replies: ['Merge it'] })
+		}
+	})
+
+	test('a line that says there are none comes off, and offers nothing', () => {
+		for (const labels of ['', ' none', ' None.', ' (none)', ' [N/A]', ' n/a', ' -', ' **none**', ' none | -', ' | ']) {
+			expect(offeredReplies(`Done.\nReply buttons:${labels}`)).toEqual({ text: 'Done.', replies: [] })
+		}
+		expect(labels('none | Merge it')).toEqual(['Merge it'])
+		expect(labels('None of them | \u5408\u5e76 | 2')).toEqual(['None of them', '\u5408\u5e76', '2'])
 	})
 
 	test('what is no offer stays in the text', () => {
 		none('Replies: 3 posted, 1 deferred')
 		none('Reply buttons: Merge it\nThat is all.')
 		none('I added the Reply buttons: they work.')
-		none('Done.\nReply buttons:')
 		none(`Done.\nReply buttons: ${'x'.repeat(65)}`)
 		none('Done.\nReply buttons:\n- Merge it\n- Leave it')
 	})
@@ -142,7 +165,7 @@ test('the note says where he is, how to ask, and that he saw nothing', () => {
 })
 
 test('the note says when to offer replies, and how', () => {
-	for (const part of ['that he can accept as it stands', 'the one you recommend first', '\nReply buttons: Merge it | Leave the branch\n', 'At most four', 'never an "OK" or a "No"']) expect(R).toContain(part)
+	for (const part of ['that he can accept as it stands', 'the one you recommend first', '\nReply buttons: Merge it | Run the full suite first\n', 'At most four, each 64 characters or fewer', 'With a plain report, leave the line out', 'that is a question: ask it with ask_human()', 'never an "OK" or a "No"']) expect(R).toContain(part)
 })
 
 const DONE = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
