@@ -12,11 +12,16 @@ import androidx.core.app.NotificationCompat
 import androidx.core.os.bundleOf
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.work.WorkManager
+import com.google.firebase.database.DataSnapshot
+import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.ValueEventListener
 import io.github.johnjanthony.switchboard.reply.OpenQuestions
 import io.github.johnjanthony.switchboard.reply.ReplyOutbox
 import io.github.johnjanthony.switchboard.reply.ACTION_REPLY
 import io.github.johnjanthony.switchboard.reply.ReplyTo
+import io.github.johnjanthony.switchboard.reply.ReplyWorker
 import io.github.johnjanthony.switchboard.reply.replyIntent
 import io.github.johnjanthony.switchboard.reply.replyTo
 import org.junit.After
@@ -26,6 +31,8 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 /** One notification per agent and conversation, on a real shade. Run with `am instrument` (see ListenServiceTest). */
 @RunWith(AndroidJUnit4::class)
@@ -120,8 +127,20 @@ class GroupedNotificationTest {
 		assertNull(shown(request.messageId))
 	}
 
+	/** Whether the app puts [key] in the queue the server reads, now or in the next seconds. */
+	private fun isSent(key: String): Boolean {
+		val sent = CountDownLatch(1)
+		val entry = FirebaseDatabase.getInstance().getReference("message_commands/$key")
+		val listener = entry.addValueEventListener(object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) { if (snapshot.exists()) sent.countDown() }
+			override fun onCancelled(error: DatabaseError) = throw error.toException()
+		})
+		return sent.await(5, TimeUnit.SECONDS).also { entry.removeEventListener(listener) }
+	}
+
 	/** Offline, so that nothing leaves the device before the test has taken the reply out again. */
 	@Test fun aReplyAnswersTheMessageThatWasLastWhenHeAnswered() {
+		val key: String
 		FirebaseDatabase.getInstance().goOffline()
 		try {
 			send("1", "question"); send("2")
@@ -133,14 +152,19 @@ class GroupedNotificationTest {
 			SystemClock.sleep(1000)
 			val outbox = ReplyOutbox.of(context)
 			val reply = outbox.all().single { it.to.convId == conv }
-			outbox.remove(reply.key)
+			key = reply.key
+			outbox.remove(key)
 			assertEquals(push("2").messageId, reply.to.messageId)
 			assertEquals("my answer", reply.text)
 			// The earlier question may still be open, and the new one waits.
 			assertShows(listOf("Text 1", "Text 3"))
 		} finally {
+			// The worker holds the reply by now, and would send it once the database is back.
+			WorkManager.getInstance(context).cancelAllWorkByTag(ReplyWorker::class.java.name).result.get()
+			FirebaseDatabase.getInstance().purgeOutstandingWrites()
 			FirebaseDatabase.getInstance().goOnline()
 		}
+		assertFalse("The test's reply went to the real server", isSent(key))
 	}
 
 	@Test fun theRepliesAMessageOffersAreTheChoicesOfItsReply() {
