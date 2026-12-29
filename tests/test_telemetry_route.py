@@ -27,9 +27,13 @@ class _Backend:
 class _Logger:
 	def __init__(self) -> None:
 		self.errors: list[str] = []
+		self.quota_readings: list[dict] = []
 
 	async def surface_error(self, msg):
 		self.errors.append(msg)
+
+	async def quota_reading(self, reading):
+		self.quota_readings.append(reading)
 
 
 def _app(sessions, quota, backend, logger, registry=None, clock=None):
@@ -159,3 +163,25 @@ def test_a_report_without_context_or_rate_limits_does_not_confirm():
 		clock.t += 120
 		client.post("/sessions/s1/telemetry", json={"model": "claude-opus-5-5", "effort": "high"})
 	assert len(backend.quota_writes) == 1
+
+
+def test_a_changed_quota_logs_both_windows_once():
+	# One line per change is the usage history; a confirmation adds none.
+	sessions, quota, backend, logger, clock = SessionRegistry(), QuotaStore(), _Backend(), _Logger(), _Clock()
+	week = {"kind": "seven_day", "percent_used": 41, "resets_at": "2026-10-14T18:00:00Z"}
+	with TestClient(_app(sessions, quota, backend, logger, clock=clock)) as client:
+		client.post("/sessions/s1/telemetry", json={"rate_limits": [week]})
+		client.post("/sessions/s1/telemetry", json=FULL)
+		clock.t += 61
+		client.post("/sessions/s2/telemetry", json={"rate_limits": FULL["rate_limits"]})
+	assert len(backend.quota_writes) == 3
+	assert len(logger.quota_readings) == 2
+	assert logger.quota_readings[-1]["five_hour"] == {"percent_used": 23.5, "resets_at": "2026-10-10T18:00:00Z"}
+	assert logger.quota_readings[-1]["seven_day"] == {"percent_used": 41, "resets_at": "2026-10-14T18:00:00Z"}
+
+
+def test_a_changed_quota_is_logged_even_when_firebase_refuses_it():
+	sessions, quota, backend, logger = SessionRegistry(), QuotaStore(), _Backend(fail_quota=True), _Logger()
+	with TestClient(_app(sessions, quota, backend, logger)) as client:
+		client.post("/sessions/s1/telemetry", json=FULL)
+	assert len(logger.quota_readings) == 1

@@ -208,3 +208,13 @@ async def test_away_mode_global_changed_false(tmp_path):
 	assert ev["active"] is False
 
 
+@pytest.mark.asyncio
+async def test_quota_reading_records_both_windows(tmp_path):
+	logger = JsonlLogger(tmp_path / "log.jsonl")
+	week = {"percent_used": 41, "resets_at": "2026-10-14T18:00:00Z"}
+	await logger.quota_reading({"seven_day": week, "received_at": "2026-10-10T17:00:00+00:00"})
+	ev = read_events(tmp_path / "log.jsonl")[0]
+	assert ev["event"] == "quota_reading"
+	assert ev["seven_day"] == week
+	assert ev["five_hour"] is None
+	assert "ts" in ev

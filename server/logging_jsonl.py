@@ -114,6 +114,15 @@ class JsonlLogger:
 			"detail": detail,
 		})
 
+	async def quota_reading(self, reading: dict[str, Any]) -> None:
+		"""One line per changed plan-usage reading: the usage history, which
+		nothing else keeps (RTDB `quota` holds only the latest)."""
+		await self._write({
+			"event": "quota_reading",
+			"five_hour": reading.get("five_hour"),
+			"seven_day": reading.get("seven_day"),
+		})
+
 	async def spawn_started(
 		self,
 		spawn_id: str,

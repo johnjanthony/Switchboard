@@ -416,6 +416,8 @@ def _build_telemetry_route(session_registry, quota_store, backend, logger, regis
 		received_at = now_iso()
 		changed = bool(rate_limits) and quota_store.apply(rate_limits, received_at)
 		due = bool(rate_limits) and quota_store.confirm(received_at, now())
+		if changed:
+			await logger.quota_reading(quota_store.snapshot())
 		if changed or due:
 			try:
 				await backend.write_quota(quota_store.snapshot())
