@@ -352,7 +352,7 @@ def test_offered_replies_are_cleaned(given, kept):
 async def test_notify_human_carries_the_replies_it_offers(cfg, logger):
 	backend = RecordingBackend()
 	handlers = build_tool_handlers(cfg, Registry(), backend, logger)
-	await handlers.notify_human("Not merged yet.", "Claude", suggestions=["Merge it", "merge it", "x" * 65], cli_session_id="s-1", cwd="c:/work/x")
+	await handlers.notify_human("Not merged yet.", "Claude", suggestions=["Merge it", "merge it"], cli_session_id="s-1", cwd="c:/work/x")
 	await handlers.notify_human("Plain.", "Claude", suggestions=[], cli_session_id="s-1", cwd="c:/work/x")
 	assert [m["suggestions"] for m in backend.channel_messages if m["message_type"] == "notify"] == [["Merge it"], None]
 	logged = [json.loads(line) for line in Path(cfg.log_path).read_text(encoding="utf-8").splitlines()]
@@ -366,3 +366,24 @@ async def test_notify_human_refuses_a_wrong_shape_and_sends_nothing(cfg, logger)
 	result = await handlers.notify_human("x", "Claude", suggestions="Merge it", cli_session_id="s-1", cwd="c:/work/x")
 	assert result.startswith("ERROR: suggestions must be a JSON array of strings") and backend.sent_notifications == []
 	assert "Re-call notify_human" in result
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("offered, got", [
+	(["a", "b", "c", "d", "e"], "Got: 5 suggestions, the longest of 1 character"),
+	(["x" * 65, "Leave it"], "Got: 2 suggestions, the longest of 65 characters"),
+])
+async def test_notify_human_refuses_replies_it_would_have_to_drop(cfg, logger, offered, got):
+	backend = RecordingBackend()
+	handlers = build_tool_handlers(cfg, Registry(), backend, logger)
+	result = await handlers.notify_human("x", "Claude", suggestions=offered, cli_session_id="s-1", cwd="c:/work/x")
+	assert result.startswith("ERROR: ") and "at most 4 suggestions of at most 64 characters each" in result
+	assert got in result and "Re-call notify_human" in result and backend.channel_messages == []
+
+
+@pytest.mark.asyncio
+async def test_empty_and_repeated_replies_are_no_reason_to_refuse(cfg, logger):
+	backend = RecordingBackend()
+	handlers = build_tool_handlers(cfg, Registry(), backend, logger)
+	await handlers.notify_human("x", "Claude", suggestions=["a", "A", "b", " ", "c", "", f" {'d' * 64} "], cli_session_id="s-1", cwd="c:/work/x")
+	assert [m["suggestions"] for m in backend.channel_messages if m["message_type"] == "notify"] == [["a", "b", "c", "d" * 64]]

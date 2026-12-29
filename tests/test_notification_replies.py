@@ -405,6 +405,27 @@ async def test_a_question_that_ends_while_the_offer_is_looked_up_holds_nothing_u
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["Merge it", "Not yet"])
+@pytest.mark.parametrize("names_session", [True, False])
+@pytest.mark.parametrize("question_ends_too", [True, False])
+async def test_a_session_that_ends_while_the_offer_is_looked_up_is_one_that_is_gone(w, words, names_session, question_ends_too):
+	w.backend.offers["-O1"] = ["Merge it"]
+	w.ask()
+
+	def ends():
+		if question_ends_too:
+			w.registry.resolve("conv-1", "ab12", "x")
+			w.registry.unbind_session("sid-1")
+		w.end("sid-1", "exit")
+	w.backend.during_offer_read = ends
+	await w.send(("-R1", reply(words, session_id="sid-1" if names_session else None)))
+	assert w.backend.offer_reads == 1 and w.sessions.pop_notices("sid-1") == []
+	assert w.backend.receipts == {"-R1": "held" if names_session else "failed"}
+	held = await w.held.take("sid-1")
+	assert len(held) == names_session and all(words in notice for notice in held)
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("asks_in_background", [False, True])
 async def test_an_offer_reaches_an_agent_that_waits_on_nothing_and_costs_no_read(w, asks_in_background):
 	w.backend.offers["-O1"] = ["Merge it"]

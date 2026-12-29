@@ -1016,9 +1016,9 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 	) -> str:
 		"""Fire a status message to John. Non-blocking.
 
-		suggestions: optional replies he can send with one tap, at most four
-		short ones, in his words to you. Only for a next step he can accept as
-		it stands.
+		suggestions: optional replies he can send with one tap, at most four,
+		each 64 characters or fewer, in his words to you. Only for a next step
+		he can accept as it stands.
 
 		cli_session_id and cwd identify your session. The switchboard mod
 		injects both automatically; do not pass them."""

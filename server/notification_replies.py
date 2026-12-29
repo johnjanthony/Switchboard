@@ -28,7 +28,8 @@ DELIVERED, HELD, FAILED = "delivered", "held", "failed"
 ANSWERED, ENDED = "answered", "ended"
 # An "okay" to one that is still open, which neither allows nor denies it.
 UNCLEAR = "unclear"
-# He took a reply an agent offered with a message, and it has asked him something since.
+# He took a reply an agent offered with a message, and it has a question open that the
+# reply would close.
 OVERTAKEN = "overtaken"
 
 INSTEAD_PREFIX = (
@@ -110,10 +111,14 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 			)
 
 	target = session_id if await _is_there(session_registry, session_id) else await _successor(registry, session_registry, conversation_id, session_id, sender)
+	takes_offer = False
+	# What is delivered to an agent that asks closes its question.
+	if target is not None and _asks_him(registry, target) and _may_answer_an_offer(conversation_id, to):
+		takes_offer = await _takes_an_offer(backend, logger, conversation_id, to["message_id"], text)
+		# The session may have ended while the database was read, and so may its question.
+		if not _may_be_running(session_registry, target):
+			target = None
 	if target is not None:
-		# What is delivered to an agent that asks closes its question.
-		takes_offer = _asks_him(registry, target) and await _takes_an_offer(backend, logger, conversation_id, to, text)
-		# Asked again: the question may have ended while the database was read.
 		waiting = _asks_him(registry, target)
 		if waiting and takes_offer:
 			return OVERTAKEN
@@ -141,12 +146,13 @@ def _asks_him(registry, session_id: str) -> bool:
 	)
 
 
-async def _takes_an_offer(backend, logger, conversation_id: str | None, to: dict, text: str) -> bool:
+def _may_answer_an_offer(conversation_id: str | None, to: dict) -> bool:
+	return to.get("type") == "notify" and isinstance(conversation_id, str) and isinstance(to.get("message_id"), str)
+
+
+async def _takes_an_offer(backend, logger, conversation_id: str, message_id: str, text: str) -> bool:
 	"""Whether the words are a reply that the message they answer had offered, tapped,
 	typed or spoken."""
-	message_id = to.get("message_id")
-	if to.get("type") != "notify" or not isinstance(conversation_id, str) or not isinstance(message_id, str):
-		return False
 	offers = await _insist(lambda: backend.get_message_suggestions(conversation_id, message_id), logger, "offer_read")
 	said = _words(text)
 	return text in offers or (said != "" and said in map(_words, offers))

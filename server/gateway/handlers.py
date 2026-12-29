@@ -196,17 +196,34 @@ MAX_OFFERED_REPLIES = 4
 MAX_OFFERED_REPLY_CHARS = 64
 
 
-def clean_offered_replies(suggestions: object) -> list[str]:
-	"""The replies a message that is no question can offer: the first few, trimmed, each
-	once. One that is too long is dropped, since cutting it would change John's words. A
-	wrong shape gives none."""
+def _distinct_replies(suggestions: object) -> list[str]:
+	"""Trimmed, each once, without the empty ones. A wrong shape gives none."""
 	if not isinstance(suggestions, list) or illegal_suggestions_reason(suggestions) is not None:
 		return []
 	kept: dict[str, str] = {}
-	for reply in (item.strip() for item in suggestions):
-		if reply and len(reply) <= MAX_OFFERED_REPLY_CHARS:
-			kept.setdefault(reply.casefold(), reply)
-	return list(kept.values())[:MAX_OFFERED_REPLIES]
+	for reply in filter(None, (item.strip() for item in suggestions)):
+		kept.setdefault(reply.casefold(), reply)
+	return list(kept.values())
+
+
+def clean_offered_replies(suggestions: object) -> list[str]:
+	"""The replies a message that is no question can offer: the first few. One that is too
+	long is dropped, since cutting it would change John's words."""
+	return [r for r in _distinct_replies(suggestions) if len(r) <= MAX_OFFERED_REPLY_CHARS][:MAX_OFFERED_REPLIES]
+
+
+def _offer_error(suggestions: object) -> str | None:
+	"""notify_human's refusal of replies of which one would be lost, the recommended one
+	perhaps. The agent can call again, unlike the mod with a closing message."""
+	replies = _distinct_replies(suggestions)
+	longest = max(map(len, replies), default=0)
+	if len(replies) <= MAX_OFFERED_REPLIES and longest <= MAX_OFFERED_REPLY_CHARS:
+		return None
+	return (
+		f"ERROR: notify_human takes at most {MAX_OFFERED_REPLIES} suggestions of at most {MAX_OFFERED_REPLY_CHARS} characters each. "
+		f"Got: {len(replies)} suggestions, the longest of {longest} characters. Nothing was sent. "
+		"Re-call notify_human with fewer or shorter ones, or omit suggestions."
+	)
 
 
 @dataclass
@@ -304,7 +321,7 @@ def build_tool_handlers(
 		cli_session_id: str,
 		cwd: str,
 	) -> str:
-		if err := _validate_sender(sender) or _suggestions_error(suggestions, "notify_human"):
+		if err := _validate_sender(sender) or _suggestions_error(suggestions, "notify_human") or _offer_error(suggestions):
 			return err
 		offered = clean_offered_replies(suggestions)
 		from server.conversation_ops import _resolve_conversation_and_member
