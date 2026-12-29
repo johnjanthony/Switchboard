@@ -71,4 +71,4 @@ Built on 2026-12-29, with one review by a fresh reviewer. What came out differen
 - **A rig server ends with whoever started it,** through a pipe on its standard input. A killed run used to leave it behind.
 - **The old rig lost a write now and then:** on Windows a virus scanner can hold `db.json` for a moment while it is replaced. The stand-in tries again.
 - **Cases must be able to fail.** Three of them were run against the mod from before the change they test, and failed at the right place. `RIG_PLUGIN` and `RIG_REPO` refuse a folder that holds no mod or no server; before, such a run quietly compared a tree with itself.
-- **Cost, measured:** 1.7 million weighted tokens and about four minutes for all 19 cases. The boot test takes 10 s alone, the whole suite about 40 s in parallel parts.
+- **Cost, measured:** 1.7 million weighted tokens and about four minutes for all 19 cases. The boot test takes 20 s alone, five of them at its stop, which waits for the timer of a handoff; the whole suite takes about 40 s in parallel parts.
