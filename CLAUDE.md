@@ -69,6 +69,8 @@ server/
     pending_lifecycle.py terminate_pending - single terminal-path owner for pending ask_humans (pop + future settlement + Firebase cancel + benign-replay memory); ask arms, force-end, combine, session-end, spawn cleanup, and the TTL sweep all route through it; also park_pending, the one non-terminal transition (the session sweep swaps a lost polling session's live ask for a parked record)
     bg_tasks.py          _BG_TASKS + _spawn_bg — strong-ref tracker for background tasks
 scripts/
+  test-all.sh                The whole pytest suite in parallel parts
+  rig/                       The test rig: the real server over a stand-in for Firebase (rigserver.py, fakedb.py), real sessions on it (rig.py, driver.py), a stand-in for the Messages API (fake_api.py), and the cases (cases.py)
   install-service.ps1        One-time NSSM service install
   uninstall-service.ps1      Remove the service
   restart-service.ps1        Stop + pytest gate + start
@@ -201,11 +203,22 @@ Gateway comes up on `http://127.0.0.1:9876`. Point your agent at `http://localho
 ## Testing
 
 ```bash
-pytest                 # all tests
+bash scripts/test-all.sh           # all tests, in parallel parts, under a minute
 pytest tests/test_registry.py -v
 ```
 
-Integration tests run in-process; no external services required. The backends (Firebase, etc.) are mocked.
+The tests need no external service, and nearly all run in-process with the backends mocked. `tests/test_boot.py` starts the real server as a process, over the test rig's stand-in for Firebase: a route or a loop added to `server/main.py` fails there until it has a check of its own.
+
+### The test rig
+
+`scripts/rig/cases.py` runs whole scenarios with a real Claude Code session and the working tree's mod on the real server, over a stand-in for Firebase: no phone, no away mode on the real service, nothing to clean up. Without arguments it lists its cases; `all` runs them four at a time, in about four minutes. Use it for a change to the mod or to what a session gets from the server, and the smoke run below after a deploy.
+
+- **It costs usage:** about 100,000 weighted tokens a case, 1.7 million for all, half of it on Opus.
+- **The guard in `rigserver.py`** refuses every new process and every connection that leaves the machine, and only writes down pushes and terminal tabs (`pushes.jsonl`, `launches.jsonl`, `refused.jsonl` in the run's folder).
+- **Each run leaves its folder,** which it names at the end: the database (`db.json`), the service's logs, the session's screens (`session/history.txt`) and its debug log. They lie under the temp folder, so that the sessions load no workspace's `CLAUDE.md`.
+- **For a before and after,** `RIG_PLUGIN` names another mod and `RIG_REPO` another tree to take the server from.
+- **`fakedb.py` is a second model of Firebase.** When the server starts to use a call it lacks, it raises; add the call there with a line in `tests/test_fakedb.py`, which holds it against the real client.
+- **The rig turns cerebro off in its sessions:** any open cerebro session polls John's real relay folder, and one on the rig once took two of his messages.
 
 ### Live smoke harness
 

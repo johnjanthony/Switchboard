@@ -221,10 +221,10 @@ With the server running, the Android app installed, and an agent wired up:
 ## Tests
 
 ```bash
-pytest
+pytest                      # or, in parallel parts: bash scripts/test-all.sh
 ```
 
-All unit tests are offline; no credentials required.
+The tests are offline; no credentials required. Whole scenarios with a real Claude Code session run on the test rig, `scripts/rig/cases.py`: the real server over a stand-in for Firebase.
 
 ## Project layout
 
