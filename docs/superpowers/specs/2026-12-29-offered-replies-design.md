@@ -1,7 +1,7 @@
 # Replies an agent offers with a message (T-347)
 
 **Date:** 2026-12-29
-**Status:** approved by John and built on 2026-12-29, not pushed. The text below says what was built; where that differs from the first design, see As built.
+**Status:** approved by John and built on 2026-12-29. The text below says what was built; where that differs from the first design, see As built.
 **Evidence:** `C:\Work\Claude-Scratch\T-347-offered-replies`: the scripts that read the session transcripts, and what they found.
 
 ## Why
