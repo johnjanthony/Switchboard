@@ -228,6 +228,6 @@ The tests are offline; no credentials required. Whole scenarios with a real Clau
 
 ## Project layout
 
-See [`CLAUDE.md`](CLAUDE.md) for the agent-oriented project tour and the canonical layout tree.
+See [`CLAUDE.md`](CLAUDE.md) for the agent-oriented project tour, and [`docs/layout.md`](docs/layout.md) for the file-by-file map.
 
 The repo is a monorepo of components: `server/` (the Python MCP gateway), `android/` (the Android client, whose notifications reach a paired Wear OS watch through notification bridging), `dashboard/` (Switchboard Operator, the zero-build Preact web cockpit served at `/dashboard`), `bridge/` (the PR bridge, a Node program that shows cerebro's pull request lists and respond rounds on the phone and carries out what John presses there), and `watchtower/` (the Windows client — Switchboard Watchtower, a .NET 9 taskbar widget).

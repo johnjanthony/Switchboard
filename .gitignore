@@ -56,6 +56,9 @@ watchtower/**/publish/
 /PROJECT-JOURNAL.md
 /docs/*.md
 !/docs/switchboard-design-spec-comprehensive.md
+!/docs/mod.md
+!/docs/phone.md
+!/docs/layout.md
 /docs/tracking/
 graphify-out/*
 # Claude Code writes this when the repo is loaded as a plugin with --plugin-dir
