@@ -94,9 +94,9 @@ The usage bar above the conversation list opens it, and so does a **Usage** butt
 |  7-day  needs 81%        [-]  -5  [+]    |
 |                                          |
 | TEAM                                     |
-|  Chris Leonardi                          |
+|  Alice Example                           |
 |    available · sends automatically       |
-|  John Lilley                             |
+|  Bob Example                             |
 |    held until 8:03pm (5-hour floor)      |
 +------------------------------------------+
 ```

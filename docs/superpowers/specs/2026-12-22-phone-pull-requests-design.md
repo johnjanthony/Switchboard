@@ -154,7 +154,7 @@ The review bot's list never notifies. The conversation list's menu shows a count
 |                                      |
 | Pull requests to review (2)          |
 |  rpdmx #720  Page the repository...  |
-|     C. Leonardi - pushed 25m ago     |
+|     A. Example - pushed 25m ago      |
 |                                      |
 | Review bot (8)                     v |
 +--------------------------------------+
