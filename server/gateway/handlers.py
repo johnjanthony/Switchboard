@@ -182,6 +182,33 @@ def illegal_suggestions_reason(suggestions: object) -> str | None:
 	return None
 
 
+def _suggestions_error(suggestions: object, tool: str) -> str | None:
+	if (reason := illegal_suggestions_reason(suggestions)) is None:
+		return None
+	return (
+		'ERROR: suggestions must be a JSON array of strings, e.g. ["Yes", "No", "Ship it"]. '
+		f"Got: {reason}. Re-call {tool} with the corrected shape, or omit suggestions."
+	)
+
+
+# The mod keeps to the same limits (plugin/hooks/turn-end.ts).
+MAX_OFFERED_REPLIES = 4
+MAX_OFFERED_REPLY_CHARS = 64
+
+
+def clean_offered_replies(suggestions: object) -> list[str]:
+	"""The replies a message that is no question can offer: the first few, trimmed, each
+	once. One that is too long is dropped, since cutting it would change John's words. A
+	wrong shape gives none."""
+	if not isinstance(suggestions, list) or illegal_suggestions_reason(suggestions) is not None:
+		return []
+	kept: dict[str, str] = {}
+	for reply in (item.strip() for item in suggestions):
+		if reply and len(reply) <= MAX_OFFERED_REPLY_CHARS:
+			kept.setdefault(reply.casefold(), reply)
+	return list(kept.values())[:MAX_OFFERED_REPLIES]
+
+
 @dataclass
 class ToolHandlers:
 	ask_human: Callable[..., Coroutine[None, None, str]]
@@ -273,11 +300,13 @@ def build_tool_handlers(
 		title: str | None = None,
 		format: str = "plain",
 		*,
+		suggestions: list[str] | None = None,
 		cli_session_id: str,
 		cwd: str,
 	) -> str:
-		if err := _validate_sender(sender):
+		if err := _validate_sender(sender) or _suggestions_error(suggestions, "notify_human"):
 			return err
+		offered = clean_offered_replies(suggestions)
 		from server.conversation_ops import _resolve_conversation_and_member
 		conversation_id = await _resolve_conversation_and_member(
 			registry, cli_session_id, cwd, sender, backend=backend,
@@ -287,8 +316,10 @@ def build_tool_handlers(
 			await logger.rate_limited(conversation_id, "notify_human")
 			return _rate_limit_error()
 		try:
-			await backend.write_conversation_message(conversation_id, sender, "notify", message, format=format, title=title, session_id=cli_session_id)
-			await logger.notify_sent(conversation_id, message)
+			await backend.write_conversation_message(
+				conversation_id, sender, "notify", message, format=format, suggestions=offered or None, title=title, session_id=cli_session_id,
+			)
+			await logger.notify_sent(conversation_id, message, offered=len(offered))
 			await _append_session_log(config.log_path, conversation_id, "→", message, logger)
 			if not registry.global_away_mode:
 				# R1 (decided 2026-06-11): the notification is delivered either
@@ -404,13 +435,8 @@ def build_tool_handlers(
 	) -> str:
 		"""request_id is for server/held_questions.py alone: it names a question
 		that a later call may come back to. The MCP tool does not offer it."""
-		if err := _validate_sender(sender):
+		if err := _validate_sender(sender) or _suggestions_error(suggestions, "ask_human"):
 			return err
-		if (reason := illegal_suggestions_reason(suggestions)) is not None:
-			return (
-				'ERROR: suggestions must be a JSON array of strings, e.g. ["Yes", "No", "Ship it"]. '
-				f"Got: {reason}. Re-call ask_human with the corrected shape, or omit suggestions."
-			)
 		# Defensive (T-145): a session still bound to an Ended conversation (the
 		# race window after force-end resolved its future but before
 		# session-fallback rebinds it) must not register a new pending question

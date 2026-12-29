@@ -353,12 +353,17 @@ def _(rig, pool):
 	wait(lambda: card not in [r for _c, r in rig.pendings()])
 
 
+def _offers(rig):
+	return [(m["text"], m.get("suggestions")) for m in rig.rows("notify")]
+
+
 @route("POST", "/sessions/{sid}/notify")
 def _(rig, pool):
 	sid = new_session(rig)
-	assert ok(rig.request("POST", f"/sessions/{sid}/notify", {"message": "The build is green."})) == {"reply": "ok"}
-	wait(lambda: "The build is green." in [m["text"] for m in rig.rows("notify")])
-	wait(lambda: "The build is green." in json.dumps(rig.noted("pushes")))
+	assert ok(rig.request("POST", f"/sessions/{sid}/notify", {"message": "The build is green.", "suggestions": ["Merge it", "x" * 65]})) == {"reply": "ok"}
+	wait(lambda: ("The build is green.", ["Merge it"]) in _offers(rig))
+	pushed = wait(lambda: next((p["data"] for p in rig.noted("pushes") if p["data"].get("body") == "The build is green."), None))
+	assert json.loads(pushed["suggestions"]) == ["Merge it"]
 
 
 @route("POST", "/agent_status")
@@ -420,8 +425,10 @@ def test_the_tools_are_listed_and_send(rig):
 		"ask_human", "notify_human", "send_document_human", "message_and_await_agent", "post_agent_message", "join_conversation",
 		"combine_conversations", "lookup_conversation_ids", "leave_conversation", "set_away_mode", "hand_off",
 	}
-	assert call_tool(rig, "notify_human", {"message": "Under way."}, new_session(rig)) == "ok"
-	assert "Under way." in [m["text"] for m in rig.rows("notify")]
+	sid = new_session(rig)
+	assert call_tool(rig, "notify_human", {"message": "Under way."}, sid) == "ok"
+	assert call_tool(rig, "notify_human", {"message": "Built.", "suggestions": ["Ship it"]}, sid) == "ok"
+	assert {("Under way.", None), ("Built.", ("Ship it",))} <= {(text, offered and tuple(offered)) for text, offered in _offers(rig)}
 
 
 def test_an_agent_waits_for_the_answer_from_the_phone(rig, pool):

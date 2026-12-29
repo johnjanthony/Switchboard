@@ -74,11 +74,13 @@ class JsonlLogger:
 			"duration_ms": duration_ms,
 		})
 
-	async def notify_sent(self, conversation_id: str, message: str) -> None:
+	async def notify_sent(self, conversation_id: str, message: str, offered: int = 0) -> None:
+		"""offered: how many replies the message carried as buttons."""
 		await self._write({
 			"event": "notify_sent",
 			"conversation_id": conversation_id,
 			"message_preview": _preview(message),
+			"offered": offered,
 		})
 
 	async def timeout(

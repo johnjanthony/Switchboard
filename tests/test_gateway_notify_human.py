@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 from server.config import Config
 from server.gateway import build_tool_handlers
+from server.gateway.handlers import clean_offered_replies
 from server.logging_jsonl import JsonlLogger
 from tests.conftest import make_active_conversation
 from server.messenger import (
@@ -331,3 +333,36 @@ async def test_notify_human_away_still_returns_ok(tmp_path):
 		cli_session_id="s-n2", cwd="C:/Work/X",
 	)
 	assert result == "ok"
+
+
+# -- replies offered with a message ----------------------------------------------
+
+@pytest.mark.parametrize("given, kept", [
+	(["Merge it", " Leave it "], ["Merge it", "Leave it"]),
+	(["a", "b", "c", "d", "e"], ["a", "b", "c", "d"]),
+	(["ok", "x" * 65, "OK", "", "  "], ["ok"]),
+	(["x" * 64], ["x" * 64]),
+	(None, []), ([], []), ("Merge it", []), ([1, "a"], []),
+])
+def test_offered_replies_are_cleaned(given, kept):
+	assert clean_offered_replies(given) == kept
+
+
+@pytest.mark.asyncio
+async def test_notify_human_carries_the_replies_it_offers(cfg, logger):
+	backend = RecordingBackend()
+	handlers = build_tool_handlers(cfg, Registry(), backend, logger)
+	await handlers.notify_human("Not merged yet.", "Claude", suggestions=["Merge it", "merge it", "x" * 65], cli_session_id="s-1", cwd="c:/work/x")
+	await handlers.notify_human("Plain.", "Claude", suggestions=[], cli_session_id="s-1", cwd="c:/work/x")
+	assert [m["suggestions"] for m in backend.channel_messages if m["message_type"] == "notify"] == [["Merge it"], None]
+	logged = [json.loads(line) for line in Path(cfg.log_path).read_text(encoding="utf-8").splitlines()]
+	assert [e["offered"] for e in logged if e["event"] == "notify_sent"] == [1, 0]
+
+
+@pytest.mark.asyncio
+async def test_notify_human_refuses_a_wrong_shape_and_sends_nothing(cfg, logger):
+	backend = RecordingBackend()
+	handlers = build_tool_handlers(cfg, Registry(), backend, logger)
+	result = await handlers.notify_human("x", "Claude", suggestions="Merge it", cli_session_id="s-1", cwd="c:/work/x")
+	assert result.startswith("ERROR: suggestions must be a JSON array of strings") and backend.sent_notifications == []
+	assert "Re-call notify_human" in result

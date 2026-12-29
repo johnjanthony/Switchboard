@@ -33,7 +33,7 @@ from server.gateway import (
 	build_tool_handlers,
 	dispatch_responses,
 )
-from server.gateway.handlers import illegal_suggestions_reason
+from server.gateway.handlers import clean_offered_replies, illegal_suggestions_reason
 from server.gateway.dispatch import (
 	dispatch_combine_commands,
 	dispatch_message_commands,
@@ -301,12 +301,13 @@ def _build_question_withdraw_route(held_questions: HeldQuestions):
 _NOTICE_IDS_KEPT = 500
 
 
-def _build_notify_route(handlers):
-	"""POST /sessions/{sid}/notify {message, cwd?, format?, id?} - a notice from the
-	mod itself, or an agent's closing words in away mode, sent as notify_human sends
-	one; it needs no MCP connection, which may be the very thing it is about. One with
-	the id of an earlier one is that one sent again, its answer late or lost: "ok", and
-	nothing goes out."""
+def _build_notify_route(handlers, logger=None):
+	"""POST /sessions/{sid}/notify {message, cwd?, format?, suggestions?, id?} - a notice
+	from the mod itself, or an agent's closing words in away mode, sent as notify_human
+	sends one; it needs no MCP connection, which may be the very thing it is about. One
+	with the id of an earlier one is that one sent again, its answer late or lost: "ok",
+	and nothing goes out. Suggestions of a wrong shape are left out and never refused: a
+	400 would end the mod's tries, and the message would be lost."""
 	taken: dict[tuple[str, str], None] = {}
 
 	async def notify(request: Request):
@@ -327,8 +328,14 @@ def _build_notify_route(handlers):
 			taken[key] = None
 			if len(taken) > _NOTICE_IDS_KEPT:
 				del taken[next(iter(taken))]
+		suggestions = body.get("suggestions")
 		try:
-			reply = await handlers.notify_human(message, "Claude", format=text_format, cli_session_id=session_id, cwd=cwd)
+			if logger is not None and (reason := illegal_suggestions_reason(suggestions)) is not None:
+				await logger.info(f"notify_suggestions_dropped: sid={session_id} {reason}")
+			reply = await handlers.notify_human(
+				message, "Claude", format=text_format, suggestions=clean_offered_replies(suggestions) or None,
+				cli_session_id=session_id, cwd=cwd,
+			)
 		except Exception:
 			if key is not None:
 				taken.pop(key, None)
@@ -1003,15 +1010,20 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		sender: str,
 		title: str | None = None,
 		format: str = "plain",
+		suggestions: list[str] | None = None,
 		cli_session_id: str | None = None,
 		cwd: str | None = None,
 	) -> str:
 		"""Fire a status message to John. Non-blocking.
 
+		suggestions: optional replies he can send with one tap, at most four
+		short ones, in his words to you. Only for a next step he can accept as
+		it stands.
+
 		cli_session_id and cwd identify your session. The switchboard mod
 		injects both automatically; do not pass them."""
 		return await handlers.notify_human(
-			message, sender, title=title, format=format,
+			message, sender, title=title, format=format, suggestions=suggestions,
 			cli_session_id=cli_session_id, cwd=cwd,
 		)
 
@@ -1625,7 +1637,7 @@ async def _run(config: Config) -> None:
 	)
 	app.add_route(
 		"/sessions/{sid}/notify",
-		_with_route_limit(_build_notify_route(handlers), route_limiter, "/sessions/notify", logger),
+		_with_route_limit(_build_notify_route(handlers, logger), route_limiter, "/sessions/notify", logger),
 		methods=["POST"],
 	)
 	app.add_route(

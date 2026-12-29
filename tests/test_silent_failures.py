@@ -143,6 +143,24 @@ async def test_a_notice_that_broke_the_route_may_be_sent_again():
 	assert notify.await_count == 2
 
 
+# -- the replies a closing message offers --------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent, passed, logged", [
+	({}, None, []),
+	({"suggestions": ["Merge it", " Leave it "]}, ["Merge it", "Leave it"], []),
+	({"suggestions": []}, None, []),
+	({"suggestions": "Merge it"}, None, ["notify_suggestions_dropped: sid=s1 str (not a list)"]),
+	({"suggestions": [1, 2]}, None, ["notify_suggestions_dropped: sid=s1 element 0 is int, not str"]),
+])
+async def test_closing_words_arrive_whatever_their_replies(sent, passed, logged):
+	notify, logger = AsyncMock(return_value="ok"), SimpleNamespace(info=AsyncMock())
+	route = _build_notify_route(SimpleNamespace(notify_human=notify), logger)
+	response = await route(_request({"message": "Done", "cwd": "", **sent}, asyncio.Event(), {"sid": "s1"}))
+	assert response.status_code == 200 and notify.await_args.kwargs["suggestions"] == passed
+	assert [call.args[0] for call in logger.info.await_args_list] == logged
+
+
 # -- a task for an agent that joins a conversation -----------------------------------
 
 def _join_prompt(tmp_path, prompt) -> str:
