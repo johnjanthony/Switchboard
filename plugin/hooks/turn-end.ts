@@ -15,9 +15,10 @@ export const AWAY_NOTE = [
 // starts its own within a second, and a note submitted before that would queue behind it.
 export const NOTE_AFTER_MS = 1_000
 
-// The agent's word for having nothing to tell him, however it dresses it.
+// The agent's word for having nothing to tell him, however it dresses it, or no word at
+// all. A letter of any script says something, and so does a lone emoji (\p{So}).
 export function isNothingNew(said: string): boolean {
-	return /^\W*(nothing new)?\W*$/i.test(said)
+	return /^[^\p{L}\p{N}]*nothing new[^\p{L}\p{N}]*$/iu.test(said) || !/[\p{L}\p{N}\p{So}]/u.test(said)
 }
 
 // The server keeps to the same limits (server/gateway/handlers.py).

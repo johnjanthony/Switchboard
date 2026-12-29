@@ -17,6 +17,10 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 		expect(turnEndPlan({ ...AT, isTold: true })).toEqual({ tell: 'The build is done.', replies: [] })
 	})
 
+	test('told, and with closing words in another script, they go to him', () => {
+		expect(turnEndPlan({ ...AT, isTold: true, said: 'Готово.' })).toEqual({ tell: 'Готово.', replies: [] })
+	})
+
 	test('told and with nothing new, silence', () => {
 		expect(turnEndPlan({ ...AT, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
 	})
@@ -74,6 +78,11 @@ describe('askedJohn', () => {
 test('nothing new, however the agent dresses it, and nothing that says more', () => {
 	expect(['nothing new', 'Nothing new.', '**Nothing new**', '', ' \n'].filter(said => !isNothingNew(said))).toEqual([])
 	expect(['Nothing new on the build, but two tests fail.', 'No.', 'nothing new\nThe PR is open.'].filter(isNothingNew)).toEqual([])
+})
+
+test('words in any script, and a lone emoji, are something new', () => {
+	expect(['Готово.', '完了しました。', 'é', '👍', '❤️', '**✅**'].filter(isNothingNew)).toEqual([])
+	expect(['`nothing new`', '> _nothing new_', '👍 Nothing new.', '...', '---', '```', '“”'].filter(said => !isNothingNew(said))).toEqual([])
 })
 
 describe('offeredReplies', () => {
