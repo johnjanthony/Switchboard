@@ -4,6 +4,12 @@ plugins {
     id 'org.jetbrains.kotlin.plugin.compose' version '2.2.10'
 }
 
+// The commit the app is built from, so that the server can say which build a phone runs.
+def git = { String... args ->
+    providers.exec { workingDir = rootDir; commandLine(['git', *args]) }.standardOutput.asText.get().trim()
+}
+def builtFrom = git('rev-parse', '--short=7', 'HEAD') + (git('status', '--porcelain', '--', '.') ? '-dirty' : '')
+
 android {
     namespace = 'io.github.johnjanthony.switchboard'
     compileSdk 36
@@ -13,7 +19,7 @@ android {
         minSdk 26
         targetSdk 36
         versionCode 1
-        versionName "1.0"
+        versionName "1.0-$builtFrom"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

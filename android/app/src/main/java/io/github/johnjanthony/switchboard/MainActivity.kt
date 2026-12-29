@@ -55,6 +55,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.google.firebase.auth.FirebaseAuth
 import io.github.johnjanthony.switchboard.fcm.BaseSwitchboardMessagingService
+import io.github.johnjanthony.switchboard.fcm.registerForPushes
 import io.github.johnjanthony.switchboard.fcm.PushMessage
 import io.github.johnjanthony.switchboard.listen.ListenControl
 import io.github.johnjanthony.switchboard.listen.entryFor
@@ -97,7 +98,7 @@ class MainActivity : ComponentActivity() {
 
 	private val requestPermissionLauncher = registerForActivityResult(
 		ActivityResultContracts.RequestPermission()
-	) { /* ignored */ }
+	) { registerForPushes(this) } // The record says whether notifications are allowed.
 
 	override fun onCreate(savedInstanceState: Bundle?) {
 		super.onCreate(savedInstanceState)
@@ -244,6 +245,7 @@ private fun SwitchboardNavHost(
 		}
 		authState = AuthUiState.IN_PROGRESS
 		val ok = GoogleAuthHelper.signInWithGoogle(context)
+		if (ok) registerForPushes(context)
 		authState = if (ok) AuthUiState.SIGNED_IN else AuthUiState.FAILED
 	}
 

@@ -120,9 +120,7 @@ abstract class BaseSwitchboardMessagingService : FirebaseMessagingService() {
 		}
 	}
 
-	override fun onNewToken(token: String) {
-		// Topic-based messaging - token not needed by server
-	}
+	override fun onNewToken(token: String) = registerForPushes(this)
 
 	/** A notice that is no conversation message, and so has nothing to reply to. */
 	private fun showNotification(
