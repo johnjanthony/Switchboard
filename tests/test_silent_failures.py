@@ -1,0 +1,124 @@
+"""Failures that used to tell John nothing: notices with no conversation, a mod
+that did not load, and the task typed for an agent joining a conversation."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from server.config import Config
+from server.firebase import FirebaseBackend
+from server.gateway import handlers as handlers_module
+from server.gateway.handlers import build_tool_handlers
+from server.logging_jsonl import JsonlLogger
+from server.main import _build_notify_route
+from server.registry import Conversation, Registry
+from server.spawn import SpawnHandler
+from tests.test_approvals_routes import _request
+from tests.test_gateway_notify_human import RecordingBackend
+
+
+# -- send_text -------------------------------------------------------------------
+
+@pytest.fixture
+def pushed(monkeypatch):
+	sent = []
+	monkeypatch.setattr("server.firebase.messaging.send", sent.append)
+	return sent
+
+
+def _firebase() -> FirebaseBackend:
+	backend = FirebaseBackend.__new__(FirebaseBackend)
+	backend._logger = SimpleNamespace(info=AsyncMock(), surface_error=AsyncMock())
+	backend.write_admin_notification = AsyncMock()
+	return backend
+
+
+@pytest.mark.asyncio
+async def test_a_notice_is_a_line_in_the_app_and_a_notification(pushed):
+	backend = _firebase()
+	await backend.send_text("Cannot resume: no one is logged in to the desktop.")
+	backend.write_admin_notification.assert_awaited_once_with("Cannot resume: no one is logged in to the desktop.")
+	assert [m.topic for m in pushed] == ["notifications"]
+	data = pushed[0].data
+	assert (data["title"], data["body"], data["sb_message_type"]) == ("Switchboard", "Cannot resume: no one is logged in to the desktop.", "notify")
+	# With a conv_id the phone would open a conversation that does not exist.
+	assert data["message_id"].startswith("admin-") and "conv_id" not in data
+
+
+@pytest.mark.asyncio
+async def test_a_notice_that_needs_nothing_from_him_is_only_the_line(pushed):
+	backend = _firebase()
+	await backend.send_text("Dropped stale away-mode command", push=False)
+	backend.write_admin_notification.assert_awaited_once()
+	assert pushed == []
+
+
+@pytest.mark.asyncio
+async def test_a_failed_push_is_logged_and_does_not_raise(monkeypatch):
+	monkeypatch.setattr("server.firebase.messaging.send", MagicMock(side_effect=RuntimeError("no network")))
+	backend = _firebase()
+	await backend.send_text("x")
+	backend._logger.surface_error.assert_awaited_once_with("firebase_fcm_error: no network")
+
+
+# -- a call with no session id ----------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_call_without_a_session_id_is_logged_each_time_and_pushed_once_an_hour(tmp_path, monkeypatch):
+	backend = RecordingBackend()
+	backend.send_text = AsyncMock()
+	logger = JsonlLogger(tmp_path / "log.jsonl")
+	config = Config(host="127.0.0.1", port=9876, timeout_seconds=60, log_path=str(tmp_path / "log.jsonl"))
+	tools = build_tool_handlers(config, Registry(), backend, logger)
+	now = {"t": 1000.0}
+	monkeypatch.setattr(handlers_module.time, "monotonic", lambda: now["t"])
+
+	for _ in range(3):
+		assert "cli_session_id required" in await tools.ask_human("Ship it?", sender="Claude WSL")
+	backend.send_text.assert_awaited_once()
+	assert "Claude WSL" in backend.send_text.await_args.args[0]
+	now["t"] += 3600
+	await tools.notify_human("done", "Claude WSL")
+	assert backend.send_text.await_count == 2
+
+	logged = [json.loads(line)["detail"] for line in (tmp_path / "log.jsonl").read_text(encoding="utf-8").splitlines() if "missing_session_id" in line]
+	assert logged[0] == "missing_session_id: tool=ask_human sender=Claude WSL" and len(logged) == 4
+
+
+# -- the notify route's format -----------------------------------------------------
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("sent, status, used", [({}, 200, "plain"), ({"format": "markdown"}, 200, "markdown"), ({"format": "html"}, 400, None)])
+async def test_the_mods_notice_may_be_markdown(sent, status, used):
+	notify = AsyncMock(return_value="ok")
+	route = _build_notify_route(SimpleNamespace(notify_human=notify))
+	response = await route(_request({"message": "**Done**", "cwd": "C:/Work/X", **sent}, asyncio.Event(), {"sid": "s1"}))
+	assert response.status_code == status
+	assert [c.kwargs["format"] for c in notify.await_args_list] == ([used] if used else [])
+
+
+# -- a task for an agent that joins a conversation -----------------------------------
+
+def _join_prompt(tmp_path, prompt) -> str:
+	config = Config(host="127.0.0.1", port=9876, timeout_seconds=60, log_path=str(tmp_path / "log.jsonl"), windows_spawn_root=tmp_path)
+	handler = SpawnHandler(config, AsyncMock(), JsonlLogger(config.log_path), Registry())
+	conv = Conversation(id="conv-1", title="CER-1")
+	conv.messages.append({"type": "notify", "sender": "Claude Win", "text": "Half done."})
+	return handler._format_fresh_prompt({"prompt": prompt}, conv, join_existing=True)
+
+
+def test_a_task_typed_for_an_agent_joining_a_conversation_reaches_it(tmp_path):
+	said = _join_prompt(tmp_path, "Review PR 12.")
+	assert said.endswith("\n\nINITIAL TASK:\nReview PR 12.")
+	assert "post_agent_message" in said and "message_and_await_agent" not in said
+	assert "[Claude Win] Half done." in said
+
+
+def test_with_no_task_it_introduces_itself_and_waits(tmp_path):
+	said = _join_prompt(tmp_path, None)
+	assert "message_and_await_agent, which blocks until a peer speaks" in said and "INITIAL TASK" not in said

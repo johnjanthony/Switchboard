@@ -96,6 +96,18 @@ async def test_wrapper_missing_cli_session_id_returns_error(mcp_instance):
 	})
 	text = _extract_text(result)
 	assert text.startswith("ERROR:"), f"Expected ERROR string, got: {text!r}"
+	# The wrappers pass the sender by position; John is told whose session it is all the same.
+	assert len(backend.sent_texts) == 1 and "(test-agent)" in backend.sent_texts[0]
+
+
+@pytest.mark.asyncio
+async def test_the_mods_own_redial_is_not_taken_for_a_session_without_its_mod(mcp_instance):
+	mcp, registry, backend = mcp_instance
+	assert _extract_text(await mcp.call_tool("lookup_conversation_ids", {})).startswith("ERROR:")
+	assert backend.sent_texts == []
+	# With a filter it is an agent's call.
+	await mcp.call_tool("lookup_conversation_ids", {"title_contains": "CER-1"})
+	assert len(backend.sent_texts) == 1
 
 
 @pytest.mark.asyncio

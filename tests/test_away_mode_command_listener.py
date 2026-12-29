@@ -152,6 +152,8 @@ async def test_stale_away_command_dropped_with_notice(monkeypatch):
 	be.send_text.assert_awaited_once()
 	notice = be.send_text.await_args.args[0]
 	assert "stale" in notice.lower()
+	# In the app only: it arrives with the notice of the spawn it was sent for.
+	assert be.send_text.await_args.kwargs == {"push": False}
 
 	assert any(
 		"stale_command_dropped" in c and "away_mode_commands/cmd-stale" in c

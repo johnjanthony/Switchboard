@@ -219,6 +219,7 @@ async def test_stale_command_is_dropped_with_notice_not_dispatched(monkeypatch):
 	be.send_text.assert_awaited_once()
 	notice = be.send_text.await_args.args[0]
 	assert "stale" in notice.lower() and stale_iso in notice
+	assert be.send_text.await_args.kwargs.get("push", True) is True
 	# The stale entry is still deleted so it cannot replay forever.
 	from server import firebase as fb_module
 	assert any(c.args == ("combine_commands/-Nstale1",) for c in fb_module.db.reference.call_args_list)

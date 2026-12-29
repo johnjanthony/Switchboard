@@ -73,8 +73,9 @@ class MessageWriter(ABC):
 	) -> None:
 		"""Inform the developer a pending question has timed out."""
 
-	async def send_text(self, text: str) -> None:
-		"""Send a simple text notification to the primary administrative channel."""
+	async def send_text(self, text: str, *, push: bool = True) -> None:
+		"""Tell John something that belongs to no conversation. `push` False: a line
+		in the app only, for what needs nothing from him."""
 		pass
 
 	async def send_stale_reply_notice(self, conversation_id: str, sender: str) -> None:

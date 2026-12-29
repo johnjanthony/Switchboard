@@ -23,7 +23,7 @@ from server.messenger import (
 	IncomingResponse,
 	CorrelationToken,
 )
-from server.push_text import push_data
+from server.push_text import MAX_BODY_CHARS, push_data
 
 
 async def _no_op_async_logger(_message: str) -> None:
@@ -648,11 +648,24 @@ class FirebaseBackend(
 			db.reference("admin_notifications").update({k: None for k in keys})
 		await asyncio.to_thread(_delete)
 
-	async def send_text(self, text: str) -> None:
-		# Admin/system channel for global errors/notifies that have no natural cwd.
-		# Leading underscore can't appear in any canonical cwd (which start with a drive
-		# letter), so this key never collides with a user-named workspace channel.
+	async def send_text(self, text: str, *, push: bool = True) -> None:
+		# The line in the app comes first: it is what stays when the push fails.
 		await self.write_admin_notification(text)
+		if self._logger:
+			await self._logger.info(f"admin_notice: push={push} {text[:200]}")
+		if not push:
+			return
+		try:
+			# No conv_id: the phone shows it on its Updates channel, with nothing to reply to.
+			msg = messaging.Message(
+				topic="notifications",
+				data={"title": "Switchboard", "body": text[:MAX_BODY_CHARS], "sb_message_type": "notify", "message_id": f"admin-{_uuid.uuid4().hex[:12]}"},
+				android=messaging.AndroidConfig(priority="high"),
+			)
+			await asyncio.to_thread(lambda: messaging.send(msg))
+		except Exception as exc:
+			if self._logger:
+				await self._logger.surface_error(f"firebase_fcm_error: {exc}")
 
 	# -------------------------------------------------------------------------
 	# New-schema node writers (Task 29)
@@ -1201,7 +1214,8 @@ class FirebaseBackend(
 						f"the server was offline when it was sent and it is older than "
 						f"{ttl // 60} minutes. Re-send it if still wanted."
 					)
-					coro = self.send_text(notice)
+					# An away-mode command arrives with the spawn it is for, whose notice is enough.
+					coro = self.send_text(notice, push=node != "away_mode_commands")
 					self._loop.call_soon_threadsafe(
 						lambda c=coro: _spawn_bg(c, label=f"fb_stale_command_notice:{node}/{cmd_id}"),
 					)

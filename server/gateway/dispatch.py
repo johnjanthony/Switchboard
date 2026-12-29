@@ -668,7 +668,8 @@ async def dispatch_away_mode_commands(registry, backend, logger, supervisor, ses
 						try:
 							await backend.send_text(
 								f"Dropped stale away-mode command ({cmd_type}) from {cmd.get('issued_at')}: "
-								f"older than {COMMAND_TTL_SECONDS // 60} minutes. Re-send it if still wanted."
+								f"older than {COMMAND_TTL_SECONDS // 60} minutes. Re-send it if still wanted.",
+								push=False,
 							)
 						except Exception as exc:
 							await logger.surface_error(f"stale_away_notice_failed: {exc}")

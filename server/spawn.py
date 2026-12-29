@@ -204,10 +204,16 @@ class SpawnHandler:
 				"(e.g. 'Claude Win 2'). "
 				f"Call join_conversation(sender='<your_name>', ref='{conv.id}') as your first "
 				"switchboard action to collect the recent log right away. After you have that "
-				"context, introduce yourself via message_and_await_agent, which blocks until a "
-				"peer speaks."
+				"context, "
+				+ (
+					"introduce yourself in one line with post_agent_message, then start on the task below."
+					if cmd.get("prompt")
+					else "introduce yourself via message_and_await_agent, which blocks until a peer speaks."
+				)
 				+ recent_block
 			)
+			if cmd.get("prompt"):
+				base += f"\n\nINITIAL TASK:\n{cmd['prompt']}"
 		else:
 			base += (
 				"Pick a short human-readable sender name (e.g. 'Claude Win', 'Implementer'). "
@@ -593,7 +599,7 @@ class SpawnHandler:
 			if dropped:
 				await self._logger.surface_error(f"spawn_resume_choice_dropped: {dropped}")
 				try:
-					await self._backend.send_text(dropped)
+					await self._backend.send_text(dropped, push=False)
 				except Exception as exc:
 					await self._logger.surface_error(f"spawn_resume_notice_send_failed: {exc}")
 			entry = {
@@ -676,7 +682,7 @@ class SpawnHandler:
 		if dropped:
 			await self._logger.surface_error(f"resume_session_choice_dropped: {dropped}")
 			try:
-				await self._backend.send_text(dropped)
+				await self._backend.send_text(dropped, push=False)
 			except Exception as exc:
 				await self._logger.surface_error(f"resume_session_notice_send_failed: {exc}")
 		agent_entry = {

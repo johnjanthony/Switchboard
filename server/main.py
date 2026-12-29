@@ -293,9 +293,9 @@ def _build_question_withdraw_route(held_questions: HeldQuestions):
 
 
 def _build_notify_route(handlers):
-	"""POST /sessions/{sid}/notify {message, cwd?} - a notice from the mod
-	itself, sent as notify_human sends one; it needs no MCP connection, which may
-	be the very thing it is about."""
+	"""POST /sessions/{sid}/notify {message, cwd?, format?} - a notice from the mod
+	itself, or an agent's closing words in away mode, sent as notify_human sends
+	one; it needs no MCP connection, which may be the very thing it is about."""
 	async def notify(request: Request):
 		try:
 			body = await request.json()
@@ -303,11 +303,11 @@ def _build_notify_route(handlers):
 			body = None
 		if not isinstance(body, dict):
 			return JSONResponse({}, status_code=400)
-		message, cwd = body.get("message"), body.get("cwd", "")
-		if not isinstance(message, str) or not message or not isinstance(cwd, str):
+		message, cwd, text_format = body.get("message"), body.get("cwd", ""), body.get("format", "plain")
+		if not isinstance(message, str) or not message or not isinstance(cwd, str) or text_format not in ("plain", "markdown"):
 			return JSONResponse({}, status_code=400)
 		return JSONResponse({
-			"reply": await handlers.notify_human(message, "Claude", cli_session_id=request.path_params["sid"], cwd=cwd),
+			"reply": await handlers.notify_human(message, "Claude", format=text_format, cli_session_id=request.path_params["sid"], cwd=cwd),
 		})
 	return notify
 

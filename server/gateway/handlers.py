@@ -2,10 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import inspect
 import json
 import time
 import uuid
-from functools import wraps
+from functools import partial, wraps
 
 import anyio
 from dataclasses import dataclass
@@ -25,6 +26,9 @@ from server.member_lifecycle import revive_member
 from server.gateway.pending_lifecycle import terminate_pending
 
 TIMEOUT_SENTINEL = "__TIMEOUT__"
+
+# One push about sessions whose mod did not load, however often their agents call.
+MISSING_ID_PUSH_SECONDS = 3600.0
 
 def _clamp_wait_timeout(requested: float | None, ceiling: float) -> float:
 	"""Clamp a caller-chosen wait to [10s, ceiling]; None means the full ceiling.
@@ -124,8 +128,9 @@ async def _safe_mark_cancelled(backend: MessageWriter, conversation_id: str, req
 	except Exception as exc:
 		await logger.surface_error(f"mark_cancelled_failed: {exc}")
 
-def require_cli_session_id(handler):
-	"""Decorator: rejects calls missing cli_session_id.
+def require_cli_session_id(handler=None, *, on_missing=None):
+	"""Decorator: rejects calls missing cli_session_id, and awaits
+	on_missing(tool name, the call's arguments) when one does.
 
 	The switchboard mod injects cli_session_id (and cwd) into every
 	switchboard tool call from Claude Code. A missing cli_session_id means
@@ -138,9 +143,15 @@ def require_cli_session_id(handler):
 	cli_session_id is non-empty, and forwards both to the handler.
 	"""
 
+	if handler is None:
+		return partial(require_cli_session_id, on_missing=on_missing)
+
 	@wraps(handler)
 	async def wrapped(*args, cli_session_id: str | None = None, cwd: str | None = None, **kwargs):
 		if not cli_session_id:
+			if on_missing is not None:
+				# By name, however the caller passed them.
+				await on_missing(handler.__name__, inspect.signature(handler).bind_partial(*args, **kwargs).arguments)
 			return (
 				"ERROR: cli_session_id required. This call arrived without the "
 				"switchboard mod's session injection (plugin missing or stale, or the "
@@ -213,6 +224,32 @@ def build_tool_handlers(
 			f"Wait at least {limiter.wait_seconds} seconds before retrying, or slow your notify cadence."
 		)
 
+	last_missing_push: float | None = None
+
+	async def _note_missing_id(tool: str, call: dict) -> None:
+		# The mod did not load in that session, so it gets no messages, no away-mode
+		# check and no stop, and only its agent has been told.
+		nonlocal last_missing_push
+		if tool == "lookup_conversation_ids" and not any(call.values()):
+			# The mod's own redial of a dropped connection. The engine keeps a mod's calls
+			# from its own hooks, so this one never carries an id.
+			return
+		who = str(call.get("sender") or "an unnamed agent")
+		await logger.surface_error(f"missing_session_id: tool={tool} sender={who}")
+		now = time.monotonic()
+		if last_missing_push is not None and now - last_missing_push < MISSING_ID_PUSH_SECONDS:
+			return
+		last_missing_push = now
+		try:
+			await backend.send_text(
+				f"The switchboard mod did not load in a session ({who}). Your messages cannot reach it, "
+				"and it cannot ask you anything. Restart that session, or run /reload-plugins in it."
+			)
+		except Exception as exc:
+			await logger.surface_error(f"missing_session_id_notice_failed: {exc}")
+
+	require_session = require_cli_session_id(on_missing=_note_missing_id)
+
 	def _touch_sessions(handler):
 		# MCP-call safety net: any switchboard call from a session the registry
 		# has never seen (old plugin, missed SessionStart) upserts it, and every
@@ -228,7 +265,7 @@ def build_tool_handlers(
 			return await handler(*args, cli_session_id=cli_session_id, cwd=cwd, **kwargs)
 		return wrapped
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def notify_human(
 		message: str,
@@ -351,7 +388,7 @@ def build_tool_handlers(
 		)
 		return result
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def ask_human(
 		question: str,
@@ -609,7 +646,7 @@ def build_tool_handlers(
 			started=started, timeout=config.timeout_seconds, correlation=correlation,
 		)
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def send_document_human(
 		path: str,
@@ -680,7 +717,7 @@ def build_tool_handlers(
 		await _append_session_log(config.log_path, conversation_id, "→", entry, logger)
 		return "ok"
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def message_and_await_agent(
 		sender: str,
@@ -820,7 +857,7 @@ def build_tool_handlers(
 				session_registry.mark_wait_cancelled(cli_session_id)
 			raise
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def post_agent_message(
 		sender: str,
@@ -915,7 +952,7 @@ def build_tool_handlers(
 			peers=peers, write_failed=write_failed or None,
 		)
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def lookup_conversation_ids(
 		cwd_filter: str | None = None,
@@ -956,7 +993,7 @@ def build_tool_handlers(
 		await logger.info(f"lookup_conversation_ids: matched={len(results)}")
 		return _envelope("ok", conversations=results)
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def leave_conversation(
 		sender: str,
@@ -1047,7 +1084,7 @@ def build_tool_handlers(
 		await logger.info(f"leave_conversation: conv_id={conv_id} sender={sender}")
 		return _envelope("ok", conversation_id=conv_id)
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def set_away_mode(
 		value: bool,
@@ -1102,7 +1139,7 @@ def build_tool_handlers(
 			return f"ok. away_mode=False ({resolved} pending question(s) resolved with the at-desk notice)"
 		return f"ok. away_mode={value}"
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def combine_conversations(
 		source_id: str,
@@ -1123,7 +1160,7 @@ def build_tool_handlers(
 		await logger.info(f"combine_conversations: source={source_id} target={target_id}")
 		return _envelope("ok", source=source_id, target=target_id, detail=result)
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def join_conversation(
 		sender: str,
@@ -1255,7 +1292,7 @@ def build_tool_handlers(
 		except Exception as exc:
 			await logger.surface_error(f"agent_status_backend_error: {exc}")
 
-	@require_cli_session_id
+	@require_session
 	@_touch_sessions
 	async def hand_off(
 		sender: str, summary: str, next_prompt: str, approved: bool, *, cli_session_id: str, cwd: str,

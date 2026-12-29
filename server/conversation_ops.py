@@ -623,7 +623,7 @@ async def _perform_combine(
 						await logger.surface_error(f"combine_resume_choice_dropped: {dropped}")
 					if backend is not None and hasattr(backend, "send_text"):
 						try:
-							await backend.send_text(dropped)
+							await backend.send_text(dropped, push=False)
 						except Exception as exc:
 							if logger is not None:
 								await logger.surface_error(f"combine_resume_notice_send_failed: {exc}")
