@@ -1,0 +1,6 @@
+{
+	"enabledPlugins": {
+		"switchboard@switchboard": false,
+		"cerebro@rpg": false
+	}
+}
