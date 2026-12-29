@@ -27,3 +27,10 @@ The phone shows a session's name, state and model, never what it last said. One 
 - **`/sessions/{sid}/notify`:** makes a conversation and a push for each session.
 
 Limits: the week's closing texts had a median of 234 characters and a 99th percentile of 4,915; one of 954 was over 10,000. Firebase downloads were 3 to 85 MB a day in the 30 days before, of 360 free, and the line adds at most some 15%.
+
+## As built (2026-12-29)
+
+- **The line** is the last line of the text that reads as words: no table, no code block, no markdown signs. Too long, it loses its start. A text that is all table or code shows "(a table or code)", and a turn that died "Stopped: " with the reason.
+- **Both clients open the text at its end,** and the phone holds it there while a table is still laying out.
+- **The reply box says when the session gets it:** at once, during its turn, once its terminal dialog is settled, or when it is resumed. Operator shows the receipt; the phone tells only of a reply that did not arrive.
+- **Checked live** on the rig (`C:/Work/Claude-Scratch/T-333-last-words/words.py`) with real sessions: a text with a table and a question, a reply to a session without a conversation and the answer that took the text's place, no push and no conversation, a service that was down when the turn ended, a reply held for a session that had quit, and a turn that died on a refused connection.

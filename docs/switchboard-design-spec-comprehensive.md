@@ -263,6 +263,7 @@ The server's own routes, plus the `/mcp` transport and a static mount, all wrapp
 | `/sessions/{sid}/stop` | POST | Queues a stop for what the session is running, delivered by its next inbox poll. The phone and Operator write `stop_commands/` instead (§10.8). | Gated; rate-limited |
 | `/sessions/{sid}/telemetry` | POST | The mod's telemetry report (§10.5): context, rate limits, model, effort, title, the phone pick in force, what the session waits for at its terminal and each cache ping, validated field by field. Always 200. | Gated; rate-limited |
 | `/sessions/{sid}/commands` | POST | The slash commands the session's agent can run (§10.7), written to `session_commands/<sid>`. 404 for a session with no live record, 400 malformed, 503 when the write fails; the mod retries after the next turn. | Gated; rate-limited |
+| `/sessions/{sid}/last_words` | POST | What the session last said, or why its turn died: `{text, failed?, said_at}`. The text goes to `session_last/<sid>`, a line of it to the record's `last_line`; an older `said_at` changes nothing. 404 for a session with no live record. | Gated |
 | `/approvals` | POST | The `PermissionRequest` hook's long-poll (§6.1): the hook input as its body; held until decided (200 with the hook's decision JSON) or released (204); 503 while the service stops. At the desk a subagent's request, or a non-interactive session's, gets 204 at once. | Gated; rate-limited |
 | `/sessions/{sid}/notify` | POST | A notice from the mod itself, or an agent's closing words in away mode (§8.2): `{message, cwd, format, id}`, sent as `notify_human` sends one. One with an `id` the session has sent before is answered "ok" and not sent again. `format` is `plain` (the default) or `markdown`; anything else is a 400. | Gated; rate-limited |
 | `/sessions/{sid}/questions` | POST | An AskUserQuestion held for the mod (§8.2): `{id, question, suggestions, cwd}`; 200 `{reply}` once it ends, 503 to ask again with the same id. A dropped request leaves the question open. | Gated; rate-limited |
@@ -695,6 +696,9 @@ sessions/<cli_session_id>/      # the SessionRegistry roster; source for Android
   stop_pending                 bool         # a stop the session has not taken yet; never hydrated
   can_hand_off                 bool         # the session can clear itself for a fresh one, as its mod reports it (§10.9)
   handoff_requested_at         (iso-8601 str | null) # a handoff under way
+
+session_last/<cli_session_id>/   # server → phone, Operator: what the session last said; loaded only while it is open, deleted with the record
+  text, failed, cut, said_at
 
 session_commands/<cli_session_id>/   # server → phone (§10.7); deleted alongside the session record on prune
   commands[]                    [{name, description, argument_hint?}]

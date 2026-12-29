@@ -770,7 +770,10 @@ body.resizing-col { cursor: col-resize; user-select: none; }
 .session-last-text { max-height: 320px; overflow: auto; margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--panel-hi); overflow-wrap: anywhere; }
 .session-last-text.failed { white-space: pre-wrap; border-left: 3px solid #a33; }
 .session-last-reply { display: flex; gap: 6px; }
-.session-last-reply textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; }
+.session-last-reply textarea { flex: 1; min-width: 0; resize: vertical; background: var(--panel); color: var(--label); border: 1px solid var(--rule); border-radius: 5px; padding: 6px; font: inherit; }
+.session-last-reply textarea:focus { outline: none; border-color: var(--cord); }
+.session-last-reply button { background: var(--cord); color: var(--cord-ink); border: none; border-radius: var(--radius); padding: 6px 12px; cursor: pointer; font-weight: 600; }
+.session-last-reply button:disabled { opacity: 0.4; cursor: default; }
 .session-last-note { margin-top: 4px; font-size: 0.9em; opacity: 0.75; }
 .session-chip { font-size: 0.7em; padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
 .chip-active { background: #2d5a2d; }

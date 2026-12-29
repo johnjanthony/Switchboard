@@ -1,4 +1,4 @@
-import { html, useState } from "../vendor/htm-preact.js";
+import { html, useEffect, useRef, useState } from "../vendor/htm-preact.js";
 import {
 	sessionChip,
 	sessionModelChip,
@@ -40,6 +40,11 @@ export function SessionsRail({ store, collapsed }) {
 	// The button clicked once, as "stop <id>" or "handoff <id>", waiting for the confirming click.
 	const [asked, setAsked] = useState(null);
 	const [draft, setDraft] = useState("");
+	const wordsBox = useRef(null);
+	// A question stands at the end of what was said, so each text opens there.
+	useEffect(() => {
+		if (wordsBox.current) wordsBox.current.scrollTop = wordsBox.current.scrollHeight;
+	}, [state.ui.openSessionId, state.lastWords && state.lastWords.said_at]);
 
 	const activeConversations = Object.entries(state.conversations)
 		.filter(([, c]) => isActive(c && c.meta))
@@ -105,8 +110,8 @@ export function SessionsRail({ store, collapsed }) {
 				${words ? html`
 					${words.cut ? html`<div class="session-last-note">(the start is cut)</div>` : null}
 					${words.failed
-						? html`<div class="session-last-text failed">${words.text}</div>`
-						: html`<div class="session-last-text" dangerouslySetInnerHTML=${{ __html: renderMarkdown(words.text || "") }}></div>`}
+						? html`<div class="session-last-text failed" ref=${wordsBox}>${words.text}</div>`
+						: html`<div class="session-last-text" ref=${wordsBox} dangerouslySetInnerHTML=${{ __html: renderMarkdown(words.text || "") }}></div>`}
 					<form class="session-last-reply" onSubmit=${(e) => { e.preventDefault(); sendReply(id); }}>
 						<textarea rows="2" placeholder="Reply to this session" value=${draft}
 							onInput=${(e) => setDraft(e.target.value)}
