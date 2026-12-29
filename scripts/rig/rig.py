@@ -232,8 +232,11 @@ class Session:
 
 	def blocks(self, kind: str) -> list[dict]:
 		"""The content blocks of a kind in its main conversation."""
-		contents = [(r.get("message") or {}).get("content") for r in self.transcript() if not r.get("isSidechain")]
-		return [b for content in contents if isinstance(content, list) for b in content if isinstance(b, dict) and b.get("type") == kind]
+		return blocks_of(self.transcript(), kind)
+
+	def said(self) -> list[str]:
+		"""What it answered so far, in its main conversation."""
+		return answers_in(self.transcript())
 
 	def quit(self) -> None:
 		self.type("<QUIT>")
@@ -242,6 +245,19 @@ class Session:
 		except subprocess.TimeoutExpired:
 			self._driver.kill()
 		self._driver.stdin.close()
+
+
+def blocks_of(rows: list[dict], kind: str, by: tuple[str, ...] = ("assistant", "user")) -> list[dict]:
+	"""The content blocks of a kind in a transcript's main conversation, from the rows of the conversation
+	itself. An api-request-blob row holds a message as it was sent: it repeats their blocks, and adds
+	the prompt and the system's notes as text."""
+	contents = [(r.get("message") or {}).get("content") for r in rows if not r.get("isSidechain") and r.get("type") in by]
+	return [b for content in contents if isinstance(content, list) for b in content if isinstance(b, dict) and b.get("type") == kind]
+
+
+def answers_in(rows: list[dict]) -> list[str]:
+	"""The texts the main loop's model wrote."""
+	return [b["text"] for b in blocks_of(rows, "text", ("assistant",))]
 
 
 def claude(rig: Rig, *args: str) -> list[str]:
