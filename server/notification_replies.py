@@ -28,6 +28,8 @@ DELIVERED, HELD, FAILED = "delivered", "held", "failed"
 ANSWERED, ENDED = "answered", "ended"
 # An "okay" to one that is still open, which neither allows nor denies it.
 UNCLEAR = "unclear"
+# He took a reply an agent offered with a message, and it has asked him something since.
+OVERTAKEN = "overtaken"
 
 INSTEAD_PREFIX = (
 	"[John sent this instead of answering your open question, which is now closed. "
@@ -109,13 +111,15 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 
 	target = session_id if await _is_there(session_registry, session_id) else await _successor(registry, session_registry, conversation_id, session_id, sender)
 	if target is not None:
-		bound = registry.session_to_conversation_id.get(target)
+		# What is delivered to an agent that asks closes its question.
+		takes_offer = _asks_him(registry, target) and await _takes_an_offer(backend, logger, conversation_id, to, text)
+		# Asked again: the question may have ended while the database was read.
+		waiting = _asks_him(registry, target)
+		if waiting and takes_offer:
+			return OVERTAKEN
 		noted = _noted(cmd, text)
-		waiting = bound is not None and (
-			registry.live_blocking_pending(bound, target) is not None or parked_question(registry, bound, target) is not None
-		)
 		await deliver_to_session(
-			registry, backend, session_registry, logger, bound, target,
+			registry, backend, session_registry, logger, registry.session_to_conversation_id.get(target), target,
 			INSTEAD_PREFIX + noted if waiting else NOTICE_PREFIX + noted,
 		)
 		state = DELIVERED
@@ -127,6 +131,30 @@ async def _route(cmd, command_id, *, registry, backend, session_registry, approv
 		return FAILED
 	await _write_row(registry, backend, logger, conversation_id, command_id, text)
 	return state
+
+
+def _asks_him(registry, session_id: str) -> bool:
+	"""Whether the session has a question open that a message to it would close."""
+	bound = registry.session_to_conversation_id.get(session_id)
+	return bound is not None and (
+		registry.live_blocking_pending(bound, session_id) is not None or parked_question(registry, bound, session_id) is not None
+	)
+
+
+async def _takes_an_offer(backend, logger, conversation_id: str | None, to: dict, text: str) -> bool:
+	"""Whether the words are a reply that the message they answer had offered, tapped,
+	typed or spoken."""
+	message_id = to.get("message_id")
+	if to.get("type") != "notify" or not isinstance(conversation_id, str) or not isinstance(message_id, str):
+		return False
+	offers = await _insist(lambda: backend.get_message_suggestions(conversation_id, message_id), logger, "offer_read")
+	said = _words(text)
+	return text in offers or (said != "" and said in map(_words, offers))
+
+
+def _words(text: str) -> str:
+	"""The words alone: speech comes without the punctuation, or with its own."""
+	return re.sub(r"[\W_]+", " ", text.casefold()).strip()
 
 
 async def _answer_for_an_absent_agent(

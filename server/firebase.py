@@ -838,6 +838,16 @@ class FirebaseBackend(
 	async def reply_result_exists(self, command_id: str) -> bool:
 		return await asyncio.to_thread(lambda: db.reference(f"reply_results/{command_id}").get()) is not None
 
+	async def get_message_suggestions(self, conv_id: str, message_id: str) -> list[str]:
+		"""The replies a message offers. No replies when its row is gone, or never was: an id that
+		can be no key is read as one, since the caller asks again until it is answered."""
+		try:
+			ref = db.reference(f"messages/{conv_id}/{message_id}/suggestions")
+		except ValueError:
+			return []
+		found = await asyncio.to_thread(ref.get)
+		return [reply for reply in found if isinstance(reply, str)] if isinstance(found, list) else []
+
 	async def list_reply_results(self) -> dict:
 		found = await asyncio.to_thread(lambda: db.reference("reply_results").get())
 		return found if isinstance(found, dict) else {}

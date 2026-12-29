@@ -14,6 +14,7 @@ from server.held_replies import HeldReplies
 from server.registry import ConversationMember
 from server.session_registry import SessionRegistry
 from tests.conftest import make_active_conversation, make_registry_with_loopback
+from tests.test_fakedb import fakedb
 from tests.test_held_replies import FakeStore
 from tests.test_hydration import make_logger
 
@@ -30,6 +31,9 @@ class _Backend(FakeStore):
 		self.stored = {"conv-1"}
 		self.receipt_failures = 0
 		self.handler = None
+		self.offers: dict[str, list[str]] = {}
+		self.offer_reads = 0
+		self.during_offer_read = lambda: None
 
 	async def start_message_command_listener(self, handler):
 		self.handler = handler
@@ -58,6 +62,11 @@ class _Backend(FakeStore):
 
 	async def reply_result_exists(self, command_id):
 		return command_id in self.receipts
+
+	async def get_message_suggestions(self, _conv_id, message_id):
+		self.offer_reads += 1
+		self.during_offer_read()
+		return self.offers.get(message_id, [])
 
 	async def write_reply_result(self, command_id, state):
 		if self.receipt_failures:
@@ -349,6 +358,81 @@ async def test_a_reply_to_an_agent_with_a_parked_question_of_the_bridge_says_tha
 		"Ask it again if you still need the answer.] About the design: shorter"
 	]
 	assert w.backend.cancelled == ["q-0123456789ab"] and w.backend.receipts["-R1"] == "delivered"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["Merge it", "merge it.", "  Merge   it ", "yes push and pull", "\U0001f44d"])
+async def test_an_offer_that_a_question_has_overtaken_is_not_delivered(w, words):
+	w.backend.offers["-O1"] = ["Merge it", "Yes, push and pull", "\U0001f44d"]
+	future = w.ask()
+	await w.send(("-R1", reply(words)))
+	assert not future.done() and w.backend.cancelled == []
+	assert w.backend.receipts == {"-R1": "overtaken"} and w.backend.john_rows() == []
+	assert w.sessions.pop_notices("sid-1") == []
+
+
+@pytest.mark.asyncio
+async def test_nor_when_the_question_is_parked(w):
+	w.backend.offers["-O1"] = ["Merge it"]
+	w.registry.add_parked("conv-1", "sid-1", "A", "q-0123456789ab", msg_id="m1", question="Ship it?")
+	await w.send(("-R1", reply("Merge it")))
+	assert w.backend.cancelled == [] and w.backend.receipts == {"-R1": "overtaken"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words, kind, offers", [
+	("Not yet, first the tests", "notify", ["Merge it"]),
+	("Merge it", "notify", []),
+	("Merge it", "document", ["Merge it"]),
+	("?", "notify", ["\U0001f44d"]),
+])
+async def test_any_other_reply_still_closes_the_question(w, words, kind, offers):
+	w.backend.offers["-O1"] = offers
+	future = w.ask()
+	await w.send(("-R1", reply(words, type=kind)))
+	assert future.result().startswith("[John sent this instead") and w.backend.receipts == {"-R1": "delivered"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("words", ["Merge it", "Not yet"])
+async def test_a_question_that_ends_while_the_offer_is_looked_up_holds_nothing_up(w, words):
+	w.backend.offers["-O1"] = ["Merge it"]
+	w.ask()
+	w.backend.during_offer_read = lambda: w.registry.resolve("conv-1", "ab12", "The weekly one")
+	await w.send(("-R1", reply(words)))
+	assert w.sessions.pop_notices("sid-1") == [f"John (from phone): {words}"]
+	assert w.backend.receipts == {"-R1": "delivered"} and w.backend.cancelled == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("asks_in_background", [False, True])
+async def test_an_offer_reaches_an_agent_that_waits_on_nothing_and_costs_no_read(w, asks_in_background):
+	w.backend.offers["-O1"] = ["Merge it"]
+	if asks_in_background:
+		w.registry.add_background("conv-1", "sid-1", "A", "bg-1", msg_id="q2", question="Later?")
+	await w.send(("-R1", reply("Merge it")))
+	assert w.sessions.pop_notices("sid-1") == ["John (from phone): Merge it"]
+	assert w.backend.receipts == {"-R1": "delivered"} and w.backend.offer_reads == 0
+	assert (w.registry.find_by_request_id("conv-1", "bg-1") is not None) == asks_in_background
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("message_id, row, found", [
+	("-O1", {"type": "notify", "suggestions": ["Merge it", "Leave it"]}, ["Merge it", "Leave it"]),
+	("-O1", None, []),
+	("-O1", {"type": "notify"}, []),
+	("-O1", {"suggestions": "Merge it"}, []),
+	("-O1", {"suggestions": ["Merge it", 5]}, ["Merge it"]),
+	("no.such.key", None, []),
+])
+async def test_the_offers_of_a_message_as_the_database_has_them(monkeypatch, message_id, row, found):
+	from server import firebase
+	fakedb.load(None)
+	monkeypatch.setattr(firebase, "db", fakedb)
+	if row is not None:
+		fakedb.reference(f"messages/conv-1/{message_id}").set(row)
+	backend = firebase.FirebaseBackend.__new__(firebase.FirebaseBackend)
+	assert await backend.get_message_suggestions("conv-1", message_id) == found
 
 
 @pytest.mark.asyncio
