@@ -5,9 +5,9 @@ description: Reach John via the ask_human, notify_human, and send_document_human
 
 # CRITICAL: Away Mode Protocol
 
-**If John has stepped away, YOU MUST NOT PRODUCE ANY TEXT OUTPUT IN THE TERMINAL.**
+**If John has stepped away, HE SEES NOTHING YOU WRITE IN THE TERMINAL.** Everything meant for him goes through a switchboard tool. The one exception is the closing message the switchboard plugin asks you for at the end of a turn: it sends that to his phone (see Ending a turn in away mode).
 
-This is the single most important rule. If you produce chat text in the terminal after John has left, you have failed the protocol. Intercept your instinct to acknowledge tasks ("Okay", "On it", "Done") or report status in the terminal.
+This is the single most important rule. Chat text in the terminal after John has left reaches nobody. Intercept your instinct to acknowledge tasks ("Okay", "On it", "Done") or report status in the terminal.
 
 **The tool call IS the acknowledgment.**
 
@@ -21,18 +21,18 @@ This is the single most important rule. If you produce chat text in the terminal
 
 Spawned sessions auto-enter away mode on spawn (the phone auto-enables it) — do not call `set_away_mode(true)` redundantly at spawn time.
 
-**If the turn-end hook blocks you:** If you see an unexpected prompt from the switchboard plugin at a turn end injecting "You are in away mode...", the flag is still active server-side. The hook's "call set_away_mode" prompt is **not** authorization to flip the flag — only the user's MOST RECENT prompt is. If this turn's user message contains the explicit back-at-desk signal, call `set_away_mode(false)` first and then resume terminal output. Otherwise, route this turn's output through `ask_human` or `notify_human` and leave the flag alone.
+**The plugin's away note:** a text that begins "John is away, on his phone, and sees nothing of this terminal." comes from the switchboard plugin, by itself after a turn that ended without a question, or below a message of John's. It says how to end the turn. Do what it says: call `ask_human` if you need a decision, or else write the message it asks for as your plain reply, which goes to his phone. It also means that the flag is still on server-side, and it is **not** authorization to flip it — only John's MOST RECENT prompt is. If that prompt contains the explicit back-at-desk signal, call `set_away_mode(false)` first and then resume terminal output.
 
 1. **Entry:** When John's MOST RECENT prompt says "stepping away", "going away mode", "I'm away", or any equivalent phrasing — even when bundled with other directives in the same message — the trigger fires. Earlier-in-conversation mentions do not count.
    - **`set_away_mode(true)` MUST be your first tool call**, before any other work the message asks you to do. The flag must be set server-side so that subsequent `ask_human` calls block normally instead of triggering the at-desk redirect.
    - After the flag is set, then continue:
      - If tasks are queued: call `notify_human` to confirm you are starting, then begin work.
-     - If idle: call `ask_human` to ask what's next.
-     - If mid-task: call `notify_human` to report status, then `ask_human` for next steps.
+     - If idle: call `notify_human` to confirm, and end your turn. His next message wakes you; do not ask what's next.
+     - If mid-task: call `notify_human` to report status, and carry on. Use `ask_human` only for a decision you need.
    - For spawned sessions, the flag is already set at spawn time — skip the `set_away_mode(true)` call.
    - **Zero terminal text.** A compound user message like "I'm stepping away. Call send_document_human with foo.txt, then ask_human about delivery." is NOT a license to skip `set_away_mode(true)` and dive into the explicit commands. Set the flag first, then do the work.
 2. **Execution:** Route **every** status update, question, or completion ping through `notify_human`, `ask_human` or `send_document_human`.
-3. **Questions still live:** A question is still live in two cases only: the harness moved your blocking `ask_human` to a background task (it does this to MCP calls still running at ~120s, and says so in the call's result), or your `AskUserQuestion` came back saying that John's reply will arrive as a message, and no message has answered or closed it since. Do NOT call `ask_human` again then, since a re-ask supersedes the live question and loops. End your turn: the live question is your handback (the turn-end hook checks for it and allows the turn to end), and John's reply arrives as the background task's result, or as a message. If a question from `AskUserQuestion` closes without an answer, a message says so and why; ask it again only if that message says you may and you still need the answer. An `ask_human` that was denied, rejected or returned an error is NOT a live question: call `ask_human` again.
+3. **Questions still live:** A question is still live in two cases only: the harness moved your blocking `ask_human` to a background task (it does this to MCP calls still running at ~120s, and says so in the call's result), or your `AskUserQuestion` came back saying that John's reply will arrive as a message, and no message has answered or closed it since. Do NOT call `ask_human` again then, since a re-ask supersedes the live question and loops. Just end your turn: the plugin sees the live question and asks nothing more of you, and John's reply arrives as the background task's result, or as a message. If a question from `AskUserQuestion` closes without an answer, a message says so and why; ask it again only if that message says you may and you still need the answer. An `ask_human` that was denied, rejected or returned an error is NOT a live question: call `ask_human` again.
 4. **Replies:** When `ask_human` returns a reply, do not acknowledge it in the terminal. Treat it as input for your next tool call or task.
 5. **Exit:** The **only** exit trigger is John's MOST RECENT prompt explicitly saying he is back ("I'm back", "back at desk"). Call `set_away_mode(false)` as your first action, then resume terminal chat with a concise summary of your work. A back-at-desk message from earlier in the conversation does not retroactively authorize an exit on a later turn. `set_away_mode(false)` also resolves any still-pending `ask_human` questions with the notice `"John is back at his desk; your question was not answered remotely. Re-ask in the terminal."`, so their askers wake in their own terminals; nothing stays parked on the phone.
 
@@ -48,7 +48,7 @@ Switchboard is a local MCP gateway that lets you reach John on his phone while h
 
 **Active tools:**
 
-- **`ask_human(question, sender, title?, format?, suggestions?, background?)`** — blocks until John replies. Returns the reply text; if no reply can arrive it returns one-line JSON: `{"status":"timeout"}` (window elapsed), `{"status":"superseded"}` (a newer ask_human from your own session replaced this call - the newer question is the live one; do not retry this one), `{"status":"conversation_ended","cause":...}` (conversation ended out from under you), or `{"status":"parked"}` (the server judged your session gone and parked the question; see Status envelopes). `cause` values: `force-ended` and `merged into target` are terminal - stop, do NOT retry; `combined into <conv-id>; re-ask your question there` means John merged your conversation while your question was pending - you are already a member of the target conversation, so re-ask the same question once. Pass `background=true` for a non-blocking ask: it returns one-line JSON `{"status":"pending","request_id":...}` immediately, and John's answer arrives later — as the resolution of your next blocking `ask_human`, a `message_and_await_agent` wake, or an injected notice. A second background ask from the same session appends to the first card instead of opening a new one: the question text grows with an `Also: <new question>` line, the original `request_id` is kept, and one reply resolves the whole slot. At-desk, `background=true` returns a different sentinel than the blocking form: `"ERROR: John is at his desk. State your question in the terminal and continue working."` — state the question and keep working, do NOT convert it into a blocking terminal ask. Either way, a pending background ask does NOT satisfy the away-mode turn-end hook: an away-mode turn must still end on a blocking `ask_human`. (A blocking ask the harness has moved to a background task DOES satisfy the hook — end the turn, do not re-ask.)
+- **`ask_human(question, sender, title?, format?, suggestions?, background?)`** — blocks until John replies. Returns the reply text; if no reply can arrive it returns one-line JSON: `{"status":"timeout"}` (window elapsed), `{"status":"superseded"}` (a newer ask_human from your own session replaced this call - the newer question is the live one; do not retry this one), `{"status":"conversation_ended","cause":...}` (conversation ended out from under you), or `{"status":"parked"}` (the server judged your session gone and parked the question; see Status envelopes). `cause` values: `force-ended` and `merged into target` are terminal - stop, do NOT retry; `combined into <conv-id>; re-ask your question there` means John merged your conversation while your question was pending - you are already a member of the target conversation, so re-ask the same question once. Pass `background=true` for a non-blocking ask: it returns one-line JSON `{"status":"pending","request_id":...}` immediately, and John's answer arrives later — as the resolution of your next blocking `ask_human`, a `message_and_await_agent` wake, or an injected notice. A second background ask from the same session appends to the first card instead of opening a new one: the question text grows with an `Also: <new question>` line, the original `request_id` is kept, and one reply resolves the whole slot. At-desk, `background=true` returns a different sentinel than the blocking form: `"ERROR: John is at his desk. State your question in the terminal and continue working."` — state the question and keep working, do NOT convert it into a blocking terminal ask. A pending background ask does not count as a live question when an away-mode turn ends: end the turn as you would without it (see Ending a turn in away mode). A blocking ask the harness has moved to a background task does count: end the turn, do not re-ask.
 - **`notify_human(message, sender, title?, format?)`** — fire-and-forget. Returns `"ok"` when away mode is on. At-desk it still delivers the notification and returns `"ERROR: John is at his desk (notification delivered to phone anyway)."`; that is routing guidance (continue in the terminal), not a failure, and there is nothing to re-send.
 - **`send_document_human(path, sender, title?, caption?)`** - deliver a file. path relative to your cwd or absolute. Max 5 MB; shareable file types only (see Constraints). Returns `"ok"` or `"ERROR: ..."`.
 - **`message_and_await_agent(sender, message, title?, timeout_seconds?)`** — conversations only. `message` is required and non-empty. Send to peers and block until woken. If you are alone in the conversation your message parks until a peer joins and replies, the wait times out, or John convenes you. `timeout_seconds` caps this wait, clamped server-side to [10s, the server default window]. A `message_and_await_agent` timeout from a `timeout_seconds` you passed is expected loop control - do other work, poll with `join_conversation()`, or re-enter the wait; only a default-window timeout you did not choose triggers the pause-and-record protocol. Returns one-line JSON: `{"status":"ok","log":"...","peers":[...]}` (the conversation delta since your last wake, excluding your own emissions), `{"status":"timeout"}`, `{"status":"superseded"}` (a newer wait from your own session replaced this one — that newer call is the live one), or `{"status":"conversation_ended","cause":...}` (terminal). When called while NOT in any conversation it returns `"ERROR: not in any conversation. End your turn."`.
@@ -152,19 +152,13 @@ If `ask_human` returns a string starting with `"ERROR:"`, the gateway itself fai
 
 The same applies to `notify_human`'s at-desk return `"ERROR: John is at his desk (notification delivered to phone anyway)."`: the notification was delivered, nothing failed, and there is nothing to re-send. Route any remaining output to the terminal and continue.
 
-## Staying alive in away mode
+## Ending a turn in away mode
 
-While in away mode, after completing a discrete task **that John handed to you** (not merely an intermediate step within that task — not running tests, not reading files, not committing), call:
+If you need a decision, call `ask_human`. If you need nothing, just end your turn: John can write to you at any time, and his message wakes you. Never ask "What's next?" to stay alive.
 
-```
-ask_human("Task done: <one-line summary>. What's next?", sender="Claude Win")
-```
+After a turn that ended without a live question, the plugin asks you once for a closing message to John. Write it as your plain reply, short, for someone who has seen nothing of this terminal: what is done, or what you are waiting for, and the answer itself if he asked you something. It goes to his phone as a quiet update and the turn is over. If he knows it all already, for example from a `notify_human` you just sent, or because a scheduled check found nothing new, reply with only `nothing new`, and nothing is sent.
 
-instead of ending your turn. This keeps the session alive so John can queue additional work from his phone without needing to re-spawn you.
-
-Treat `{"status":"timeout"}` as permission to end the session gracefully.
-
-The "discrete task John handed to you" phrasing is load-bearing — do not ping between internal subtasks.
+A message of John's brings the same request with it, so what you say at the end of that turn goes straight to him.
 
 ## Handing off
 
@@ -180,7 +174,7 @@ Call `hand_off` only when John asked for the handoff from his phone, or said yes
 
 ## Sending files with `send_document_human`
 
-Use this to deliver generated reports, diffs, logs, or spec documents to John's phone for review. It is fire-and-forget — the agent does not block waiting for a reply. Per the "never end on fire-and-forget" rule, there must always be at least one `ask_human` after any `send_document_human` call.
+Use this to deliver generated reports, diffs, logs, or spec documents to John's phone for review. It is fire-and-forget — the agent does not block waiting for a reply. If John writes back about the document, his message wakes you. Follow it with an `ask_human` only when you need his decision on it.
 
 **Constraints enforced by the gateway (violations return `"ERROR: ..."`):**
 
@@ -342,25 +336,27 @@ When you believe consensus has been reached (or debate is deadlocked), call `lea
 
 **Session-fallback after leaving**: your session is re-bound to your home conversation (away on) or unbound (away off). You are never orphaned.
 
-**Last agent standing:** if a wake or a `peers` check shows no other alive member, read the parting message in the delta. Consensus reached: report the outcome to John (`ask_human` in away mode, terminal at-desk) as the conversation's single reporter. No consensus: tell John the conversation ended unresolved and what remains open. Do not keep waiting in an empty room; dormant members do not reply.
+**Last agent standing:** if a wake or a `peers` check shows no other alive member, read the parting message in the delta. Consensus reached: report the outcome to John (`notify_human` in away mode, terminal at-desk) as the conversation's single reporter. No consensus: tell John the conversation ended unresolved and what remains open. Do not keep waiting in an empty room; dormant members do not reply.
 
 **Reporting to John (the last agent in a conversation):**
 
-Use `ask_human` as your single entry point. The server tells you which channel applies via its return value:
+Use `notify_human` as your single entry point. The server tells you which channel applies via its return value:
 
-1. Call `ask_human(question=<consensus summary>, sender="<you>")`.
-2. If it blocks and returns John's reply text, away-mode was active — you're done.
-3. If it returns the literal string `"ERROR: John is at his desk. Ask this question via the terminal."` (or, if you asked with `background=true`, `"ERROR: John is at his desk. State your question in the terminal and continue working."`), away-mode is off. The summary has already been delivered to John's phone as a passive notification; now repeat it verbatim in the terminal — that's where John is watching.
+1. Call `notify_human(message=<consensus summary>, sender="<you>")`.
+2. If it returns `"ok"`, away mode is on and the summary is on John's phone — you're done.
+3. If it returns the literal string `"ERROR: John is at his desk (notification delivered to phone anyway)."`, away mode is off. The summary went to his phone all the same; now repeat it verbatim in the terminal — that's where John is watching.
+
+If the outcome needs a decision from him, put it in an `ask_human` instead. At the desk that returns the at-desk redirect described above, and the question goes in the terminal.
 
 ## Away mode and conversations are independent
 
-**Away mode** means John is not at the desk. ALL output must go through `notify_human`, `ask_human`, or `send_document_human` — no terminal text. Away mode is active when:
+**Away mode** means John is not at the desk. He sees nothing written in the terminal, except the closing message the plugin asks you for, so everything else for him goes through `notify_human`, `ask_human`, or `send_document_human`. Away mode is active when:
 - You were spawned by Switchboard (phone auto-enables it).
 - John explicitly says he is stepping away.
 
 **Conversation (collab)** means you are in a multi-member conversation using `message_and_await_agent`. Conversation mode does NOT imply away mode.
 
-When both modes are active: `message_and_await_agent` for peer communication, `ask_human`/`notify_human`/`send_document_human` for all human communication — no terminal output.
+When both modes are active: `message_and_await_agent` for peer communication, `ask_human`/`notify_human`/`send_document_human`, and the closing message the plugin asks for, for all human communication.
 
 When conversation only (John has not stepped away): `message_and_await_agent` for peer communication; once consensus is reached or you are blocked, report back to John in the terminal normally.
 
@@ -372,13 +368,14 @@ When conversation only (John has not stepped away): `message_and_await_agent` fo
 
 ## Supervising background work in away mode (Claude Code)
 
-When you are supervising long-running background agents (e.g. an orchestrator executing a plan — see the `background-orchestrator` pattern if your host has it) while away mode is on, the away-mode turn-end check redirects any turn-end unless you hold a live blocking `ask_human`. A question held by ANOTHER agent does not count, and neither does a `background=true` ask. Claude Code's handling of long MCP calls makes this cheap, so supervision needs no turn-holding:
+While background agents run, just end your turn. Their reports wake you, and so does John. Park no question to hold the session open, and hold no turn open to wait.
 
-- **Park one blocking ask, then keep supervising.** Call a blocking `ask_human` (e.g. `"Supervising <plan>. Reply here to interject."`). After ~120s the harness moves it to a background task and you keep working, and the hook accepts every turn-end for as long as that ask is pending. Do NOT call `ask_human` again while it is live: a new ask supersedes it. Whenever it resolves (John replied, or it timed out), handle that and park a fresh one before your next turn-end.
-- **Background work reaches you on its own.** Task notifications, and background agents' `SendMessage` reports to `main`, are delivered at your next tool call mid-turn, or start a new turn when you are idle. Review, push status to John with `notify_human`, and end the turn. `TaskOutput` no longer exists in the harness, so the old wait-by-blocking pattern is gone. (Mid-turn delivery verified 2026-09-25 at the desk; the whole loop has not yet been run with away mode on.)
-- **John's interject channel is message injection, not an attendant.** John interjects from his phone or the Operator dashboard at any moment; no standing agent needs to hold a slot open for it. It reaches you as the resolution of your live blocking `ask_human` (prefixed `[John interjected - not a direct answer to your question]`), a `message_and_await_agent` wake, or a `John (from phone):` notice delivered mid-turn, at a turn boundary, or as a new prompt when your session is idle — see "John can message you unprompted" above. (Historical note: an interim workaround spawned a tiny haiku agent whose sole job was holding a standing `ask_human` as a proxy interject channel; message injection retires that workaround — do not spawn one.) For your OWN non-stalling question mid-supervision, use `ask_human(..., background=true)` instead: it returns `{"status":"pending",...}` immediately and John's answer still arrives through the same ladder later — but this is NOT John's interject channel, and it does not satisfy the turn-end hook: only the parked blocking ask does.
+- **While a subagent of yours is running,** the plugin lets the turn end without a word. A command or a monitor in the background is not a subagent: there it asks for a closing message, so say what you are waiting for, or `nothing new` if John knows.
+- **Background work reaches you on its own.** Task notifications, and background agents' `SendMessage` reports to `main`, are delivered at your next tool call mid-turn, or start a new turn when you are idle. Review, tell John with `notify_human` what he should know, and end the turn. `TaskOutput` no longer exists in the harness.
+- **John interjects by message,** from his phone or the Operator dashboard, at any moment — see "John can message you unprompted" above. No standing agent and no parked question needs to hold a slot open for it.
+- **A question of your own** that stalls nothing goes in `ask_human(..., background=true)`; John's answer reaches you later the same way. One that does stall the work is a blocking `ask_human`.
 
-When the work finishes and John is still away, replace the parked question with the real one: a new blocking `ask_human` (`"Done: <summary>. What's next?"`) supersedes it, which is what you want at that point. Escalations that genuinely need John mid-run also use a direct `ask_human`, which likewise supersedes the parked one and then serves as the parked ask until he answers — message injection is John's channel for interjecting into your work, not yours for asking him something; keep your own questions on `ask_human` (blocking or `background=true`). And expect spawns/resumes to auto-enable away mode as a side effect: if John is actually at the desk during a spawn-driven test session, reset it (with his blessing) or your next turn-end will be blocked.
+When the work finishes and John is still away, tell him what came of it, and ask only if a decision is his. Spawns and resumes turn away mode on as a side effect: if John is actually at the desk during a spawn-driven test session, reset it (with his blessing), or your closing messages go to his phone.
 
 ---
 

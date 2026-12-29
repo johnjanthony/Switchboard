@@ -1,7 +1,7 @@
 # The away-mode redirect: cap the loop, pre-approve the switchboard tools (design)
 
 **Date:** 2026-10-13
-**Status:** implemented 2026-10-13 (`380cdba..c1d6ac7`); the As built section at the end records where the build differs from this design. Written 2026-10-13 from the decisions John took after the probe report; implementation plan `docs/superpowers/plans/2026-10-13-away-mode-redirect-cap.md` (disk-only, gitignored).
+**Status:** the redirect and its cap were replaced on 2026-12-28 (`2026-12-28-away-turn-end-design.md`); the pre-approval of the switchboard tools stands. Implemented 2026-10-13 (`380cdba..c1d6ac7`); the As built section at the end records where the build differs from this design. Written 2026-10-13 from the decisions John took after the probe report; implementation plan `docs/superpowers/plans/2026-10-13-away-mode-redirect-cap.md` (disk-only, gitignored).
 **Backlog:** T-296 (the away-mode redirect in a session without a switchboard allow rule).
 **Evidence:** T-284's live run r5 (`C:\Work\Claude-Scratch\T-284-live\r5-debug.log`, screens in `r5\history.txt`); the T-296 probe of 2026-10-13 on Claude Code 2.1.296 (Windows terminal; three interactive `default`-mode haiku sessions driven through a ConPTY, each loading a throwaway copy of `plugin/` with `--plugin-dir`), with its plugin copy, driver and logs in `C:\Work\Claude-Scratch\T-296-probe\` (`a-debug.log`, `b-debug.log`, `c-debug.log`, `hook.log`); the 2.1.296 mod declarations; and the code paths cited below.
 

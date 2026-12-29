@@ -122,3 +122,18 @@ def test_a_task_typed_for_an_agent_joining_a_conversation_reaches_it(tmp_path):
 def test_with_no_task_it_introduces_itself_and_waits(tmp_path):
 	said = _join_prompt(tmp_path, None)
 	assert "message_and_await_agent, which blocks until a peer speaks" in said and "INITIAL TASK" not in said
+
+
+# -- a session started with nothing to do ----------------------------------------------
+
+def test_a_session_with_no_task_is_not_told_to_ask_for_one(tmp_path):
+	config = Config(host="127.0.0.1", port=9876, timeout_seconds=60, log_path=str(tmp_path / "log.jsonl"), windows_spawn_root=tmp_path)
+	handler = SpawnHandler(config, AsyncMock(), JsonlLogger(config.log_path), Registry())
+	said = [
+		handler._format_fresh_prompt({}, Conversation(id="conv-1", title="X"), join_existing=False),
+		handler._format_resume_session_prompt({}, SimpleNamespace(cwd="C:/Work/X"), "Claude Win", None, 0),
+		handler._format_resume_session_prompt({}, SimpleNamespace(cwd="C:/Work/X"), "Claude Win", Conversation(id="conv-1", title="X"), 0),
+	]
+	for prompt in said:
+		assert "notify_human" in prompt and "end your turn" in prompt
+		assert "what's next" not in prompt and "recommended" not in prompt

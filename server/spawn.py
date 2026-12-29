@@ -223,7 +223,7 @@ class SpawnHandler:
 			if user_prompt:
 				base += f"\n\nINITIAL TASK:\n{user_prompt}"
 			else:
-				base += "\n\nWait for John's first message via ask_human or notify_human."
+				base += "\n\nThere is no task yet. Say with notify_human that you are ready, then end your turn: John's first message wakes you."
 		return base
 
 	def _format_resume_prompt(self, cmd: dict, member, new_conv_id: str, solo: bool) -> str:
@@ -812,16 +812,17 @@ class SpawnHandler:
 		if target is None:
 			base = (
 				f"You are resuming your previous session in {rec.cwd}. "
-				"Tool calls auto-inject your cli_session_id. Come online to John directly: "
-				"use ask_human to report your status and ask what's next, or notify_human for a "
-				"non-blocking status update."
+				"Tool calls auto-inject your cli_session_id. Report your status to John with "
+				"notify_human and end your turn: his message wakes you. Use ask_human only for a "
+				"decision you need."
 			)
 		elif other_alive == 0:
 			base = (
 				f"You are '{sender}', resumed into conversation '{target.id}'. "
 				"Tool calls auto-inject your cli_session_id. You are currently the only alive agent "
-				"there. Parking in message_and_await_agent is allowed, but ask_human remains the "
-				"recommended first move to reach John, or use notify_human for a non-blocking update."
+				"there, so message_and_await_agent would only park. Report your status to John with "
+				"notify_human and end your turn: his message wakes you. Use ask_human only for a "
+				"decision you need."
 			)
 		else:
 			base = (
