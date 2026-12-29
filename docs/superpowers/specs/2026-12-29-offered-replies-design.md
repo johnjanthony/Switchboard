@@ -54,7 +54,7 @@ A message that is no question can carry up to four replies. Each is a button, an
    The line begins `Reply buttons:`. John saw it as `Replies:`; the review changed the word (see The line).
 3. **A tap is his reply to that one agent,** by the path of the notification replies: a receipt, held when the session is not running, shown in the conversation as his words.
 4. **The buttons live on the agent's newest message only,** until he sends anything in that conversation, and never while that agent has a question open.
-5. **The server has the last word on a tap.** The clients' rule decides what is shown; a tap can still arrive late (the phone keeps a reply for a day until it has a network, and the server waits up to 35 s for the session's next poll). So the server does not deliver a tapped offer to an agent that has a blocking question open, and John is told.
+5. **The server has the last word on a tap.** The clients' rule decides what is shown; a tap can still arrive late (the phone keeps a reply for a day until it has a network, and the server waits up to 35 s for the session's next poll). So the server does not deliver a reply that takes an offer to an agent that has a blocking question open, and John is told.
 6. **`notify_human` takes `suggestions`,** for a message sent during a turn.
 7. **The field keeps its name, `suggestions`,** in the message row, the push and both clients, where questions already use it.
 
@@ -92,7 +92,8 @@ A pure function in `plugin/hooks/turn-end.ts` takes the closing text and returns
 - **The `notify_human` tool** takes `suggestions: list[str] | None`. A shape that is not a list of strings is refused with `ask_human`'s error, before anything is sent, because the agent can call again. The same limits apply to what is kept.
 - **`handlers.notify_human`** passes them to `write_conversation_message`, which already writes them to the row and puts them in the push (`push_data` drops them first when the push is too large).
 - **`notify_sent`** in the audit log says how many replies were offered, so that their use can be counted later.
-- **A tapped offer is marked as one** in its `message_commands` entry, by the phone and by Operator (a field of `reply_to`). In `_route` (`server/notification_replies.py`), where a reply to a session is about to go out: when the entry is a tapped offer and the session has a blocking question open, live or parked, nothing is delivered and no row is written. The receipt is a new state, and the phone tells him, with his words, that the agent has asked something since and the reply was not sent. A typed or spoken reply is routed as today.
+- **The server tells a reply that takes an offer by the message it answers.** In `_route` (`server/notification_replies.py`), where a reply to a `notify` message is about to go to a session that has a blocking question open, live or parked, the server reads that message's row. When the reply's words are one of its suggestions (case, spacing and a final full stop aside), nothing is delivered and no row is written. The receipt is a new state, `overtaken`, and the phone tells him, with his words, that the agent has asked something since and the reply was not sent. Any other reply is routed as today.
+- **No client marks a tap.** The same words typed or spoken are the same acceptance, and the app already on his phone is covered before it is updated. The read is one, and only on that rare path.
 - No new route and no new node.
 
 ### The phone
@@ -105,8 +106,8 @@ A pure function in `plugin/hooks/turn-end.ts` takes the closing text and returns
   - that sender has no question open in the conversation, blocking or background (the phone cannot tell the two apart, and hiding an offer costs nothing);
   - the conversation is active.
 - **`MessageBubble`** shows the live replies as a row of chips under the bubble, in the style of the question bar's.
-- **A tap** stores a reply with `enqueueReply`, as a reply typed in the shade does: `reply_to` names the message, type `notify`, the sender, and the session of that name among the conversation's members when there is exactly one. The buttons are gone at once, before any receipt. The entry is marked as a tapped offer.
-- **The notification** already offers a push's suggestions as the choices of its Reply, whatever the type (`MessageNotifier.kt`, `Buttons.reply`; no test holds that yet), and the car's text adds suggested answers only to a question (`PushMessageTest`). Two things are new there. A reply whose words are one of the message's suggestions, on a `notify`, is marked as a tapped offer. And a tap or a typed message in the app takes that conversation's messages out of the notification (through `MessageNotifier`), since a notification that came in while he was looking stays up until he leaves the conversation.
+- **A tap** stores a reply with `enqueueReply`, as a reply typed in the shade does: `reply_to` names the message, type `notify`, the sender, and the session of that name among the conversation's members when there is exactly one. The buttons are gone at once, before any receipt.
+- **The notification** already offers a push's suggestions as the choices of its Reply, whatever the type (`MessageNotifier.kt`, `Buttons.reply`; no test holds that yet), and the car's text adds suggested answers only to a question (`PushMessageTest`). One thing is new there: a tap or a typed message in the app takes that conversation's messages out of the notification (through `MessageNotifier`), since a notification that came in while he was looking stays up until he leaves the conversation.
 - Question messages keep their reply bar and get no chips under the bubble.
 
 ### Operator
@@ -131,8 +132,8 @@ Each step is safe without the next:
 ## Checks
 
 - **Mod:** unit tests of the line (plain, dressed, five labels, a long label, no label, a line that is not last, the line alone, the line under "nothing new", a `Replies:` report that stays text), of `turnEndPlan`, of the last words in a turn with the note and without it, and that the note says what decision 1 asks. `claude plugin test plugin`, `scripts/mod-typecheck.sh`.
-- **Server:** pytest for the route (clean replies, a wrong shape that still sends the message, a second try by id), for the tool (row and push carry them, a wrong shape refused), for the limits, and for the guard: a tapped offer to a session with a live question and with a parked one (not delivered, the question still open, the new receipt), the same words typed (delivered as today), and a tapped offer to a session with only a background question (delivered).
-- **Phone:** unit tests of the rule, of the notice for the new receipt, and of the notification's choices and of what marks a reply as a tapped offer; on the emulator, with a throwaway conversation and a push to the emulator alone: the buttons under the newest message, gone after a tap, after a typed message and after a newer message of the agent; the reply delivered to a scripted session; the shade's choices.
+- **Server:** pytest for the route (clean replies, a wrong shape that still sends the message, a second try by id), for the tool (row and push carry them, a wrong shape refused), for the limits, and for the guard: an offer taken from a session with a live question and with a parked one (not delivered, the question still open, the new receipt), other words to the same message (delivered as today), an offer taken from a session with only a background question (delivered), and a message whose row is gone (delivered as today).
+- **Phone:** unit tests of the rule and of the notice for the new receipt, and a test on the emulator of the notification's choices; on the emulator, with a throwaway conversation and a push to the emulator alone: the buttons under the newest message, gone after a tap, after a typed message and after a newer message of the agent; the reply delivered to a scripted session; the shade's choices.
 - **Operator:** the unit test, and one look with headless Edge.
 - **Rig:** a session that is told and has a step to propose (the row has the replies, the text has no line), one with a plain report (no replies), and a reply that starts the next turn.
 - **Smoke** after the deploy.
@@ -158,5 +159,5 @@ Each step is safe without the next:
 - How the phone knows that a reply of his is on its way (the outbox, the queued entries, or the tap itself).
 - Which member the phone names when two have the same sender, or none: it may leave the session out, and the server then looks for the one running agent of that name. Such a reply cannot be held for a session that is not running: it fails, and he is told.
 - Whether Operator shows the reply's receipt.
-- The name of the mark on a tapped offer, of the new receipt state, and the notice's words.
+- The notice's words for the new receipt.
 - The as-built notes in `docs/mod.md`, `docs/phone.md`, `CLAUDE.md` and the comprehensive spec.
