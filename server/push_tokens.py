@@ -14,11 +14,20 @@ class PushTokens:
 	def __init__(self, clock: Callable[[], float] = time.time) -> None:
 		self._clock = clock
 		self._records: dict[str, dict] | None = None
+		self._is_stale = True
 		self._last_error: tuple[str, float] | None = None
 
 	@property
 	def is_loaded(self) -> bool:
 		return self._records is not None
+
+	@property
+	def is_stale(self) -> bool:
+		"""Whether the node may hold something else by now: it was never read, or the last read failed."""
+		return self._is_stale
+
+	def mark_stale(self) -> None:
+		self._is_stale = True
 
 	def replace(self, node: object) -> None:
 		"""Take the whole node as it is now. A record whose token was dropped is passed over."""
@@ -27,9 +36,11 @@ class PushTokens:
 			device_id: record for device_id, record in sorted(records.items())
 			if isinstance(record, dict) and isinstance(record.get("token"), str) and record["token"]
 		}
+		self._is_stale = False
 
-	def targets(self) -> list[tuple[str, str]]:
-		return [(device_id, record["token"]) for device_id, record in (self._records or {}).items()]
+	def targets(self) -> list[tuple[str, str, bool]]:
+		"""Device id, token, and whether it is a real phone."""
+		return [(device_id, record["token"], not _is_emulator(record)) for device_id, record in (self._records or {}).items()]
 
 	def has_phone(self) -> bool:
 		"""Whether John's phone is among them. An emulator must not count: a test on it would silence his phone."""
@@ -41,7 +52,7 @@ class PushTokens:
 			del self._records[device_id]
 
 	def note_error(self, text: str) -> None:
-		for _, token in self.targets():
+		for _, token, _ in self.targets():
 			text = text.replace(token, "<token>")
 		self._last_error = (text[:_MAX_ERROR_CHARS], self._clock())
 

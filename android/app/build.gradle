@@ -6,9 +6,10 @@ plugins {
 
 // The commit the app is built from, so that the server can say which build a phone runs.
 def git = { String... args ->
-    providers.exec { workingDir = rootDir; commandLine(['git', *args]) }.standardOutput.asText.get().trim()
+    providers.exec { workingDir = rootDir; ignoreExitValue = true; commandLine(['git', *args]) }.standardOutput.asText.get().trim()
 }
-def builtFrom = git('rev-parse', '--short=7', 'HEAD') + (git('status', '--porcelain', '--', '.') ? '-dirty' : '')
+// "unknown" for a source tree that is no git checkout.
+def builtFrom = (git('rev-parse', '--short=7', 'HEAD') ?: 'unknown') + (git('status', '--porcelain', '--', '.') ? '-dirty' : '')
 
 android {
     namespace = 'io.github.johnjanthony.switchboard'

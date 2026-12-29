@@ -21,9 +21,9 @@ def test_nothing_is_known_before_the_first_read():
 def test_an_emulator_is_a_target_but_no_phone():
 	tokens = PushTokens()
 	tokens.replace({"b": EMULATOR})
-	assert tokens.targets() == [("b", "tok-emu")] and not tokens.has_phone()
+	assert tokens.targets() == [("b", "tok-emu", False)] and not tokens.has_phone()
 	tokens.replace({"b": EMULATOR, "a": PHONE})
-	assert tokens.targets() == [("a", "tok-phone"), ("b", "tok-emu")] and tokens.has_phone()
+	assert tokens.targets() == [("a", "tok-phone", True), ("b", "tok-emu", False)] and tokens.has_phone()
 
 
 def test_a_record_without_a_token_is_passed_over():
@@ -36,7 +36,7 @@ def test_a_replaced_token_is_not_forgotten():
 	tokens = PushTokens()
 	tokens.replace({"a": {**PHONE, "token": "new"}})
 	tokens.forget("a", "old")
-	assert tokens.targets() == [("a", "new")]
+	assert tokens.targets() == [("a", "new", True)]
 	tokens.forget("a", "new")
 	tokens.forget("gone", "new")
 	assert tokens.targets() == []
@@ -70,3 +70,14 @@ def test_topics_are_in_use_while_only_an_emulator_is_registered():
 	tokens = PushTokens()
 	tokens.replace({"b": EMULATOR})
 	assert tokens.health()["topics_in_use"] is True
+
+
+def test_a_read_that_failed_makes_them_stale_until_the_next_one():
+	tokens = PushTokens()
+	assert tokens.is_stale
+	tokens.replace({"a": PHONE})
+	assert not tokens.is_stale
+	tokens.mark_stale()
+	assert tokens.is_stale and tokens.is_loaded and tokens.has_phone()
+	tokens.replace({"a": PHONE})
+	assert not tokens.is_stale

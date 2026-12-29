@@ -468,34 +468,54 @@ class FirebaseBackend(
 		FCM into "notification message" mode and lets Android render the tray entry
 		itself, bypassing our service - so we do NOT set AndroidNotification here.
 		They need high priority to avoid doze deferral."""
-		if not self._push_tokens.is_loaded:
-			await self.refresh_push_tokens()
+		if self._push_tokens.is_stale:
+			await self._read_stale_push_tokens()
 		android = messaging.AndroidConfig(priority=priority)
-		targets = self._push_tokens.targets()
-		results = await asyncio.gather(
-			*(asyncio.to_thread(messaging.send, messaging.Message(token=token, data=data, android=android)) for _, token in targets),
-			return_exceptions=True,
-		)
-		failures = []
-		for (device_id, token), result in zip(targets, results):
-			if isinstance(result, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
-				await self._drop_push_token(device_id, token, result)
-			elif isinstance(result, BaseException):
-				failures.append(result)
-		if not self._push_tokens.has_phone():
+		tried_tokens: set[str] = set()
+		reached_devices: set[str] = set()
+		dead, failures = [], []
+		is_phone_reached = False
+		# The phone may register while this is going out, so look again after each round, and judge
+		# by what was sent to, never by what is registered by then.
+		while targets := [t for t in self._push_tokens.targets() if t[0] not in reached_devices and t[1] not in tried_tokens]:
+			results = await asyncio.gather(
+				*(asyncio.to_thread(messaging.send, messaging.Message(token=token, data=data, android=android)) for _, token, _ in targets),
+				return_exceptions=True,
+			)
+			for (device_id, token, is_phone), result in zip(targets, results):
+				tried_tokens.add(token)
+				if isinstance(result, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
+					self._push_tokens.forget(device_id, token)
+					dead.append((device_id, token, result))
+					continue
+				# An error that says nothing of the token counts as reached: it may have arrived.
+				reached_devices.add(device_id)
+				is_phone_reached = is_phone_reached or is_phone
+				if isinstance(result, BaseException):
+					failures.append(result)
+		if not is_phone_reached:
 			try:
 				await asyncio.to_thread(messaging.send, messaging.Message(topic=topic, data=data, android=android))
 			except Exception as exc:
 				failures.append(exc)
+		for device_id, token, error in dead:
+			await self._blank_push_token(device_id, token, error)
 		if failures:
 			self._push_tokens.note_error(str(failures[0]))
 			raise failures[0]
 
-	async def _drop_push_token(self, device_id: str, token: str, error: Exception) -> None:
-		"""Blank a token FCM called dead, unless its record holds another one by
-		now. Blanked, because a transaction cannot delete."""
-		self._push_tokens.forget(device_id, token)
+	async def _read_stale_push_tokens(self) -> None:
+		try:
+			await self.refresh_push_tokens()
+		except Exception as exc:
+			self._push_tokens.note_error(f"push_tokens could not be read: {exc}")
+			# What was known is most likely still right. With nothing known, there is nobody to send to.
+			if not self._push_tokens.is_loaded:
+				raise
 
+	async def _blank_push_token(self, device_id: str, token: str, error: Exception) -> None:
+		"""Take a token FCM called dead out of its record, unless that holds another
+		one by now. Blanked, because a transaction cannot delete."""
 		def blank(current):
 			if current != token:
 				raise _TokenReplaced
@@ -522,6 +542,7 @@ class FirebaseBackend(
 			try:
 				await self.refresh_push_tokens()
 			except Exception as exc:
+				self._push_tokens.mark_stale()
 				if self._logger:
 					await self._logger.surface_error(f"push_tokens_read_error: {exc}")
 

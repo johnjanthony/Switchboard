@@ -31,11 +31,13 @@ class Rig:
 		self.failing: dict[str, Exception] = {}
 		self.transactions: list = []
 		self.stored: dict[str, object] = {}
+		self.while_sending = lambda msg: None
 		monkeypatch.setattr(fb_module.messaging, "send", self._send)
 		self.db.reference.side_effect = self._reference
 
 	def _send(self, msg):
 		self.messages.append(msg)
+		self.while_sending(msg)
 		error = self.failing.get(msg.token or msg.topic)
 		if error is not None:
 			raise error
@@ -45,7 +47,7 @@ class Rig:
 		ref.get.side_effect = lambda: self.stored.get(path)
 
 		def transaction(update):
-			self.transactions.append((path, update))
+			self.transactions.append((path, update, list(self.sent)))
 			self.stored[path] = update(self.stored.get(path))
 		ref.transaction.side_effect = transaction
 		return ref
@@ -172,7 +174,7 @@ async def test_an_event_on_the_node_reads_it_again(rig, monkeypatch):
 	made[0]["callback"](SimpleNamespace(path="/a", data=PHONE))
 	await asyncio.sleep(0)
 	await drain_bg_tasks()
-	assert rig.be._push_tokens.targets() == [("a", "tok-phone")]
+	assert rig.be._push_tokens.targets() == [("a", "tok-phone", True)]
 
 
 @pytest.mark.asyncio
@@ -185,7 +187,7 @@ async def test_a_read_that_fails_is_logged_and_keeps_what_was_known(rig, monkeyp
 	made[0]["callback"](SimpleNamespace(path="/", data=None))
 	await asyncio.sleep(0)
 	await drain_bg_tasks()
-	assert rig.be._push_tokens.targets() == [("a", "tok-phone")]
+	assert rig.be._push_tokens.targets() == [("a", "tok-phone", True)] and rig.be._push_tokens.is_stale
 	assert "database away" in rig.be._logger.surface_error.await_args.args[0]
 
 
@@ -200,3 +202,96 @@ async def test_each_kind_of_push_goes_to_the_phone(rig):
 	assert rig.sent == [TO_PHONE] * 4
 	assert [m.android.priority for m in rig.messages] == ["high", "normal", "high", "high"]
 	assert [m.data["sb_message_type"] for m in rig.messages[1:]] == ["dismiss", "notify", "pr"]
+
+
+# -- a phone that registers while a push is going out ---------------------------------
+
+NEW = {**PHONE, "token": "tok-new"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("before, after, dead, expected", [
+	# The app replaced its token, or was installed anew, and the server heard of it during the send.
+	({"a": PHONE}, {"a": NEW}, True, [TO_PHONE, ("token", "tok-new")]),
+	({"a": PHONE}, {"a": PHONE, "c": NEW}, True, [TO_PHONE, ("token", "tok-new")]),
+	# John's phone registers for the first time while only an emulator was known.
+	({"b": EMULATOR}, {"a": PHONE, "b": EMULATOR}, False, [TO_EMULATOR, TO_PHONE]),
+])
+async def test_a_phone_that_registers_during_a_push_gets_it(rig, before, after, dead, expected):
+	rig.register(**before)
+	if dead:
+		rig.failing["tok-phone"] = messaging.UnregisteredError("gone")
+	rig.while_sending = lambda msg: rig.be._push_tokens.replace(after)
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == expected
+
+
+@pytest.mark.asyncio
+async def test_a_phone_that_got_it_does_not_get_it_again_under_its_new_token(rig):
+	rig.register(a=PHONE)
+	rig.while_sending = lambda msg: rig.be._push_tokens.replace({"a": NEW})
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [TO_PHONE]
+
+
+@pytest.mark.asyncio
+async def test_an_older_read_that_brings_a_dead_token_back_does_not_keep_it_from_the_topic(rig, monkeypatch):
+	rig.register(a=PHONE)
+	rig.failing["tok-phone"] = messaging.UnregisteredError("gone")
+	forget = rig.be._push_tokens.forget
+
+	def forget_then_read_lands(device_id, token):
+		forget(device_id, token)
+		rig.be._push_tokens.replace({"a": PHONE})
+	monkeypatch.setattr(rig.be._push_tokens, "forget", forget_then_read_lands)
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [TO_PHONE, TO_TOPIC]
+
+
+@pytest.mark.asyncio
+async def test_the_message_does_not_wait_for_the_dead_token_to_be_blanked(rig):
+	rig.register(a=PHONE)
+	rig.failing["tok-phone"] = messaging.UnregisteredError("gone")
+	await rig.be._push(DATA, topic="questions")
+	assert rig.transactions[0][2] == [TO_PHONE, TO_TOPIC]
+
+
+@pytest.mark.asyncio
+async def test_a_dead_token_is_dropped_even_when_the_topic_fails(rig):
+	rig.register(a=PHONE)
+	rig.failing.update({"tok-phone": messaging.UnregisteredError("gone"), "questions": RuntimeError("down")})
+	with pytest.raises(RuntimeError, match="down"):
+		await rig.be._push(DATA, topic="questions")
+	assert rig.stored["push_tokens/a/token"] == ""
+
+
+# -- a read that failed ----------------------------------------------------------------
+
+@pytest.mark.asyncio
+async def test_a_first_read_that_fails_is_noted(rig):
+	rig.be._push_tokens = PushTokens()
+	rig.db.reference.side_effect = RuntimeError("database away")
+	with pytest.raises(RuntimeError, match="database away"):
+		await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [] and "database away" in rig.be.push_health()["last_error"]["text"]
+
+
+@pytest.mark.asyncio
+async def test_after_a_read_that_failed_the_next_push_reads_first(rig):
+	rig.register(b=EMULATOR)
+	rig.stored["push_tokens"] = {"a": PHONE}
+	rig.be._push_tokens.mark_stale()
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [TO_PHONE]
+	rig.stored["push_tokens"] = {}
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [TO_PHONE, TO_PHONE]
+
+
+@pytest.mark.asyncio
+async def test_what_was_known_is_used_while_the_database_stays_away(rig):
+	rig.register(a=PHONE)
+	rig.be._push_tokens.mark_stale()
+	rig.db.reference.side_effect = RuntimeError("database away")
+	await rig.be._push(DATA, topic="questions")
+	assert rig.sent == [TO_PHONE]
