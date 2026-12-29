@@ -112,5 +112,6 @@ async def test_delete_session_record_deletes_the_session_ack_and_command_paths(m
 	referenced_paths = [c.args[0] for c in mock_db.reference.call_args_list]
 	assert "sessions/s-1" in referenced_paths
 	assert "session_acks/s-1" in referenced_paths
-	assert "session_commands/s-1", "session_last/s-1" in referenced_paths
+	assert "session_commands/s-1" in referenced_paths
+	assert "session_last/s-1" in referenced_paths
 	assert mock_db.reference.return_value.delete.call_count == 4
