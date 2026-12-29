@@ -293,10 +293,18 @@ def _build_question_withdraw_route(held_questions: HeldQuestions):
 	return withdraw
 
 
+# How many notices are remembered by their ids: more than all sessions send in the minutes one is retried.
+_NOTICE_IDS_KEPT = 500
+
+
 def _build_notify_route(handlers):
-	"""POST /sessions/{sid}/notify {message, cwd?, format?} - a notice from the mod
-	itself, or an agent's closing words in away mode, sent as notify_human sends
-	one; it needs no MCP connection, which may be the very thing it is about."""
+	"""POST /sessions/{sid}/notify {message, cwd?, format?, id?} - a notice from the
+	mod itself, or an agent's closing words in away mode, sent as notify_human sends
+	one; it needs no MCP connection, which may be the very thing it is about. One with
+	the id of an earlier one is that one sent again, its answer late or lost: "ok", and
+	nothing goes out."""
+	taken: dict[tuple[str, str], None] = {}
+
 	async def notify(request: Request):
 		try:
 			body = await request.json()
@@ -307,9 +315,21 @@ def _build_notify_route(handlers):
 		message, cwd, text_format = body.get("message"), body.get("cwd", ""), body.get("format", "plain")
 		if not isinstance(message, str) or not message or not isinstance(cwd, str) or text_format not in ("plain", "markdown"):
 			return JSONResponse({}, status_code=400)
-		return JSONResponse({
-			"reply": await handlers.notify_human(message, "Claude", format=text_format, cli_session_id=request.path_params["sid"], cwd=cwd),
-		})
+		session_id, notice_id = request.path_params["sid"], body.get("id")
+		key = (session_id, notice_id) if isinstance(notice_id, str) else None
+		if key is not None:
+			if key in taken:
+				return JSONResponse({"reply": "ok"})
+			taken[key] = None
+			if len(taken) > _NOTICE_IDS_KEPT:
+				del taken[next(iter(taken))]
+		try:
+			reply = await handlers.notify_human(message, "Claude", format=text_format, cli_session_id=session_id, cwd=cwd)
+		except Exception:
+			if key is not None:
+				taken.pop(key, None)
+			raise
+		return JSONResponse({"reply": reply})
 	return notify
 
 

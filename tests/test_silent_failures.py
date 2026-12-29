@@ -102,6 +102,44 @@ async def test_the_mods_notice_may_be_markdown(sent, status, used):
 	assert [c.kwargs["format"] for c in notify.await_args_list] == ([used] if used else [])
 
 
+@pytest.mark.asyncio
+async def test_a_notice_sent_again_goes_out_once(tmp_path):
+	"""The mod tries again when an answer is late, though the first try may still arrive."""
+	held = asyncio.Event()
+
+	async def slow(message, *_args, **_kwargs):
+		sent.append(message)
+		await held.wait()
+		return "ok"
+
+	sent: list[str] = []
+	route = _build_notify_route(SimpleNamespace(notify_human=slow))
+
+	def post(body, sid="s1"):
+		return route(_request({"message": "Done", "cwd": "", **body}, asyncio.Event(), {"sid": sid}))
+
+	first = asyncio.ensure_future(post({"id": "n1"}))
+	await asyncio.sleep(0)
+	again = await asyncio.wait_for(post({"id": "n1"}), 1)
+	assert json.loads(again.body) == {"reply": "ok"} and sent == ["Done"]
+	held.set()
+	await first
+	for body, sid in (({"id": "n2"}, "s1"), ({"id": "n1"}, "s2"), ({}, "s1"), ({}, "s1")):
+		await post(body, sid)
+	assert len(sent) == 5
+
+
+@pytest.mark.asyncio
+async def test_a_notice_that_broke_the_route_may_be_sent_again():
+	notify = AsyncMock(side_effect=[RuntimeError("no"), "ok"])
+	route = _build_notify_route(SimpleNamespace(notify_human=notify))
+	body = {"message": "Done", "cwd": "", "id": "n1"}
+	with pytest.raises(RuntimeError):
+		await route(_request(body, asyncio.Event(), {"sid": "s1"}))
+	await route(_request(body, asyncio.Event(), {"sid": "s1"}))
+	assert notify.await_count == 2
+
+
 # -- a task for an agent that joins a conversation -----------------------------------
 
 def _join_prompt(tmp_path, prompt) -> str:
