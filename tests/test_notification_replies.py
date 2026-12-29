@@ -603,3 +603,74 @@ async def test_a_receipt_is_tried_for_as_long_as_it_takes(w, monkeypatch):
 	await w.send(("-R1", reply("x")))
 	assert w.backend.receipts["-R1"] == "delivered"
 	assert w.sessions.pop_notices("sid-1") == ["John (from phone): x"]
+
+
+# -- a session that has no conversation ------------------------------------------
+
+@pytest.fixture
+def lone(w):
+	"""A session at the desk that no conversation knows."""
+	w.sessions.record_session_start("sid-9", cwd="C:/Work/Y")
+	return w
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conversation_id", ["", None])
+async def test_a_reply_reaches_a_session_without_a_conversation(lone, conversation_id):
+	await lone.send(("-R1", reply("Yes, push both", type="last", session_id="sid-9", conversation_id=conversation_id)))
+	assert lone.sessions.pop_notices("sid-9") == ["John (from phone): Yes, push both"]
+	assert lone.sessions.pop_notices("sid-1") == []
+	assert lone.backend.receipts == {"-R1": "delivered"} and lone.backend.john_rows() == []
+
+
+@pytest.mark.asyncio
+async def test_a_reply_waits_for_a_session_without_a_conversation_that_is_not_running(lone):
+	lone.end("sid-9", "logout")
+	await lone.send(("-R1", reply("Yes, push both", type="last", session_id="sid-9", conversation_id="")))
+	assert lone.backend.receipts == {"-R1": "held"} and lone.backend.john_rows() == []
+	assert "Yes, push both" in str(await lone.held.take("sid-9"))
+
+
+@pytest.mark.asyncio
+async def test_replies_to_a_session_without_a_conversation_keep_their_order(lone):
+	order = []
+	real = lone.sessions.queue_notice
+
+	def queue(sid, text):
+		order.append((sid, text.removeprefix("John (from phone): ")))
+		return real(sid, text)
+	lone.sessions.queue_notice = queue
+	lone.sessions.record_session_start("sid-8", cwd="C:/Work/Z")
+	lone.silent.add("sid-8")
+	await lone.send(
+		("-R1", reply("one", type="last", session_id="sid-9", conversation_id="")),
+		("-R2", reply("two", type="last", session_id="sid-9", conversation_id="")),
+	)
+	assert order == [("sid-9", "one"), ("sid-9", "two")]
+
+
+@pytest.mark.asyncio
+async def test_a_silent_session_does_not_hold_up_a_reply_to_another(lone):
+	"""Whether it is there takes up to 35 s to tell, and the two share no conversation."""
+	import server.notification_replies as module
+	module.LIFE_WAIT_SECONDS = 0.5
+	lone.sessions.record_session_start("sid-8", cwd="C:/Work/Z")
+	lone.silent.add("sid-8")
+	done = []
+	real = lone.backend.write_reply_result
+
+	async def note(command_id, state):
+		done.append((command_id, state))
+		await real(command_id, state)
+	lone.backend.write_reply_result = note
+	await lone.send(
+		("-R1", reply("one", type="last", session_id="sid-8", conversation_id="")),
+		("-R2", reply("two", type="last", session_id="sid-9", conversation_id="")),
+	)
+	assert done == [("-R2", "delivered"), ("-R1", "held")]
+
+
+@pytest.mark.asyncio
+async def test_a_reply_that_names_neither_conversation_nor_session_fails(lone):
+	await lone.send(("-R1", reply("x", type="last", session_id=None, conversation_id="")))
+	assert lone.backend.receipts == {"-R1": "failed"}

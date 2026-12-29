@@ -332,7 +332,9 @@ async def dispatch_message_commands(registry, backend, logger, supervisor, sessi
 	async def _handle(cmd: dict, command_id: str | None = None, ack=None):
 		try:
 			if cmd.get("via") == "notification":
-				async with reply_locks.setdefault(str(cmd.get("conversation_id")), asyncio.Lock()):
+				to = cmd.get("reply_to")
+				in_order = cmd.get("conversation_id") or (to.get("session_id") if isinstance(to, dict) else None)
+				async with reply_locks.setdefault(str(in_order), asyncio.Lock()):
 					await handle_notification_reply(
 						cmd, command_id, registry=registry, backend=backend, session_registry=session_registry,
 						approvals=approvals, held=held, logger=logger,

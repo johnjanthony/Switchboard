@@ -1,4 +1,5 @@
-"""John's replies to notifications, spoken in the car or typed in the shade.
+"""John's replies to one agent: to a notification, spoken in the car or typed in
+the shade, or to what a session last said, on the board.
 
 Unlike a message typed in the app, which goes to every agent in the
 conversation, a reply goes to the one agent whose message it answers. Only the
@@ -74,9 +75,10 @@ async def deliver_notification_reply(
 
 async def _route(cmd, command_id, *, registry, backend, session_registry, approvals, held, logger) -> str:
 	from server.gateway.dispatch import resolve_open_question
-	conversation_id, to = cmd.get("conversation_id"), cmd.get("reply_to")
+	# A session at the desk may have no conversation. Its id alone names it.
+	conversation_id, to = cmd.get("conversation_id") or None, cmd.get("reply_to")
 	text = cmd["text"].strip() if isinstance(cmd.get("text"), str) else ""
-	if not isinstance(conversation_id, str) or not conversation_id or not isinstance(to, dict) or not text:
+	if not isinstance(to, dict) or not text or not isinstance(conversation_id or to.get("session_id"), str):
 		await logger.surface_error(f"notification_reply_invalid: id={command_id}")
 		return FAILED
 	request_id, session_id, sender = to.get("request_id"), to.get("session_id"), to.get("sender")
@@ -230,10 +232,12 @@ def _noted(cmd: dict, text: str, *, late: bool = True) -> str:
 	return f"[{note}] {text}" if note else text
 
 
-async def _write_row(registry, backend, logger, conversation_id: str, command_id: str, text: str) -> None:
+async def _write_row(registry, backend, logger, conversation_id: str | None, command_id: str, text: str) -> None:
 	"""Show the words in the conversation, an ended one included. They stay out
 	of conv.messages, which is handed to every agent. The reply is already
 	delivered, so a failure here is only logged."""
+	if conversation_id is None:
+		return
 	try:
 		# A write to a conversation the sweep has deleted would leave a stray one.
 		conv = registry.conversations.get(conversation_id)
