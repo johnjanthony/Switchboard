@@ -594,7 +594,7 @@ def test_held_sessions_of_a_bad_shape_are_refused(bad):
 
 
 def test_a_held_session_may_end_its_turn_in_away_mode():
-	"""The mod reads pending_ask at a turn's end: true, and it submits no redirect."""
+	"""The mod reads pending_ask at a turn's end: true, and the agent gets no note."""
 	from server.main import _build_inbox_route
 	from server.registry import Registry
 	from server.session_registry import SessionRegistry
@@ -604,8 +604,9 @@ def test_a_held_session_may_end_its_turn_in_away_mode():
 	app = Starlette()
 	app.add_route("/sessions/{sid}/inbox", _build_inbox_route(registry, sessions, pr_inbox=inbox), methods=["GET"])
 	client = TestClient(app)
-	assert client.get("/sessions/s1/inbox").json()["pending_ask"] is True
-	assert client.get("/sessions/s2/inbox").json()["pending_ask"] is False
+	# round_waits: no question of the agent's is open, so what it says to him still goes out.
+	assert [client.get("/sessions/s1/inbox").json()[key] for key in ("pending_ask", "round_waits")] == [True, True]
+	assert [client.get("/sessions/s2/inbox").json()[key] for key in ("pending_ask", "round_waits")] == [False, False]
 
 
 AUTO = {"v": 1, "read_at": "t1", "pane_open": True, "reviews": None, "triage": None, "team": None, "errors": {"settings": None, "cerebro": None}}

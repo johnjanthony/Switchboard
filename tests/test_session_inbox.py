@@ -42,7 +42,7 @@ def test_inbox_pops_notices_once():
 	with TestClient(_app(Registry(), sessions)) as client:
 		first = client.get("/sessions/s1/inbox").json()
 		second = client.get("/sessions/s1/inbox").json()
-	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False, "control": None}
+	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False, "round_waits": False, "control": None}
 	assert second["notices"] == []
 
 
@@ -66,7 +66,7 @@ def test_inbox_for_an_unknown_session_has_nothing_but_still_reads_away():
 	registry.global_away_mode = True
 	with TestClient(_app(registry, _sessions())) as client:
 		body = client.get("/sessions/nope/inbox").json()
-	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False, "control": None}
+	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False, "round_waits": False, "control": None}
 
 
 @pytest.mark.asyncio
@@ -79,6 +79,7 @@ async def test_inbox_reports_a_live_blocking_ask():
 	scope = {"type": "http", "method": "GET", "headers": [], "query_string": b"", "path_params": {"sid": "sess-live"}}
 	body = json.loads((await route(Request(scope))).body)
 	assert body["pending_ask"] is True
+	assert body["round_waits"] is False
 
 
 def test_stop_is_queued_and_reported_once():

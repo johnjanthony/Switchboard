@@ -122,7 +122,8 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 	session's open question (_has_pending_ask) and its unconfirmed model or
 	effort pick fresh. pending_ask is true as well for a session whose respond
 	round waits on a press of John's (PrInbox.holds): the round is its question,
-	and one through ask_human would only hold that press up.
+	and one through ask_human would only hold that press up. round_waits tells
+	that case from an open question.
 	An unknown session gets no notices, stop or pick, with away still read."""
 	async def inbox(request: Request):
 		session_id = request.path_params["sid"]
@@ -131,15 +132,15 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 		notices = await held.take(session_id) if held is not None else []
 		notices += session_registry.pop_notices(session_id)
 		stop = session_registry.take_stop(session_id)
-		pending_ask = _has_pending_ask(registry, session_id)
-		if pr_inbox is not None and pr_inbox.holds(session_id):
-			pending_ask = True
+		asks = _has_pending_ask(registry, session_id)
+		round_waits = not asks and pr_inbox is not None and pr_inbox.holds(session_id)
 		return JSONResponse({
 			"notices": notices,
 			"stop": stop,
 			"control": session_registry.pending_control(session_id),
 			"away": bool(registry.global_away_mode),
-			"pending_ask": pending_ask,
+			"pending_ask": asks or round_waits,
+			"round_waits": round_waits,
 		})
 	return inbox
 
