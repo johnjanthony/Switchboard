@@ -43,6 +43,7 @@ server/
   canonicalization.py  Canonical-cwd normalization (display-only; cwd is a display tag)
   logging_jsonl.py     JSONL audit log
   console_logs.py      NSSM console logs: DropPolledAccessLines (successful inbox, /stats and /widget-status polls stay out of the access log) and prune_rotated_logs, run by the hourly conversation sweep
+  push_tokens.py       PushTokens: the devices that registered for pushes (RTDB push_tokens/<installation id>), who is a real phone, and what /healthz says of them; no token leaves it but to be sent to
   push_text.py         Pure: the data of a message's push (up to 1,000 characters, sender, session, conversation title), kept under FCM's size limit
   notification_replies.py  John's replies to notifications: which one agent each goes to, and its receipt in RTDB reply_results/<id>
   held_questions.py    HeldQuestions: the AskUserQuestion bridge's questions, each an ask_human task the server owns, so one outlives a dropped request and a restart (POST /sessions/{sid}/questions)
@@ -118,6 +119,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     SlashCommandPolicy.kt    Pure slash-command rules (matching, the picked command, whose commands to offer)
     ConversationPolicy.kt    Pure conversation derivations (context rings, admin row, unread zeroing, picker targets)
     fcm/PushMessage.kt       Pure: a push as a message, and what its notification says (aloud in the car, as text on the phone)
+    fcm/PushRegistration.kt  Writes this phone's token, its build and whether notifications are allowed to push_tokens/, in the background: when the app is opened, after a sign-in, and when Google changes the token
     fcm/MessageNotifier.kt   Conversation messages as messaging notifications, one per agent and conversation, which Android Auto reads aloud and takes replies to
     fcm/Waiting.kt           Pure: which messages share a notification, what is left after hearing or clearing, what the car reads
     fcm/WaitingMessages.kt   The messages he has neither heard nor cleared, on disk; every notification is built from it
@@ -256,7 +258,7 @@ Every push that carries a conversation becomes a messaging notification on the p
 - **Every reply leaves a receipt,** `reply_results/<command id>`: `delivered`, `held`, `answered` (John had already answered that approval), `unclear` (an "okay" to an open approval, which stays open: Android Auto puts an Okay button of its own under what it reads out, so from a notification that word allows nothing), `ended` (it was over some other way) or `failed`. The phone keeps the words on disk until it has read one, writing the same key again if the entry is nowhere, and tells John, repeating his words, of anything but `delivered`, after 10 minutes without a receipt (up to about 17 while the phone dozes, the slack Android gives an alarm), and when it gives up after a day. It leaves the receipt in place: the Firebase SDK can send an entry again after the server has handled it, and the receipt is what stops a second delivery. The sweep deletes receipts after 48 h.
 - **These entries stay valid for 24 h,** every other command for 10 minutes. Replies of one conversation are handled one at a time, in the order they were sent.
 - **Newer Android keeps a notification that was replied to** and ignores the app's cancel until it is posted again (seen on the emulator's Android 17; `MessageNotifier.clear` handles it). In the car that is left alone, so that a second thought can be said to the same message.
-- **Testing without buzzing John's phone:** real pushes go to FCM topics, which his phone is on too. Send `push_data(...)` to the emulator's own token instead (`shared_prefs/com.google.android.gms.appid.xml`, readable with `run-as`). A swipe on the emulator clears the unread mark of a real conversation too, so swipe only a test one. Do Not Disturb on the phone hides every notification from the car ("You're all caught up"); John's comes on at 22:00. An emulator started from a snapshot can sit on a dead push connection; airplane mode on and off wakes it.
+- **Testing without buzzing John's phone:** real pushes go to every registered device, his phone included, and to the FCM topics while no real phone is registered. Give a `FirebaseBackend` a `PushTokens` that holds only the emulator's record from `push_tokens/`, with `is_emulator` set to false so that the topics stay out of it, and call its `_push` or the method under test. A swipe on the emulator clears the unread mark of a real conversation too, so swipe only a test one. Do Not Disturb on the phone hides every notification from the car ("You're all caught up"); John's comes on at 22:00. An emulator started from a snapshot can sit on a dead push connection; airplane mode on and off wakes it.
 
 ### Listening to documents
 
@@ -373,7 +375,7 @@ nssm status switchboard
 
 Logs: `logs\switchboard.jsonl` (JSONL audit), `logs\nssm-stdout.log` / `nssm-stderr.log` (uvicorn console). NSSM rotates the console logs at 5 MB and on every start; the hourly sweep, which also runs at service start, deletes rotated ones older than `SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS` (default 30, 0 disables). NSSM sets `AppDirectory` to the repo root so `config.py`'s `.env` fallback resolves correctly.
 
-**Diagnostic:** `curl -s http://localhost:9876/healthz | python -m json.tool` reports listener supervision state, dispatch-loop crash counts, pending-question state, what the process is running (`service`: start time, source fingerprint, git HEAD), and which live sessions run an older mod than the repo (`mod`: `repo_fingerprint`, `stale_sessions`). `smoke.py --preflight-only` is the read-only way to ask "is the deployed service current?".
+**Diagnostic:** `curl -s http://localhost:9876/healthz | python -m json.tool` reports listener supervision state, dispatch-loop crash counts, pending-question state, what the process is running (`service`: start time, source fingerprint, git HEAD), and which live sessions run an older mod than the repo (`mod`: `repo_fingerprint`, `stale_sessions`), and who gets pushes (`push`: phones and emulators registered, each one's app build and whether notifications are allowed, whether the public topics are in use, the last send error). `smoke.py --preflight-only` is the read-only way to ask "is the deployed service current?".
 
 ## Away Mode Protocol
 

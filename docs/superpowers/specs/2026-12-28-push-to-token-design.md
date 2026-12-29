@@ -60,3 +60,11 @@ The app writes the record each time it is opened, when he signs in or answers th
 ## Left to the builder
 
 How the device id is made, how the commit reaches the build, and how the record is kept in step on the server.
+
+## As built (2026-12-28)
+
+- **The device id is the Firebase installation id.** It is made once per installation and never restored from a backup, so two phones cannot write over each other.
+- **The version name carries the commit** (`1.0-ea52193`), so Android's own app page shows it too.
+- **The record is written each time the app comes to the front,** not only at the process start, which a push can cause as well.
+- **Checked on the emulator, sending to its token only:** all four kinds of push arrived once each, and the dismissal cleared the question. Opened offline without a record, the app registered about 5 s after the connection was back. A token deleted on purpose was reported as unregistered, blanked in a scratch record, and the same message went to the topic; a record that had been given another token meanwhile was left alone.
+- **What is left:** remove the topics, and count "no phone registered" as unhealthy, about a week after John's phone has the new build.
