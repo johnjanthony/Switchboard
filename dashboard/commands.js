@@ -1,3 +1,5 @@
+import { sessionLabel } from './derive.js';
+
 // Pure command builders. Each returns { path, value } describing one RTDB write.
 // No I/O: the caller (the store) feeds the result to fb.pushValue / fb.setValue.
 // Field names and command shapes are pinned to the verified Appendix contract.
@@ -94,6 +96,18 @@ export function messageCmd(convId, text, nowIsoFn) {
 	return {
 		path: 'message_commands',
 		value: { conversation_id: convId, text, issued_at: nowIsoFn() },
+	};
+}
+
+// A reply to what one session last said. It goes to that session alone, by the way of the
+// phone's replies to notifications (server/notification_replies.py), and leaves a receipt.
+export function sessionReplyCmd(sessionId, record, text, nowIsoFn) {
+	return {
+		path: 'message_commands',
+		value: {
+			conversation_id: record.conversation_id || '', text, issued_at: nowIsoFn(), via: 'notification',
+			reply_to: { message_id: `last-${sessionId}`, type: 'last', session_id: sessionId, sender: record.sender || sessionLabel(record) },
+		},
 	};
 }
 

@@ -764,6 +764,14 @@ body.resizing-col { cursor: col-resize; user-select: none; }
 .session-handoff.asked { background: #1e4a7a; }
 .session-stop.asked { background: #6a2525; }
 .session-stopping { font-style: italic; white-space: nowrap; }
+.session-last { list-style: none; padding: 0 10px 5px 34px; font-size: 0.85em; }
+.session-last-line { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; opacity: 0.75; font: inherit; text-align: left; cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.session-last-line:hover, .session-last.open .session-last-line { opacity: 1; }
+.session-last-text { max-height: 320px; overflow: auto; margin: 6px 0; padding: 6px 10px; border-radius: 6px; background: var(--panel-hi); overflow-wrap: anywhere; }
+.session-last-text.failed { white-space: pre-wrap; border-left: 3px solid #a33; }
+.session-last-reply { display: flex; gap: 6px; }
+.session-last-reply textarea { flex: 1; min-width: 0; resize: vertical; font: inherit; }
+.session-last-note { margin-top: 4px; font-size: 0.9em; opacity: 0.75; }
 .session-chip { font-size: 0.7em; padding: 1px 6px; border-radius: 8px; white-space: nowrap; }
 .chip-active { background: #2d5a2d; }
 .chip-idle { background: #444; }

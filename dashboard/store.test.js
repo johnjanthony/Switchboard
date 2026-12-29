@@ -4,7 +4,7 @@ import { createStore } from './store.js';
 import * as paths from './schema.js';
 import { pendingCountFor } from './derive.js';
 import {
-	answerCmd, resumeCmd, combineCmd, forceEndCmd, conveneCmd, ackSessionCmd, stopCmd, handOffCmd,
+	answerCmd, resumeCmd, combineCmd, forceEndCmd, conveneCmd, ackSessionCmd, stopCmd, handOffCmd, sessionReplyCmd,
 	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd, messageCmd,
 } from './commands.js';
 
@@ -63,6 +63,8 @@ test('initialState shape is exactly the contract', () => {
 		conversations: {},
 		sessions: {},
 		sessionAcks: {},
+		lastWords: null,
+		sessionReply: null,
 		adminNotifications: {},
 		messageCommands: {},
 		seenSends: {},
@@ -73,7 +75,7 @@ test('initialState shape is exactly the contract', () => {
 		health: { reachable: false, healthy: false, totalAnswered: null },
 		ui: {
 			leftCollapsed: false, leftWidth: 322, awayOffDialogOpen: false,
-			sessionsCollapsed: false, selectedSessionIds: [],
+			sessionsCollapsed: false, selectedSessionIds: [], openSessionId: null,
 			leftActiveTab: 'conversations', showEndedSessions: false,
 		},
 		paneErrors: {},
@@ -782,4 +784,79 @@ test('retryMessage pushes the fresh command without waiting for the delete to be
 	await Promise.resolve();
 	assert.deepEqual(fb.calls.set, [{ path: 'message_commands/k1', value: null }]);
 	assert.deepEqual(fb.calls.pushed, [messageCmd('c1', 'hi', fb.nowIso)]);
+});
+
+// -- what a session last said ----------------------------------------------------
+
+function listenFb() {
+	const fb = makeFakeFb();
+	const live = new Map();
+	fb.onValue = (path, cb) => { live.set(path, cb); return () => live.delete(path); };
+	fb.pushValue = (path, value) => { fb.calls.pushed.push({ path, value }); return Object.assign(Promise.resolve(), { key: '-R1' }); };
+	return { fb, live };
+}
+
+test('the text of one session at a time is loaded, while it is open', () => {
+	const { fb, live } = listenFb();
+	const { store } = makeStore({ fb });
+	store.openSessionWords('s1');
+	live.get('session_last/s1')({ text: 'Shall I push?', failed: false });
+	assert.equal(store.getState().ui.openSessionId, 's1');
+	assert.equal(store.getState().lastWords.text, 'Shall I push?');
+	store.openSessionWords('s2');
+	assert.equal(live.has('session_last/s1'), false);
+	assert.equal(store.getState().lastWords, null);
+	store.openSessionWords('s2');
+	assert.equal(store.getState().ui.openSessionId, null);
+	assert.equal(live.size, 0);
+});
+
+test('a reply goes to the session, and its receipt says what became of it', () => {
+	const { fb, live } = listenFb();
+	const { store } = makeStore({ fb });
+	store.setSessions({ s1: { sender: 'A', conversation_id: 'c1' } });
+	store.openSessionWords('s1');
+	live.get('session_last/s1')({ text: 'Shall I push?', said_at: 'T1' });
+	store.replyToSession('s1', 'Yes');
+	assert.deepEqual(fb.calls.pushed, [sessionReplyCmd('s1', { sender: 'A', conversation_id: 'c1' }, 'Yes', fb.nowIso)]);
+	assert.deepEqual(store.getState().sessionReply, { text: 'Yes', state: 'sent' });
+	live.get('reply_results/-R1')(null);
+	assert.equal(store.getState().sessionReply.state, 'sent');
+	live.get('reply_results/-R1')({ state: 'held' });
+	assert.equal(store.getState().sessionReply.state, 'held');
+	assert.equal(live.has('reply_results/-R1'), false);
+	// The next words are an answer to it, so its trace goes with the old ones.
+	live.get('session_last/s1')({ text: 'Pushed.', said_at: 'T2' });
+	assert.equal(store.getState().sessionReply, null);
+});
+
+test('a receipt that comes at once is taken, and its listener let go', () => {
+	const { fb, live } = listenFb();
+	const real = fb.onValue;
+	const gone = [];
+	fb.onValue = (path, cb) => {
+		const off = real(path, cb);
+		if (path.startsWith('reply_results/')) cb({ state: 'delivered' });
+		return () => { gone.push(path); off(); };
+	};
+	const { store } = makeStore({ fb });
+	store.setSessions({ s1: {} });
+	store.openSessionWords('s1');
+	store.replyToSession('s1', 'Yes');
+	assert.equal(store.getState().sessionReply.state, 'delivered');
+	assert.deepEqual(gone, ['reply_results/-R1']);
+	assert.equal(live.has('reply_results/-R1'), false);
+});
+
+test('a reply the database refuses is an error in the pane', async () => {
+	const { fb, live } = listenFb();
+	fb.pushValue = () => Object.assign(Promise.reject(new Error('denied')), { key: '-R1' });
+	const { store } = makeStore({ fb });
+	store.setSessions({ s1: {} });
+	store.openSessionWords('s1');
+	store.replyToSession('s1', 'Yes');
+	await new Promise((r) => setTimeout(r, 0));
+	assert.equal(store.getState().sessionReply, null);
+	assert.equal(live.has('reply_results/-R1'), false);
+	assert.match(JSON.stringify(store.getState()), /denied/);
 });

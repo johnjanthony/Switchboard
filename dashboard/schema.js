@@ -55,6 +55,16 @@ export function sessions() {
 	return 'sessions';
 }
 
+// What one session last said. Its own node, loaded only while it is open.
+export function sessionLast(id) {
+	return `session_last/${id}`;
+}
+
+// What became of a reply of John's, under its command's key.
+export function replyResult(key) {
+	return `reply_results/${key}`;
+}
+
 export function sessionAcks() {
 	return 'session_acks';
 }

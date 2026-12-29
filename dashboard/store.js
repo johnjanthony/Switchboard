@@ -12,6 +12,7 @@ import {
 	answerCmd, resumeCmd, combineCmd, forceEndCmd,
 	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd,
 	conveneCmd, ackSessionCmd, stopCmd, handOffCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
+	sessionReplyCmd,
 } from './commands.js';
 import { updateSeenSends, pruneDeliveredSends, commandIdsIn, ringsFromSessions, quotaFromNode } from './derive.js';
 
@@ -235,6 +236,65 @@ export function createStore(deps) {
 	function stopSession(sessionId) {
 		const c = stopCmd(sessionId, fb.nowIso);
 		return guardedWrite('global', () => fb.pushValue(c.path, c.value));
+	}
+
+	// What the open session last said, and what became of John's reply to it.
+	let lastWordsUnsub = null;
+	let receiptUnsub = null;
+
+	function letGoOfReceipt() {
+		const unsub = receiptUnsub;
+		receiptUnsub = null;
+		if (unsub) unsub();
+	}
+
+	// Opens a session's words, or closes them when they are open.
+	function openSessionWords(sessionId) {
+		if (lastWordsUnsub) lastWordsUnsub();
+		lastWordsUnsub = null;
+		letGoOfReceipt();
+		state.lastWords = null;
+		state.sessionReply = null;
+		state.ui.openSessionId = state.ui.openSessionId === sessionId ? null : sessionId;
+		if (state.ui.openSessionId !== null) {
+			lastWordsUnsub = fb.onValue(paths.sessionLast(sessionId), (val) => {
+				// New words answer the reply, or follow it.
+				if (state.lastWords && val && val.said_at !== state.lastWords.said_at) {
+					state.sessionReply = null;
+					letGoOfReceipt();
+				}
+				state.lastWords = val;
+				notify();
+			}, (err) => setPaneError('global', String(err && err.message ? err.message : err)));
+		}
+		notify();
+	}
+
+	// Not awaited: with no connection the write settles only when there is one again.
+	function replyToSession(sessionId, text) {
+		const c = sessionReplyCmd(sessionId, state.sessions[sessionId] || {}, text, fb.nowIso);
+		letGoOfReceipt();
+		const reply = { text, state: 'sent' };
+		state.sessionReply = reply;
+		const isCurrent = () => state.sessionReply !== null && state.sessionReply.text === text && state.sessionReply.state === 'sent';
+		const pushed = fb.pushValue(c.path, c.value);
+		Promise.resolve(pushed).catch((err) => {
+			if (isCurrent()) state.sessionReply = null;
+			letGoOfReceipt();
+			setPaneError('global', String(err && err.message ? err.message : err));
+		});
+		let isKnown = false;
+		const unsub = fb.onValue(paths.replyResult(pushed.key), (val) => {
+			if (!val || !val.state || isKnown) return;
+			isKnown = true;
+			if (isCurrent()) state.sessionReply = { text, state: val.state };
+			letGoOfReceipt();
+			notify();
+		});
+		// The receipt may have been there already, before there was anything to let go of.
+		if (isKnown) unsub();
+		else receiptUnsub = unsub;
+		notify();
 	}
 
 	function handOffSession(sessionId) {
@@ -595,6 +655,8 @@ export function createStore(deps) {
 		clearSessionSelection,
 		ackSession,
 		stopSession,
+		openSessionWords,
+		replyToSession,
 		handOffSession,
 		conveneSelected,
 		spawnFresh,
@@ -664,6 +726,8 @@ function initialState(storage) {
 		conversations: {},
 		sessions: {},
 		sessionAcks: {},
+		lastWords: null,
+		sessionReply: null,
 		adminNotifications: {},
 		messageCommands: {},
 		seenSends: {},
@@ -678,6 +742,7 @@ function initialState(storage) {
 			awayOffDialogOpen: false,
 			sessionsCollapsed: storage.getItem('sb.sessionsCollapsed') === 'true',
 			selectedSessionIds: [],
+			openSessionId: null,
 			leftActiveTab: storage.getItem('sb.leftActiveTab') || 'conversations',
 			showEndedSessions: storage.getItem('sb.showEndedSessions') === 'true',
 		},

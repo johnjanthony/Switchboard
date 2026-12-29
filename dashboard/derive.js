@@ -582,3 +582,13 @@ export function restoreDraft(current, text) {
 	const draft = current == null ? '' : String(current);
 	return draft.trim() === '' ? text : `${draft}\n${text}`;
 }
+
+// What became of the reply John sent to a session from its row.
+export function sessionReplyNote(reply) {
+	if (!reply) return '';
+	const said = `You said: ${reply.text}`;
+	if (reply.state === 'sent') return `Sending. ${said}`;
+	if (reply.state === 'delivered') return `Delivered. ${said}`;
+	if (reply.state === 'held') return `It is not running, and gets this when it is resumed. ${said}`;
+	return `This was not delivered. ${said}`;
+}

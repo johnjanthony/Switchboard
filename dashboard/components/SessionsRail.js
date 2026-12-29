@@ -15,7 +15,9 @@ import {
 	canStop,
 	canHandOff,
 	isHandingOff,
+	sessionReplyNote,
 } from "../derive.js";
+import { renderMarkdown } from "../markdown.js";
 
 // How long "Really stop?" or "Really hand off?" stands before the button is a plain one again.
 const CONFIRM_MS = 4000;
@@ -37,6 +39,7 @@ export function SessionsRail({ store, collapsed }) {
 	const [conveneTitle, setConveneTitle] = useState("");
 	// The button clicked once, as "stop <id>" or "handoff <id>", waiting for the confirming click.
 	const [asked, setAsked] = useState(null);
+	const [draft, setDraft] = useState("");
 
 	const activeConversations = Object.entries(state.conversations)
 		.filter(([, c]) => isActive(c && c.meta))
@@ -86,6 +89,36 @@ export function SessionsRail({ store, collapsed }) {
 		`;
 	}
 
+	const sendReply = (id) => {
+		if (!draft.trim()) return;
+		store.replyToSession(id, draft.trim());
+		setDraft("");
+	};
+
+	// The end of what the session last said, with all of it and a reply box once it is clicked.
+	const renderLastWords = (id, record) => {
+		const isOpen = state.ui.openSessionId === id;
+		const words = isOpen ? state.lastWords : null;
+		return html`
+			<li class=${"session-last" + (isOpen ? " open" : "")} key=${`last ${id}`}>
+				<button class="session-last-line" title="Read it all and reply" onClick=${() => { setDraft(""); store.ackSession(id); store.openSessionWords(id); }}>${record.last_line}</button>
+				${words ? html`
+					${words.cut ? html`<div class="session-last-note">(the start is cut)</div>` : null}
+					${words.failed
+						? html`<div class="session-last-text failed">${words.text}</div>`
+						: html`<div class="session-last-text" dangerouslySetInnerHTML=${{ __html: renderMarkdown(words.text || "") }}></div>`}
+					<form class="session-last-reply" onSubmit=${(e) => { e.preventDefault(); sendReply(id); }}>
+						<textarea rows="2" placeholder="Reply to this session" value=${draft}
+							onInput=${(e) => setDraft(e.target.value)}
+							onKeyDown=${(e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); sendReply(id); } }}></textarea>
+						<button type="submit" disabled=${!draft.trim()}>Send</button>
+					</form>
+					${state.sessionReply ? html`<div class="session-last-note">${sessionReplyNote(state.sessionReply)}</div>` : null}
+				` : null}
+			</li>
+		`;
+	};
+
 	const renderSessionRow = ({ id, record }) => {
 		const chip = sessionChip(record);
 		const age = formatAge(sessionAgeSeconds(record, Date.now()));
@@ -132,6 +165,7 @@ export function SessionsRail({ store, collapsed }) {
 					${record.conversation_id ? html`<span class="session-linked">⇢</span>` : null}
 				</span>
 			</li>
+			${record.last_line ? renderLastWords(id, record) : null}
 		`;
 	};
 

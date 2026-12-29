@@ -1,6 +1,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { memberState, isActive, isThinking, agentStatusLabel, pendingQuestionText, pendingCountFor, globalPendingCount, oldestPendingAgeSeconds, predecessorTitle, ringForMember, ringSeverity, modelOptionsFor, effortOptionsFor } from './derive.js';
+import { memberState, isActive, isThinking, agentStatusLabel, pendingQuestionText, pendingCountFor, globalPendingCount, oldestPendingAgeSeconds, predecessorTitle, ringForMember, ringSeverity, modelOptionsFor, effortOptionsFor,
+	sessionReplyNote,
+} from './derive.js';
 import * as derive from './derive.js';
 
 test('memberState: alive member is alive', () => {
@@ -631,4 +633,13 @@ test('sessionModChip is null for a current or unknown mod, and for an ended sess
 	assert.equal(derive.sessionModChip({ mod_stale: null }), null);
 	assert.equal(derive.sessionModChip({}), null);
 	assert.equal(derive.sessionModChip(null), null);
+});
+
+test('sessionReplyNote says what became of a reply', () => {
+	assert.equal(sessionReplyNote(null), '');
+	const note = (state) => sessionReplyNote({ state, text: 'Yes' });
+	assert.equal(note('sent'), 'Sending. You said: Yes');
+	assert.equal(note('delivered'), 'Delivered. You said: Yes');
+	assert.match(note('held'), /^It is not running, and gets this when it is resumed\./);
+	assert.match(note('failed'), /^This was not delivered\./);
 });
