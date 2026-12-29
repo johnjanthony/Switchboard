@@ -1,35 +1,35 @@
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { AWAY_NOTE, carriesHisAnswer, failureText, isNothingNew, isOwnSubmit, turnEndPlan } from '../turn-end'
-import { inboxPolls, postsTo, startSession, world } from './harness'
+import { askedJohn, AWAY_NOTE, carriesHisAnswer, failureText, isHandedBack, isNothingNew, isOwnSubmit, turnEndPlan } from '../turn-end'
+import { inboxPolls, postsTo, startSession, turnText, world } from './harness'
 
 const R = AWAY_NOTE
 
 describe('turnEndPlan (an away-mode turn end with no live question)', () => {
-	const AT = { held: [], isAgentWorking: false, isTold: false, said: 'The build is done.', isPolling: true, canAsk: true }
+	const AT = { held: [], isAgentWorking: false, isTold: false, hasHisWords: false, said: 'The build is done.', isPolling: true }
 
-	test('an agent not told yet gets the note', () => {
-		expect(turnEndPlan(AT)).toEqual({ submit: R })
+	test('an agent not told yet is owed the note', () => {
+		expect(turnEndPlan(AT)).toEqual({ owe: true })
 	})
 
-	test('told, its closing words go to John, tools or no tools', () => {
+	test('told, its closing words go to John', () => {
 		expect(turnEndPlan({ ...AT, isTold: true })).toEqual({ tell: 'The build is done.' })
-		expect(turnEndPlan({ ...AT, isTold: true, canAsk: false })).toEqual({ tell: 'The build is done.' })
 	})
 
 	test('told and with nothing new, silence', () => {
 		expect(turnEndPlan({ ...AT, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
 	})
 
-	test('while a subagent works, silence, unless the agent was told that its words go to him', () => {
+	test('while a subagent works, silence, unless the agent was told, or words of his reached it', () => {
 		expect(turnEndPlan({ ...AT, isAgentWorking: true })).toEqual({ quiet: true })
 		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true })).toEqual({ tell: 'The build is done.' })
 		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
+		expect(turnEndPlan({ ...AT, isAgentWorking: true, hasHisWords: true })).toEqual({ owe: true })
 	})
 
 	test('messages of his go first, with the note, whatever else holds', () => {
-		for (const over of [{}, { isAgentWorking: true }, { isTold: true }, { isPolling: false }, { canAsk: false }]) {
+		for (const over of [{}, { isAgentWorking: true }, { isTold: true }, { isPolling: false }]) {
 			expect(turnEndPlan({ ...AT, held: ['a', 'b'], ...over })).toEqual({ submit: `a\n\nb\n\n${R}` })
 		}
 	})
@@ -37,9 +37,27 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 	test('a run that does not poll ends silently', () => {
 		expect(turnEndPlan({ ...AT, isPolling: false })).toEqual({ quiet: true })
 	})
+})
 
-	test('without the tools the note is owed', () => {
-		expect(turnEndPlan({ ...AT, canAsk: false })).toEqual({ owe: true })
+test('an open question ends the turn; a round that waits on his press does not, once he is due an answer', () => {
+	expect(isHandedBack({ pending_ask: true, round_waits: false }, true)).toBe(true)
+	expect(isHandedBack({ pending_ask: true, round_waits: true }, false)).toBe(true)
+	expect(isHandedBack({ pending_ask: true, round_waits: true }, true)).toBe(false)
+	expect(isHandedBack({ pending_ask: false, round_waits: false }, false)).toBe(false)
+})
+
+describe('askedJohn', () => {
+	test('a blocking ask_human or an AskUserQuestion that ran', () => {
+		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { isError: undefined })).toBe(true)
+		expect(askedJohn('AskUserQuestion', { questions: [] }, {})).toBe(true)
+	})
+
+	test('a rejected, refused or background ask does not count', () => {
+		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { isError: true })).toBe(false)
+		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { deny: 'no' })).toBe(false)
+		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?', background: true }, {})).toBe(false)
+		expect(askedJohn('AskUserQuestion', { questions: [] }, { deny: "John's phone did not answer" })).toBe(false)
+		expect(askedJohn('mcp__switchboard__notify_human', { message: 'hi' }, {})).toBe(false)
 	})
 })
 
@@ -67,13 +85,13 @@ describe('isOwnSubmit', () => {
 })
 
 test('the note says where he is, how to ask, and that he saw nothing', () => {
-	for (const part of ['sees nothing of this terminal', 'call ask_human() now', 'He has seen nothing you wrote here, your last message included', 'reply with only: nothing new', 'Only call set_away_mode(False) if John has explicitly told you he is back.']) expect(R).toContain(part)
+	for (const part of ['sees nothing of this terminal', 'call ask_human() now', 'He has seen nothing you wrote here, your last message included', 'If he asked you nothing and knows all that already', 'reply with only: nothing new', 'Only call set_away_mode(False) if John has explicitly told you he is back.']) expect(R).toContain(part)
 })
 
 const DONE = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
 
-async function runTurn($: Engine, id: string, done: Record<string, unknown> = {}): Promise<void> {
-	await $.turn.start({ text: 'go', turnId: id })
+async function runTurn($: Engine, id: string, done: Record<string, unknown> = {}, text = 'go'): Promise<void> {
+	await $.turn.start({ text, turnId: id })
 	await $.turn.complete({ ...DONE, turnId: id, ...done })
 }
 
@@ -86,15 +104,21 @@ test('at the desk the turn ends quietly', async ($, on) => {
 
 const HI = 'John (from phone): wait'
 
-// One away-mode turn that ends with `said` and no live question.
+// One away-mode turn that starts with the oldest waiting prompt and ends with `said`,
+// and the poll that follows it. `inbox`: what both find.
 async function awayTurn($: Engine, w: ReturnType<typeof world>, id: string, said = '', inbox: Record<string, unknown> = {}): Promise<void> {
-	w.inbox.push({ away: true, ...inbox })
-	await runTurn($, id, { answer: said })
-	await w.clock.settle()
+	w.inbox.push({ away: true, ...inbox }, { away: true, ...inbox, notices: [] })
+	await runTurn($, id, { answer: said }, turnText(w))
+	await w.clock.advance(2000)
 }
 
 const texts = (w: ReturnType<typeof world>) => w.prompts.map(p => p.text)
-const noticePosts = (w: ReturnType<typeof world>) => postsTo(w, '/notify').map(s => [s.url.split('/sessions/')[1], s.body])
+const noticeIds = (w: ReturnType<typeof world>) => postsTo(w, '/notify').map(s => s.body?.id)
+const noticePosts = (w: ReturnType<typeof world>) => postsTo(w, '/notify').map(s => {
+	const { id, ...rest } = s.body ?? {}
+	expect(typeof id).toBe('string')
+	return [s.url.split('/sessions/')[1], rest]
+})
 const told = (message: string) => ['S1/notify', { message, cwd: 'C:/Work/X', format: 'markdown' }]
 
 test('away with no live question, the agent is told how to end, and its next words go to John', async ($, on) => {
@@ -175,14 +199,106 @@ test('a message of his is answered while subagents work, and while a round waits
 	expect(texts(w)).toEqual([`${HI}\n\n${R}`, `${HI}\n\n${R}`])
 })
 
+test('words of his that came during a turn, or as a late answer, are answered while a subagent works', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: 'look', turnId: 'T-A', agentId: 'A1' })
+	const ANSWER = '<summary>MCP task k7 (switchboard/ask_human) completed.</summary>'
+	const ways: Array<[string, () => Promise<unknown>]> = [
+		['a tool result brings his message', async () => {
+			w.inbox.push({ away: true, notices: [HI] })
+			await w.clock.advance(2000)
+			await $.tool.call({ tool: 'Read', file_path: 'x' })
+		}],
+		['his message overtakes a question', async () => {
+			w.inbox.push({ away: true, notices: [HI] })
+			await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })
+		}],
+		['he answers a question at once', () => $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })],
+		['a late answer comes into the turn', () => $.prompt.submit({ text: ANSWER, wait: false, turnId: 'T', origin: { kind: 'task-notification' } })],
+	]
+	for (const [way, come] of ways) {
+		w.prompts = []
+		w.begun = 0
+		await $.turn.start({ text: 'go', turnId: 'T' })
+		await come()
+		w.prompts = []
+		w.inbox = [{ away: true }, { away: true }]
+		await $.turn.complete({ ...DONE, answer: 'In words, for the terminal.', turnId: 'T' })
+		await w.clock.advance(2000)
+		expect([way, texts(w)]).toEqual([way, [R]])
+		await awayTurn($, w, 'T2', `Two of three are done: ${way}.`)
+		expect(noticePosts(w).at(-1)).toEqual(told(`Two of three are done: ${way}.`))
+	}
+	// A prompt he typed before he left is no such word: the agent waits without one.
+	w.prompts = []
+	w.begun = 0
+	await $.prompt.submit({ text: 'start two agents', wait: false, origin: { kind: 'composer' } })
+	await awayTurn($, w, 'T3', 'Started.')
+	expect(texts(w)).toEqual(['start two agents'])
+	expect(noticePosts(w)).toHaveLength(ways.length)
+})
+
+test('words of his that came during a turn are answered while a round waits on his press', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	const onPress = { away: true, pending_ask: true, round_waits: true }
+	await $.turn.start({ text: 'go', turnId: 'T1' })
+	w.inbox.push({ ...onPress, notices: [HI] })
+	await w.clock.advance(2000)
+	await $.tool.call({ tool: 'Read', file_path: 'x' })
+	w.inbox.push(onPress, onPress)
+	await $.turn.complete({ ...DONE, answer: 'F3 is deferred.', turnId: 'T1' })
+	await w.clock.advance(2000)
+	expect(texts(w)).toEqual([R])
+	await awayTurn($, w, 'T2', 'F3 is deferred to CER-9.', onPress)
+	expect(noticePosts(w)).toEqual([told('F3 is deferred to CER-9.')])
+	await awayTurn($, w, 'T3', 'For the terminal.', onPress)
+	expect(texts(w)).toEqual([R])
+})
+
+test('a report that waited behind the turn comes first, and the note once after it', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await w.clock.advance(1500)
+	w.inbox.push({ away: true })
+	await runTurn($, 'T1', { answer: 'A long essay.' })
+	// A poll in the moment before the report's turn starts gives no note.
+	w.inbox.push({ away: true })
+	await w.clock.advance(500)
+	expect(inboxPolls(w)).toHaveLength(2)
+	expect(texts(w)).toEqual([])
+	await awayTurn($, w, 'T2', 'The command printed FERRY-9.')
+	expect(texts(w)).toEqual([R])
+	expect(noticePosts(w)).toEqual([])
+})
+
+test('a report that starts ahead of a waiting note says nothing to John, and brings no second note', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x')
+	expect(texts(w)).toEqual([R])
+	w.inbox.push({ away: true })
+	await runTurn($, 'T2', { answer: 'For the terminal: it found two bugs.' }, '<task-notification>a report</task-notification>')
+	await w.clock.settle()
+	expect(noticePosts(w)).toEqual([])
+	await awayTurn($, w, 'T3', 'Two bugs found.')
+	expect(noticePosts(w)).toEqual([told('Two bugs found.')])
+	expect(texts(w)).toEqual([R])
+})
+
 test('a prompt from elsewhere starts afresh, one delivered into the running turn does not', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await awayTurn($, w, 'T1', 'x')
+	await awayTurn($, w, 'T1b', 'nothing new')
 	await $.prompt.submit({ text: 'carry on', wait: false, origin: { kind: 'composer' } })
-	await awayTurn($, w, 'T2', 'y')
+	w.inbox.push({ away: true, pending_ask: true })
+	await runTurn($, 'T2', { answer: 'y' }, turnText(w))
+	expect(texts(w)).toEqual([R, 'carry on'])
+	await awayTurn($, w, 'T2b', 'z')
 	expect(texts(w)).toEqual([R, 'carry on', R])
-	await $.turn.start({ text: '', turnId: 'T3' })
+	await $.turn.start({ text: turnText(w), turnId: 'T3' })
 	await $.prompt.submit({ text: 'a report', wait: false, turnId: 'T3', origin: { kind: 'task-notification' } })
 	w.inbox.push({ away: true })
 	await $.turn.complete({ ...DONE, answer: 'Both are done.', turnId: 'T3' })
@@ -196,7 +312,7 @@ test('what the agent was told holds for that turn alone, away mode off or a live
 	for (const between of [{ away: false }, { away: true, pending_ask: true }]) {
 		await awayTurn($, w, 'T1', 'x')
 		w.inbox.push(between)
-		await runTurn($, 'T2', { answer: 'For the terminal.' })
+		await runTurn($, 'T2', { answer: 'For the terminal.' }, turnText(w))
 		await w.clock.settle()
 		await awayTurn($, w, 'T3', 'Still for the terminal.')
 		await awayTurn($, w, 'T4', 'nothing new')
@@ -209,7 +325,7 @@ test('nor does it outlast a turn that died, for a report that waited behind it',
 	const w = world(on)
 	await startSession($, w)
 	await awayTurn($, w, 'T1', 'x')
-	await $.turn.start({ text: '', turnId: 'T2' })
+	await $.turn.start({ text: turnText(w), turnId: 'T2' })
 	await $.prompt.submit({ text: 'a report', wait: false, turnId: 'T2', origin: { kind: 'task-notification' } })
 	await $.turn.complete({ ...DONE, reason: 'aborted', isAborted: true, turnId: 'T2' })
 	await awayTurn($, w, 'T3', 'For the terminal.')
@@ -222,7 +338,9 @@ test('closing words go again while the service is away, and not once it has refu
 	await startSession($, w)
 	await awayTurn($, w, 'T1', 'x')
 	w.notifyStatus = 503
-	await awayTurn($, w, 'T2', 'The build is done.')
+	w.inbox.push({ away: true })
+	await runTurn($, 'T2', { answer: 'The build is done.' }, turnText(w))
+	await w.clock.settle()
 	expect(noticePosts(w)).toHaveLength(1)
 	w.notifyStatus = 200
 	w.notifyReply = 'ERROR: rate limited'
@@ -230,6 +348,8 @@ test('closing words go again while the service is away, and not once it has refu
 	expect(noticePosts(w)).toHaveLength(2)
 	await w.clock.advance(60_000)
 	expect(noticePosts(w)).toHaveLength(2)
+	// By its id the server knows the second for the first again.
+	expect(noticeIds(w)[1]).toBe(noticeIds(w)[0])
 })
 
 const API_ERROR = { role: 'assistant' as const, text: 'API Error: 529 Overloaded' }
@@ -269,6 +389,22 @@ test('he hears it again when the turn that died had his words in it', async ($, 
 	await $.prompt.submit({ text: '<summary>MCP task k7 (switchboard/ask_human) completed.</summary>', wait: false, origin: { kind: 'task-notification' } })
 	await die($, w, 'T3')
 	expect(deaths(w)).toHaveLength(3)
+	await die($, w, 'T4')
+	expect(deaths(w)).toHaveLength(3)
+	// So it is for words that came while the turn ran.
+	await $.turn.start({ text: 'a schedule', turnId: 'T5' })
+	w.inbox.push({ away: true, notices: [HI] })
+	await w.clock.advance(2000)
+	await $.tool.call({ tool: 'Read', file_path: 'x' })
+	await $.turn.complete({ ...DONE, reason: 'error', turnId: 'T5' })
+	await w.clock.settle()
+	expect(deaths(w)).toHaveLength(4)
+	await $.turn.start({ text: 'a schedule', turnId: 'T6' })
+	w.inbox.push({ away: true })
+	await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })
+	await $.turn.complete({ ...DONE, reason: 'error', turnId: 'T6' })
+	await w.clock.settle()
+	expect(deaths(w)).toHaveLength(5)
 })
 
 test('a refused turn gives the refusal, and one whose reason cannot be read says so', async ($, on) => {

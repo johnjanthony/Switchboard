@@ -38,12 +38,12 @@ Until now every away-mode turn had to end on a blocking `ask_human`. An agent wi
 1. Messages of his that wait go in as the next prompt, with the note (`AWAY_NOTE`) below them.
 2. A run that does not poll ends silently.
 3. A turn whose prompt carried the note: its closing words go to his phone, or nothing when they say only "nothing new".
-4. A subagent of the session is running: silence. Its report wakes the session.
-5. The note by itself is the agent's next prompt, or owed while the switchboard tools are away.
+4. A subagent of the session is running: silence, since its report wakes the session, unless words of his reached the agent during the turn.
+5. The agent is owed the note. The inbox poller gives it as the next prompt once the session has been idle for a second and has the switchboard tools.
 
 The note asks for a decision through `ask_human`, or else for a short message that stands on its own, since he has seen nothing of the terminal.
 
-The `told` atom says that the running turn's prompt carried the note. It holds for one turn, however that ends, so a report written for the terminal is never sent later. The closing words go over HTTP, so they need no MCP connection, and again while the service restarts.
+The `told` atom says that the running turn's prompt carried the note. It is read from the turn's own text, so it holds for that turn alone, and a report written for the terminal is never sent later. The closing words go over HTTP, so they need no MCP connection, and again while the service restarts, with an id so that no second try shows as a second message.
 
 ## A version that was dropped
 
@@ -55,7 +55,10 @@ Where the build differs from the worked example and the plan, and why:
 
 - **A turn that was told sends its closing words even while a subagent works.** The plan had the subagent first. The note promises the agent that its words go to John, so a message he wrote to a session with a running subagent would have been answered into the void.
 - **The same for a respond round that waits on his press.** The inbox answers `pending_ask` true for such a session, which ends its turns quietly. It now answers `round_waits` too, and the closing words of a turn that was told still go out.
-- **`told` is spent when a turn fails or is aborted as well.** Otherwise a report that waited behind that turn would start one whose terminal text went to his phone.
+- **The poller gives the note, not the turn's end, and `told` is read from the turn itself.** Submitted at the turn's end, the note queued behind any background report that had come in while the last answer streamed. The report's turn ended without the note and brought a second, and that one a third: three model requests more in 3 runs of 3, and a reply that could be lost. Now one note goes in, 1 to 3 s after the session is really idle.
+- **Words of his that came during a turn count too.** A message on a tool result, or an answered question, carries no note. With a subagent running, such a turn would have ended in silence, and a later failure would not have been told to him.
+- **The note's last line but one** reads "If he asked you nothing and knows all that already". Without the first half, "Anything new?" could be answered with silence.
+- **Closing words carry an id.** A try that times out may still arrive, so after a network drop on this machine every try would have shown as a message of its own.
 - **The mod's own redial of a lost MCP connection carries no session id.** The engine (2.1.358) keeps a mod's own calls from that mod's hooks, so the injector never sees it. Without an exception the new "mod did not load" notice would have gone out after every outage. The server knows the redial by its shape, `lookup_conversation_ids` with no filter, since open sessions keep the mod they loaded.
 - **That notice names the agent,** which the worked example could not: the MCP wrappers pass the sender by position.
 - **A stale away-mode command is dropped by the shared listener** (`server/firebase.py`) before the dispatcher sees it, so decision 4 is applied there as well.

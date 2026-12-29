@@ -158,7 +158,7 @@ If you need a decision, call `ask_human`. If you need nothing, just end your tur
 
 After a turn that ended without a live question, the plugin asks you once for a closing message to John. Write it as your plain reply, short, for someone who has seen nothing of this terminal: what is done, or what you are waiting for, and the answer itself if he asked you something. It goes to his phone as a quiet update and the turn is over. If he knows it all already, for example from a `notify_human` you just sent, or because a scheduled check found nothing new, reply with only `nothing new`, and nothing is sent.
 
-A message of John's brings the same request with it, so what you say at the end of that turn goes straight to him.
+A message of John's that starts a turn brings the same request with it, so what you say at the end of that turn goes straight to him. If he asked you something, always answer it: `nothing new` alone sends him nothing.
 
 ## Handing off
 
@@ -285,7 +285,7 @@ After being moved into a conversation via combine, call `join_conversation(sende
 
 ## Spawn-into-existing
 
-John spawns a new agent directly into an existing Active conversation via the phone's spawn dialog ("Add to existing" option). The new agent's prompt tells them which conversation they've joined and who's in it. Their first switchboard call should be `join_conversation(sender, ref=<conversation_id from the prompt>)` to collect context, then `message_and_await_agent` with a brief intro.
+John spawns a new agent directly into an existing Active conversation via the phone's spawn dialog ("Add to existing" option). The new agent's prompt tells them which conversation they've joined and who's in it. Their first switchboard call should be `join_conversation(sender, ref=<conversation_id from the prompt>)` to collect context, then a brief intro: with `post_agent_message` when the prompt ends in an `INITIAL TASK`, which you start on right away, else with `message_and_await_agent`, which waits for a peer.
 
 ## Away-mode auto-enable on spawn
 

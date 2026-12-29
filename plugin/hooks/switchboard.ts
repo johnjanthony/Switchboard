@@ -22,7 +22,7 @@ import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
 import { claudeConfigRoots, effortLevel, latestTitle, measureReport, WAIT_REPEAT_MS, waitingWord } from './telemetry'
-import { AWAY_NOTE, carriesHisAnswer, failureText, isBlockingAsk, isOwnSubmit, overtakenText, turnEndPlan } from './turn-end'
+import { askedJohn, AWAY_NOTE, carriesHisAnswer, failureText, isBlockingAsk, isHandedBack, isOwnSubmit, NOTE_AFTER_MS, overtakenText, turnEndPlan } from './turn-end'
 
 const SWITCHBOARD_TOOL = /^mcp__switchboard__/
 
@@ -673,12 +673,22 @@ async function takeStopNote($: EngineInterface): Promise<string[]> {
 	return due === sessionId ? [STOP_NOTE] : []
 }
 
+// Words of John's reached the agent since its last turn ended.
+let hasHisWords = false
+
+// He may be waiting for an answer to them, and should hear it if the turn they went into dies.
+function noteHisWords(): void {
+	hasHisWords = true
+	isFailureTold = false
+}
+
 async function takeHeld($: EngineInterface): Promise<string[]> {
 	let taken: string[] = []
 	await update($, held, list => {
 		taken = list
 		return []
 	})
+	if (taken.length > 0) noteHisWords()
 	return taken
 }
 
@@ -697,9 +707,6 @@ async function deliverIfIdle($: EngineInterface): Promise<void> {
 // submit puts the items back for the next poll. Says whether the prompt went in.
 async function submitPrompt($: EngineInterface, text: string, items: readonly string[]): Promise<boolean> {
 	await update($, busy, () => true)
-	await update($, told, () => text.endsWith(AWAY_NOTE))
-	// His words may fail too, and he should hear of that each time.
-	if (items.length > 0) isFailureTold = false
 	const note = await takeStopNote($)
 	try {
 		const submitted = await $.prompt.submit({ text: [...note, text].join('\n\n') })
@@ -726,9 +733,9 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 
 let isRedialling = false
 let nextRedialAt = 0
-// A turn that ended in away mode without its check: the tools were gone, or the inbox
-// could not be read.
-let owed: { sessionId: string; endedAt: number } | null = null
+// A turn that ended in away mode and whose agent has yet to be told how to end one: the
+// poller does it, once the session is idle and has the tools to ask with.
+let owed: { sessionId: string; endedAt: number; hasHisWords: boolean } | null = null
 // John has been told of this outage.
 let isOutageTold = false
 let nextNoticeAt = 0
@@ -778,16 +785,17 @@ async function dial($: EngineInterface): Promise<void> {
 async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkState, now: number, isDialling: boolean): Promise<void> {
 	const due = owed
 	if (due === null) return
-	// A live question is the turn's handback, as at its end.
-	if (!answer.away || answer.pending_ask || (await $.session.id()) !== due.sessionId) {
+	// As at the turn's end.
+	if (!answer.away || isHandedBack(answer, due.hasHisWords) || (await $.session.id()) !== due.sessionId) {
 		owed = null
 		return
 	}
 	// Submitted, and its turn not started yet: that turn's start cancels it.
 	if (await read($, busy)) return
 	if (canAsk(link)) {
+		if (now < due.endedAt + NOTE_AFTER_MS) return
 		owed = null
-		await endAwayTurn($, { said: '', isTold: false }, true)
+		await submitPrompt($, AWAY_NOTE, [])
 		return
 	}
 	// In an outage John knows of, the check stays owed until the tools are back. A
@@ -1085,13 +1093,11 @@ async function documentFromSession($: EngineInterface, path: string, cwd: string
 }
 
 // -- turn end ------------------------------------------------------------------
-// The Python Stop hook's job. The org's security plugin bypasses a user mod's
-// classic.* hooks, so instead of blocking the stop this runs after the turn and
-// hands the agent its next turn with $.prompt.submit (never awaited: the next
-// turn starts only after this hook returns).
+// The org's security plugin bypasses a user mod's classic.* hooks, so instead of
+// blocking a stop this runs after the turn. The agent's next turn, if it gets one,
+// comes from $.prompt.submit (never awaited here: it starts only after this hook returns).
 
-// `isTold`: the turn's prompt carried AWAY_NOTE.
-type EndedTurn = { said: string; isTold: boolean }
+type EndedTurn = { said: string; isTold: boolean; hasHisWords: boolean }
 
 async function checkTurnEnd($: EngineInterface, turn: EndedTurn): Promise<void> {
 	let answer: InboxAnswer | null = null
@@ -1110,46 +1116,41 @@ async function checkTurnEnd($: EngineInterface, turn: EndedTurn): Promise<void> 
 		return
 	}
 	// A live blocking ask is the agent's handback (the harness backgrounds
-	// ask_human calls past ~120s), so it ends the turn quietly. So does a respond round
-	// that waits on John's press, but for words the agent was told would reach him.
-	const isHandedBack = answer !== null && answer.pending_ask && !(answer.round_waits && turn.isTold)
-	if (answer === null ? lastAway : answer.away && !isHandedBack) {
-		const link = await readLink($)
-		// Without an answer nothing says whether a question is open. The engine also takes
-		// a second or so to notice that a server is gone, so its word is not enough then.
-		if (await endAwayTurn($, turn, answer !== null && canAsk(link))) return
-	}
+	// ask_human calls past ~120s), so it ends the turn quietly.
+	const isOver = answer === null ? !lastAway : !answer.away || isHandedBack(answer, turn.isTold || turn.hasHisWords)
+	if (!isOver && (await endAwayTurn($, turn))) return
 	await setIdle($)
 	void deliverIfIdle($)
 }
 
 // An away-mode turn that ended without a live question. Says whether the agent's next
 // turn starts.
-async function endAwayTurn($: EngineInterface, turn: EndedTurn, isAbleToAsk: boolean): Promise<boolean> {
+async function endAwayTurn($: EngineInterface, turn: EndedTurn): Promise<boolean> {
 	const items = await takeHeld($)
 	const isAgentWorking = items.length === 0 && (await workingAgents($)).length > 0
-	const plan = turnEndPlan({ held: items, isAgentWorking, ...turn, isPolling: pollerStarted, canAsk: isAbleToAsk })
+	const plan = turnEndPlan({ held: items, isAgentWorking, ...turn, isPolling: pollerStarted })
 	if ('submit' in plan) {
 		void submitPrompt($, plan.submit, items)
 		return true
 	}
 	if ('tell' in plan) void postNotice($, 'the closing words', plan.tell)
-	if ('owe' in plan) await oweCheck($)
+	if ('owe' in plan) await oweNote($, turn.hasHisWords)
 	return false
 }
 
 // For the poller to settle.
-async function oweCheck($: EngineInterface): Promise<void> {
-	const due = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
+async function oweNote($: EngineInterface, isHeDueAnAnswer: boolean): Promise<void> {
+	const due = { sessionId: await $.session.id(), endedAt: await $.clock.now(), hasHisWords: isHeDueAnAnswer }
 	// A poll may have taken a stop since the check began.
 	if (!stopDue) owed = due
 }
 
-// A message of the agent's own for John: tried again while the service restarts, and
-// not when the server took it and refused it.
+// A message for John that nothing repeats if it is lost: tried again while the service
+// restarts, and not when the server took it and refused it. The id tells the server a
+// second try from a second message, since a first one whose answer is late may have arrived.
 async function postNotice($: EngineInterface, what: string, message: string): Promise<void> {
 	const path = `/sessions/${encodeURIComponent(await $.session.id())}/notify`
-	await postReport($, what, path, { message, cwd: await $.session.cwd(), format: 'markdown' }, undefined, NOTIFY_TIMEOUT_MS)
+	await postReport($, what, path, { id: crypto.randomUUID(), message, cwd: await $.session.cwd(), format: 'markdown' }, undefined, NOTIFY_TIMEOUT_MS)
 }
 
 // John has heard that turns are failing, and nothing has worked or been said since.
@@ -1255,11 +1256,8 @@ export const register: Register = on => {
 			return { drop: 'John stopped this agent' }
 		}
 		if (isSwitching && !isOwnSubmit(e.origin)) lateTurns.push(e.text)
-		if (!isOwnSubmit(e.origin)) {
-			// One delivered into a running turn leaves that turn's prompt as it was.
-			if (e.turnId === undefined) await update($, told, () => false)
-			if (e.origin.kind === 'composer' || carriesHisAnswer(e.text)) isFailureTold = false
-		}
+		if (carriesHisAnswer(e.text)) noteHisWords()
+		else if (e.origin.kind === 'composer') isFailureTold = false
 		const items = [...(await takeStopNote($)), ...(await takeHeld($))]
 		return items.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...items] })
 	})
@@ -1315,6 +1313,7 @@ export const register: Register = on => {
 		const aborted = stopping && agentId === undefined ? abortedTaskId(ran) : null
 		if (aborted !== null) $.clock.after(0, () => void endTask($, aborted))
 		if (tool === HAND_OFF_TOOL && agentId === undefined && !own) handoff = acceptedHandoff(input as Record<string, unknown>, ran)
+		if (agentId === undefined && !own && askedJohn(tool, input as Record<string, unknown>, ran)) noteHisWords()
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PostToolUse', state: 'thinking' })
 		// Main loop only: a subagent must never receive John's message. Nor an aborted
 		// turn, whose results no model reads, nor one about to be cleared: it waits for
@@ -1329,6 +1328,9 @@ export const register: Register = on => {
 			owed = null
 			await update($, busy, () => true)
 			await update($, turnId, () => e.turnId)
+			// From the turn's own text, in the engine's wrapping: another prompt may have
+			// started ahead of the mod's.
+			await update($, told, () => e.text.includes(AWAY_NOTE))
 			if (stopDue) $.clock.after(0, () => void stopSession($))
 			stopDue = false
 			void reportRoot($)
@@ -1346,8 +1348,8 @@ export const register: Register = on => {
 		stopping = false
 		await update($, turnId, () => null)
 		// For this turn alone, however it ends.
-		const isTold = await read($, told)
-		await update($, told, () => false)
+		const ended = { said: e.answer, isTold: await read($, told), hasHisWords }
+		hasHisWords = false
 		await judgePick($, e.reason, e.usage?.model)
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
 		// Claude Code writes the AI title after the first turn; read until found.
@@ -1369,7 +1371,7 @@ export const register: Register = on => {
 		}
 		if (e.reason === 'answer') {
 			isFailureTold = false
-			await checkTurnEnd($, { said: e.answer, isTold })
+			await checkTurnEnd($, ended)
 		} else {
 			if (e.reason !== 'aborted') await tellFailure($, e.reason === 'refusal' ? e.refusal : undefined)
 			await setIdle($)

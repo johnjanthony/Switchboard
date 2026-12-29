@@ -4,7 +4,7 @@ import { describe, expect, test } from 'claude-code/testing'
 import { canAsk, linkState, mcpDownNotice, NOTICE_RETRY_MS, OWED_MS, REDIAL_MS } from '../connection'
 import { AWAY_NOTE } from '../turn-end'
 import type { World } from './harness'
-import { inboxPolls, notices, postsTo, setLink, startSession, world } from './harness'
+import { inboxPolls, notices, postsTo, setLink, startSession, turnText, world } from './harness'
 
 const R = AWAY_NOTE
 const AWAY = { away: true }
@@ -68,7 +68,7 @@ function holdRedials(w: World): () => void {
 }
 
 async function endTurn($: Engine, w: World, id: string, answer: Record<string, unknown> = AWAY): Promise<void> {
-	await $.turn.start({ text: 'go', turnId: id })
+	await $.turn.start({ text: turnText(w), turnId: id })
 	w.inbox.push(answer)
 	await $.turn.complete({ ...DONE, turnId: id })
 	await w.clock.settle()
@@ -389,9 +389,12 @@ describe('a turn that ends in away mode without the tools', () => {
 	test('nor is one that was checked at once, when the connection drops later', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
-		for (const id of ['T1', 'T2']) await endTurn($, w, id)
+		await endTurn($, w, 'T1')
+		await poll(w)
+		await endTurn($, w, 'T2')
 		setLink(w, 'disabled')
 		await poll(w, 40)
+		expect(texts(w)).toEqual([R])
 		expect(notices(w)).toEqual([])
 	})
 
@@ -480,6 +483,7 @@ describe('a turn that ends in away mode without the tools', () => {
 		await startSession($, w)
 		w.servers = undefined
 		await endTurn($, w, 'T1')
+		await poll(w)
 		expect(texts(w)).toEqual([R])
 	})
 
@@ -537,9 +541,9 @@ describe('a turn that ends in away mode without the tools', () => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'disabled')
-		w.onServersRead = () => poll(w, 1, { away: true, stop: true })
+		w.onAgentsRead = () => poll(w, 1, { away: true, stop: true })
 		await endTurn($, w, 'T1')
-		expect(w.onServersRead).toBeNull()
+		expect(w.onAgentsRead).toBeNull()
 		await poll(w, 40)
 		expect(notices(w)).toEqual([])
 	})
@@ -606,8 +610,9 @@ describe('a turn that ends in away mode without the tools', () => {
 		const w = world(on)
 		await startSession($, w)
 		await endTurn($, w, 'T1')
+		await poll(w)
 		setLink(w, 'disabled')
-		await $.turn.start({ text: '', turnId: 'T2' })
+		await $.turn.start({ text: turnText(w), turnId: 'T2' })
 		w.inbox.push(AWAY)
 		await $.turn.complete({ ...DONE, answer: 'Which branch?', turnId: 'T2' })
 		await poll(w, 40)

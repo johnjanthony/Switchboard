@@ -129,6 +129,10 @@ export type World = {
 	// The transcript's newest rows, as $.session.messages() reads them, and an error in their place.
 	rows: Array<{ role: 'user' | 'assistant'; text: string }>
 	rowsError: string | null
+	// How many of `prompts` a turn has begun with (turnText).
+	begun: number
+	// Runs once, inside the next $.agent.list().
+	onAgentsRead: (() => Promise<void>) | null
 	// Set to make a tool call fail beneath the mod, as an aborted one does.
 	toolThrows: string | null
 	// The model and effort of each request that reached the engine.
@@ -225,6 +229,8 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		infoError: null,
 		rows: [],
 		rowsError: null,
+		begun: 0,
+		onAgentsRead: null,
 		toolThrows: null,
 	}
 	mock.env(on, env)
@@ -278,13 +284,18 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		if (e.agentId !== undefined) setAgent(e.agentId, e.reason === 'aborted' ? 'killed' : 'completed')
 		return { text: e.answer }
 	})
-	on('agent.list', () => ({
-		value: w.agents.map(a => ({
-			...a, description: a.id, type: 'general-purpose', kind: 'local_agent' as const, label: a.id, startTime: 0, cwd: w.cwd,
-			tokenCount: 0, tokenSamples: [], hasRow: true,
-			taskStatus: a.status === 'idle' ? ('running' as const) : a.status,
-		})),
-	}))
+	on('agent.list', async () => {
+		const run = w.onAgentsRead
+		w.onAgentsRead = null
+		await run?.()
+		return {
+			value: w.agents.map(a => ({
+				...a, description: a.id, type: 'general-purpose', kind: 'local_agent' as const, label: a.id, startTime: 0, cwd: w.cwd,
+				tokenCount: 0, tokenSamples: [], hasRow: true,
+				taskStatus: a.status === 'idle' ? ('running' as const) : a.status,
+			})),
+		}
+	})
 	on('tool.call', async (_$, e) => {
 		if (e.tool === 'TaskStop') {
 			const id = String(e.task_id)
@@ -493,4 +504,13 @@ export async function step(
 
 export async function runCommand($: Engine, command: string, args = ''): Promise<void> {
 	await $.command.run({ command, args, origin: { kind: 'composer' }, presentation: { isFullscreen: false, columns: 80 } })
+}
+
+// The text of the turn that starts next: that of the oldest prompt no turn has begun with,
+// wrapped as the engine (2.1.358) hands over a plugin's, or some other prompt's.
+export function turnText(w: World): string {
+	const prompt = w.prompts[w.begun]
+	if (prompt === undefined) return 'go'
+	w.begun += 1
+	return `The switchboard plugin sent a message:\n${prompt.text}\n\nThis is an automated turn in the user's place. Address the message above.`
 }
