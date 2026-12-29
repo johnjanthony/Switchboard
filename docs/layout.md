@@ -73,6 +73,7 @@ plugin/                The Claude Code plugin: the marketplace's ./plugin source
   skills/
     switchboard/
       SKILL.md           Agent skill instructions (MCP tool signatures + Away Mode protocol)
+      collaboration.md   Its part on working with other agents: the conversation tools, composition patterns, collaboration rules
   hooks/
     hooks.json           Names the Claude Code mod's module (switchboard.ts) and two PermissionRequest command hooks split by matcher (switchboard tools allowed inline; every other tool to permission-request.sh)
     switchboard.ts       The mod: every hook and every function that takes $ (server calls, inbox poll, delivery, stop, turn end, AskUserQuestion bridge, session start/end) plus the $.state atoms

@@ -16,6 +16,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from server.config import Config
+from server.conversation_ops import COLLAB_RULES_HINT
 from server.gateway import build_tool_handlers
 from server.logging_jsonl import JsonlLogger
 from server.registry import Conversation, ConversationMember, Registry
@@ -116,6 +117,7 @@ async def test_combine_dormant_member_binds_flips_alive_and_fires_launcher(tmp_p
 	payload = json.loads(files[0].read_text(encoding="utf-8"))
 	assert payload["type"] == "combine_resume"
 	assert payload["agents"][0]["cli_session_id"] == "sess-dormant"
+	assert COLLAB_RULES_HINT in payload["agents"][0]["prompt"]
 	mock_launch.assert_awaited_once()
 
 

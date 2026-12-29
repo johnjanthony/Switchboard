@@ -8,6 +8,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from server.config import Config
+from server.conversation_ops import COLLAB_RULES_HINT
 from server.logging_jsonl import JsonlLogger
 from server.messenger import MessageWriter, ConversationStore
 from server.registry import Registry
@@ -210,6 +211,7 @@ class SpawnHandler:
 					if cmd.get("prompt")
 					else "introduce yourself via message_and_await_agent, which blocks until a peer speaks."
 				)
+				+ f" {COLLAB_RULES_HINT}"
 				+ recent_block
 			)
 			if cmd.get("prompt"):
@@ -247,7 +249,8 @@ class SpawnHandler:
 		else:
 			base += (
 				f"Call join_conversation(sender='{member.sender}', ref='{new_conv_id}') to collect "
-				"the conversation's new context: the recent history since your session ended."
+				"the conversation's new context: the recent history since your session ended. "
+				f"{COLLAB_RULES_HINT}"
 			)
 		user_prompt = cmd.get("prompt")
 		if user_prompt:
@@ -829,7 +832,7 @@ class SpawnHandler:
 				f"You are '{sender}', resumed into conversation '{target.id}'. "
 				"Tool calls auto-inject your cli_session_id. "
 				f"Call join_conversation(sender='{sender}', ref='{target.id}') to collect the history, "
-				"then message_and_await_agent to speak."
+				f"then message_and_await_agent to speak. {COLLAB_RULES_HINT}"
 			)
 		user_prompt = cmd.get("prompt")
 		if user_prompt:

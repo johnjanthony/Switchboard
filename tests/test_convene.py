@@ -12,7 +12,7 @@ import asyncio
 
 import pytest
 
-from server.conversation_ops import _convene_sender_for, _perform_convene
+from server.conversation_ops import COLLAB_RULES_HINT, _convene_sender_for, _perform_convene
 from server.logging_jsonl import JsonlLogger
 from server.registry import Conversation, ConversationMember
 from server.session_registry import SessionRegistry
@@ -382,6 +382,7 @@ async def test_convene_fork_resumes_ended_session(logger):
 	assert call["session_id"] == "s-ended"
 	assert call["cwd"] == "C:/Work/E"
 	assert "join_conversation(sender=" in call["prompt"]
+	assert COLLAB_RULES_HINT in call["prompt"]
 	assert conv_id in call["prompt"]
 
 	# Sentinel: a fresh session id starting in the same cwd is recognized as

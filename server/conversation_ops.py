@@ -21,6 +21,14 @@ _WSL_MOUNT_RE = re.compile(r"^/mnt/[a-z]/", re.IGNORECASE)
 
 JOIN_CANDIDATE_WINDOW_SECONDS = 1800.0
 
+# The last words of whatever tells an agent that it now shares a conversation with others.
+# The rules for that are a file of their own in the switchboard skill, which an agent
+# reads only when it is pointed there.
+COLLAB_RULES_HINT = (
+	"Before your first message to another agent there, load the switchboard skill and read the "
+	"collaboration.md in its folder: it has the rules for working with other agents."
+)
+
 # Firebase RTDB key-illegal characters. sender interpolates into paths like
 # conversations/<id>/members_active/<sender> and agent_status/<sender>; a '/'
 # nests the record under a child, and any of '.#$[]' makes db.reference()
@@ -490,7 +498,7 @@ async def _spawn_pending_for_combine_resume(
 		"agents": [{
 			"surface": member.surface,
 			"cli_session_id": member.cli_session_id,
-			"prompt": f"You were moved from conversation '{source_id}' to '{target_id}' via combine. Call join_conversation(sender='{member.sender}', ref='{target_id}') to collect the new conversation's history.",
+			"prompt": f"You were moved from conversation '{source_id}' to '{target_id}' via combine. Call join_conversation(sender='{member.sender}', ref='{target_id}') to collect the new conversation's history. {COLLAB_RULES_HINT}",
 			"project_path": member.cwd,
 			"prior_sender": member.sender,
 		}],
@@ -826,7 +834,8 @@ def _convene_notice(conversation_id: str, member_sender: str, peers: list) -> st
 	return (
 		f"John convened you into conversation {conversation_id} (peers: {peer_str}). "
 		f"Call join_conversation(sender='{member_sender}', ref='{conversation_id}') to collect the "
-		f"history (idempotent - you are already a member), then message_and_await_agent to speak."
+		f"history (idempotent - you are already a member), then message_and_await_agent to speak. "
+		f"{COLLAB_RULES_HINT}"
 	)
 
 
@@ -996,7 +1005,8 @@ async def _perform_convene(registry, session_registry, cmd: dict, logger, backen
 				f"John convened you (by resume) into conversation {conv_id}. "
 				"Tool calls auto-inject your cli_session_id. "
 				f"Call join_conversation(sender='{sender}', ref='{conv_id}') to collect the history "
-				"(idempotent - you are already a member), then message_and_await_agent to speak."
+				"(idempotent - you are already a member), then message_and_await_agent to speak. "
+				f"{COLLAB_RULES_HINT}"
 			)
 			if session_registry is not None:
 				session_registry.note_spawn_resume(sid, rec.cwd)
