@@ -1,7 +1,7 @@
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { askedJohn, AWAY_NOTE, carriesHisAnswer, failureText, isHandedBack, isNothingNew, isOwnSubmit, turnEndPlan } from '../turn-end'
+import { askedJohn, AWAY_NOTE, carriesHisAnswer, failureText, isHandedBack, isNothingNew, isOwnSubmit, offeredReplies, turnEndPlan } from '../turn-end'
 import { inboxPolls, postsTo, startSession, turnText, world } from './harness'
 
 const R = AWAY_NOTE
@@ -14,7 +14,7 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 	})
 
 	test('told, its closing words go to John', () => {
-		expect(turnEndPlan({ ...AT, isTold: true })).toEqual({ tell: 'The build is done.' })
+		expect(turnEndPlan({ ...AT, isTold: true })).toEqual({ tell: 'The build is done.', replies: [] })
 	})
 
 	test('told and with nothing new, silence', () => {
@@ -23,7 +23,7 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 
 	test('while a subagent works, silence, unless the agent was told, or words of his reached it', () => {
 		expect(turnEndPlan({ ...AT, isAgentWorking: true })).toEqual({ quiet: true })
-		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true })).toEqual({ tell: 'The build is done.' })
+		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true })).toEqual({ tell: 'The build is done.', replies: [] })
 		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
 		expect(turnEndPlan({ ...AT, isAgentWorking: true, hasHisWords: true })).toEqual({ owe: true })
 	})
@@ -32,6 +32,14 @@ describe('turnEndPlan (an away-mode turn end with no live question)', () => {
 		for (const over of [{}, { isAgentWorking: true }, { isTold: true }, { isPolling: false }]) {
 			expect(turnEndPlan({ ...AT, held: ['a', 'b'], ...over })).toEqual({ submit: `a\n\nb\n\n${R}` })
 		}
+	})
+
+	test('told, the replies it offers go with its words, and a line alone sends nothing', () => {
+		const told = { ...AT, isTold: true }
+		expect(turnEndPlan({ ...told, said: 'Not merged.\nReply buttons: Merge it' })).toEqual({ tell: 'Not merged.', replies: ['Merge it'] })
+		expect(turnEndPlan({ ...told, said: 'Reply buttons: Merge it' })).toEqual({ quiet: true })
+		expect(turnEndPlan({ ...told, said: 'Nothing new.\nReply buttons: Merge it' })).toEqual({ quiet: true })
+		expect(turnEndPlan({ ...AT, said: 'Not merged.\nReply buttons: Merge it' })).toEqual({ owe: true })
 	})
 
 	test('a run that does not poll ends silently', () => {
@@ -66,6 +74,51 @@ test('nothing new, however the agent dresses it, and nothing that says more', ()
 	expect(['Nothing new on the build, but two tests fail.', 'No.', 'nothing new\nThe PR is open.'].filter(isNothingNew)).toEqual([])
 })
 
+describe('offeredReplies', () => {
+	const none = (said: string) => expect(offeredReplies(said)).toEqual({ text: said, replies: [] })
+	const labels = (line: string) => offeredReplies(`x\nReply buttons: ${line}`).replies
+
+	test('a last line of replies comes off the text', () => {
+		expect(offeredReplies('Not merged yet.\n\nReply buttons: Merge it | Leave the branch')).toEqual({ text: 'Not merged yet.', replies: ['Merge it', 'Leave the branch'] })
+		expect(offeredReplies('Done.\nReply buttons: Yes, push and pull\n\n')).toEqual({ text: 'Done.', replies: ['Yes, push and pull'] })
+		expect(offeredReplies('Done.\r\nReply buttons: Merge it | Leave it\r\n')).toEqual({ text: 'Done.', replies: ['Merge it', 'Leave it'] })
+	})
+
+	test('however the agent dresses it', () => {
+		for (const line of [
+			'**Reply buttons:** `Merge it` | "Leave it"', '**Reply buttons**: Merge it | Leave it', '**Reply buttons: Merge it | Leave it**',
+			'- reply buttons: Merge it | Leave it', '> Reply Buttons: *Merge it* | _Leave it_', '`Reply buttons: Merge it | Leave it`',
+			'Reply buttons: \u201cMerge it\u201d | \u2018Leave it\u2019',
+		]) {
+			expect(offeredReplies(`Done.\n${line}`)).toEqual({ text: 'Done.', replies: ['Merge it', 'Leave it'] })
+		}
+	})
+
+	test('a label keeps the marks that belong to its words', () => {
+		expect(labels('Run "npm test" | Merge into `develop`')).toEqual(['Run "npm test"', 'Merge into `develop`'])
+		expect(labels(`"Don't push yet" | **Run test_all**`)).toEqual(["Don't push yet", 'Run test_all'])
+		expect(labels('`develop` first | Both')).toEqual(['`develop` first', 'Both'])
+	})
+
+	test('four at most, none over 64 characters, none twice, none empty', () => {
+		expect(labels('a | b | c | d | e')).toEqual(['a', 'b', 'c', 'd'])
+		expect(labels(`ok | ${'x'.repeat(65)} | OK | | ${'y'.repeat(64)}`)).toEqual(['ok', 'y'.repeat(64)])
+	})
+
+	test('what is no offer stays in the text', () => {
+		none('Replies: 3 posted, 1 deferred')
+		none('Reply buttons: Merge it\nThat is all.')
+		none('I added the Reply buttons: they work.')
+		none('Done.\nReply buttons:')
+		none(`Done.\nReply buttons: ${'x'.repeat(65)}`)
+		none('Done.\nReply buttons:\n- Merge it\n- Leave it')
+	})
+
+	test('the line alone leaves no text', () => {
+		expect(offeredReplies('Reply buttons: Merge it')).toEqual({ text: '', replies: ['Merge it'] })
+	})
+})
+
 test('the prompt that brings his answer to a question moved to the background', () => {
 	expect(carriesHisAnswer('<summary>MCP task k7vs75amk (switchboard/ask_human) completed.</summary>')).toBe(true)
 	expect(carriesHisAnswer('<summary>Agent "review" completed</summary>')).toBe(false)
@@ -86,6 +139,10 @@ describe('isOwnSubmit', () => {
 
 test('the note says where he is, how to ask, and that he saw nothing', () => {
 	for (const part of ['sees nothing of this terminal', 'call ask_human() now', 'He has seen nothing you wrote here, your last message included', 'If he asked you nothing and knows all that already', 'reply with only: nothing new', 'Only call set_away_mode(False) if John has explicitly told you he is back.']) expect(R).toContain(part)
+})
+
+test('the note says when to offer replies, and how', () => {
+	for (const part of ['that he can accept as it stands', 'the one you recommend first', '\nReply buttons: Merge it | Leave the branch\n', 'At most four', 'never an "OK" or a "No"']) expect(R).toContain(part)
 })
 
 const DONE = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
@@ -133,6 +190,16 @@ test('away with no live question, the agent is told how to end, and its next wor
 	await awayTurn($, w, 'T3', 'More work, from a wake-up.')
 	expect(texts(w)).toEqual([R, R])
 	expect(noticePosts(w)).toHaveLength(1)
+})
+
+test('the replies go with the closing words, and the line does not', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'Prose.\nReply buttons: x')
+	await awayTurn($, w, 'T2', 'Not merged yet.\nReply buttons: Merge it | Leave it')
+	expect(noticePosts(w)).toEqual([['S1/notify', { message: 'Not merged yet.', cwd: 'C:/Work/X', format: 'markdown', suggestions: ['Merge it', 'Leave it'] }]])
+	// Only a turn that carried the note was asked for such a line.
+	expect(postsTo(w, '/last_words').map(s => s.body?.text)).toEqual(['Prose.\nReply buttons: x', 'Not merged yet.'])
 })
 
 test('nothing new sends John nothing', async ($, on) => {

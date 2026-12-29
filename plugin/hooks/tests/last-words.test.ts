@@ -26,6 +26,14 @@ describe('lastWordsReport', () => {
 		for (const text of ['', '  \n', 'nothing new', '**Nothing new.**']) expect(lastWordsReport('answer', text, '', 5)).toBe(null)
 	})
 
+	test('the line of replies is no part of what it said, in a turn that carried the note', () => {
+		const said = 'Not merged.\nReply buttons: Merge it'
+		expect(lastWordsReport('answer', said, '', 5, true)?.text).toBe('Not merged.')
+		expect(lastWordsReport('answer', said, '', 5, false)?.text).toBe(said)
+		expect(lastWordsReport('answer', said, '', 5)?.text).toBe(said)
+		expect(lastWordsReport('answer', 'Reply buttons: Merge it', '', 5, true)).toBe(null)
+	})
+
 	test('a very long text goes out as its end', () => {
 		const sent = lastWordsReport('answer', 'x'.repeat(50_000) + ' Shall I push?', '', 5)
 		expect(sent?.text.length).toBe(20_000)

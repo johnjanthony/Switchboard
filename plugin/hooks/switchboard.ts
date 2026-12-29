@@ -1199,7 +1199,7 @@ async function endAwayTurn($: EngineInterface, turn: EndedTurn): Promise<boolean
 		void submitPrompt($, plan.submit, items)
 		return true
 	}
-	if ('tell' in plan) void postNotice($, 'the closing words', plan.tell)
+	if ('tell' in plan) void postNotice($, 'the closing words', plan.tell, plan.replies)
 	if ('owe' in plan) await oweNote($, turn.hasHisWords)
 	return false
 }
@@ -1214,9 +1214,10 @@ async function oweNote($: EngineInterface, isHeDueAnAnswer: boolean): Promise<vo
 // A message for John that nothing repeats if it is lost: tried again while the service
 // restarts, and not when the server took it and refused it. The id tells the server a
 // second try from a second message, since a first one whose answer is late may have arrived.
-async function postNotice($: EngineInterface, what: string, message: string): Promise<void> {
+async function postNotice($: EngineInterface, what: string, message: string, suggestions: readonly string[] = []): Promise<void> {
 	const path = `/sessions/${encodeURIComponent(await $.session.id())}/notify`
-	await postReport($, what, path, { id: crypto.randomUUID(), message, cwd: await $.session.cwd(), format: 'markdown' }, undefined, NOTIFY_TIMEOUT_MS)
+	const body = { id: crypto.randomUUID(), message, cwd: await $.session.cwd(), format: 'markdown', ...(suggestions.length > 0 && { suggestions }) }
+	await postReport($, what, path, body, undefined, NOTIFY_TIMEOUT_MS)
 }
 
 // John has heard that turns are failing, and nothing has worked or been said since.
@@ -1239,10 +1240,10 @@ async function whyDied($: EngineInterface, refusal: Refusal): Promise<string> {
 let unsentWords: { sessionId: string; words: LastWords } | null = null
 let isSendingWords = false
 
-async function noteLastWords($: EngineInterface, e: { reason: string; answer: string; refusal?: Refusal }): Promise<void> {
+async function noteLastWords($: EngineInterface, e: { reason: string; answer: string; refusal?: Refusal }, isTold: boolean): Promise<void> {
 	const [sessionId, at] = [await $.session.id(), await $.clock.now()]
 	const hasDied = e.reason !== 'answer' && e.reason !== 'aborted'
-	const words = lastWordsReport(e.reason, e.answer, hasDied ? await whyDied($, e.reason === 'refusal' ? e.refusal : undefined) : '', at)
+	const words = lastWordsReport(e.reason, e.answer, hasDied ? await whyDied($, e.reason === 'refusal' ? e.refusal : undefined) : '', at, isTold)
 	if (words === null) return
 	unsentWords = { sessionId, words }
 	await sendLastWords($)
@@ -1473,7 +1474,7 @@ export const register: Register = on => {
 			postTelemetry($, await $.session.id(), { handoff_cancelled: true })
 			void tellJohn($, HANDOFF_CANCELLED)
 		}
-		if (pollerStarted) void noteLastWords($, e)
+		if (pollerStarted) void noteLastWords($, e, ended.isTold)
 		if (e.reason === 'answer') {
 			isFailureTold = false
 			await checkTurnEnd($, ended)

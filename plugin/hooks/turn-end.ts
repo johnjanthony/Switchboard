@@ -4,6 +4,9 @@ export const AWAY_NOTE = [
 	'John is away, on his phone, and sees nothing of this terminal.',
 	'If you need a decision or an answer from him, call ask_human() now, with suggestions where they fit.',
 	'If you need nothing from him, do not ask. Write him a short message that stands on its own: what is done, or what you are waiting for. He has seen nothing you wrote here, your last message included, so if it answered him, give the answer itself. The message goes to his phone quietly, and your turn ends.',
+	'If you propose a next step that he can accept as it stands, say so in the message, and end it with one line of the replies he could send you, the one you recommend first, like this:',
+	'Reply buttons: Merge it | Leave the branch',
+	'Each becomes a button on his phone. At most four, short, in his words to you. Offer none with a plain report, and never an "OK" or a "No": no reply already means no.',
 	'If he asked you nothing and knows all that already, reply with only: nothing new',
 	'His reply, or your own background work, wakes you again. Only call set_away_mode(False) if John has explicitly told you he is back.',
 ].join('\n')
@@ -17,7 +20,37 @@ export function isNothingNew(said: string): boolean {
 	return /^\W*(nothing new)?\W*$/i.test(said)
 }
 
-export type TurnEnd = { submit: string } | { tell: string } | { quiet: true } | { owe: true }
+// The server keeps to the same limits (server/gateway/handlers.py).
+export const MAX_REPLIES = 4
+export const MAX_REPLY_CHARS = 64
+
+// Behind a list or quote mark, in bold or code marks, in any case.
+const MARKER = /^[\s>*_`+-]*reply buttons[\s*_`]*:[*_`]*(.*)$/i
+const DRESSING = /^[\s"'`*_\u201c\u201d\u2018\u2019]+|[\s"'`*_\u201c\u201d\u2018\u2019]+$/g
+
+// A label as a button shows it. One that also holds such a mark inside keeps them all:
+// they belong to its words, as in: Run "npm test"
+function plainLabel(label: string): string {
+	const plain = label.replace(DRESSING, '')
+	const marks = (label.match(DRESSING) ?? []).join('').replace(/\s/g, '')
+	return [...marks].some(mark => plain.includes(mark)) ? label.trim() : plain
+}
+
+// The replies an agent offers John on the last line of its closing message, and the message
+// without that line. A line that offers nothing usable stays in the text.
+export function offeredReplies(said: string): { text: string; replies: string[] } {
+	const lines = said.trimEnd().split(/\r?\n/)
+	const labels = MARKER.exec(lines.pop() ?? '')?.[1]?.split('|') ?? []
+	const replies: string[] = []
+	for (const label of labels.map(plainLabel)) {
+		const isRepeat = replies.some(reply => reply.toLowerCase() === label.toLowerCase())
+		if (label !== '' && label.length <= MAX_REPLY_CHARS && !isRepeat) replies.push(label)
+	}
+	if (replies.length === 0) return { text: said, replies }
+	return { text: lines.join('\n').trimEnd(), replies: replies.slice(0, MAX_REPLIES) }
+}
+
+export type TurnEnd = { submit: string } | { tell: string; replies: string[] } | { quiet: true } | { owe: true }
 
 export type TurnEndFacts = {
 	// Phone messages received and not yet delivered.
@@ -38,7 +71,10 @@ export type TurnEndFacts = {
 export function turnEndPlan(at: TurnEndFacts): TurnEnd {
 	if (at.held.length > 0) return { submit: [...at.held, AWAY_NOTE].join('\n\n') }
 	if (!at.isPolling) return { quiet: true }
-	if (at.isTold) return isNothingNew(at.said) ? { quiet: true } : { tell: at.said }
+	if (at.isTold) {
+		const { text, replies } = offeredReplies(at.said)
+		return isNothingNew(text) ? { quiet: true } : { tell: text, replies }
+	}
 	if (at.isAgentWorking && !at.hasHisWords) return { quiet: true }
 	return { owe: true }
 }
