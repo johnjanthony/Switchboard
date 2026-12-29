@@ -68,7 +68,7 @@ fun replyNotice(state: String, sender: String, text: String): String? {
 		"answered" -> "You had already answered that permission request, so this was not passed on."
 		"unclear" -> "That was not a clear yes, so the permission request is still open. Say allow or deny."
 		"ended" -> "That permission request was already over, so this changed nothing."
-		"overtaken" -> "$sender has asked you something since, so this was not sent. Answer its question, or say it in your own words."
+		"overtaken" -> "$sender has a question open for you, so this was not sent. Answer that question in its own message: a reply here would close it."
 		"late" -> "Your reply to $sender has not reached Switchboard yet. It will keep trying for a day."
 		"expired" -> "Your reply to $sender did not get through within a day, so it was dropped."
 		else -> "Your reply to $sender could not be delivered."

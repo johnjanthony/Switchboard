@@ -2,6 +2,7 @@ package io.github.johnjanthony.switchboard
 
 import io.github.johnjanthony.switchboard.network.ChannelMessage
 import io.github.johnjanthony.switchboard.network.ConversationMember
+import io.github.johnjanthony.switchboard.network.Pending
 import io.github.johnjanthony.switchboard.reply.ReplyTo
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -40,6 +41,14 @@ class OfferPolicyTest {
 		assertTrue(live(listOf(offer), taken = setOf("-b")).isEmpty())
 		assertTrue(live(listOf(offer), sending = true).isEmpty())
 		assertTrue(live(listOf(offer), active = false).isEmpty())
+	}
+
+	@Test fun `an agent asks while a question is open that a message to it would close`() {
+		fun question(sender: String, cancelled: Boolean = false, background: Boolean = false) =
+			Pending(sender, "r-$sender", "Which?", cancelled = cancelled, background = background)
+		assertEquals(setOf("A"), askingSenders(listOf(question("A"), question("B", background = true), question("C", cancelled = true))))
+		assertEquals(setOf("A"), askingSenders(listOf(question("A", background = true), question("A"))))
+		assertEquals(emptySet<String>(), askingSenders(emptyList()))
 	}
 
 	@Test fun `only a notice offers`() {

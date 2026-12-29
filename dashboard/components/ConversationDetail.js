@@ -2,7 +2,7 @@ import { html, useState, useEffect } from "../vendor/htm-preact.js";
 import {
 	memberState, isActive, predecessorTitle, ringForMember, ringSeverity,
 	derivePendingSends, pendingSendsNeedTick, restoreDraft, PENDING_SEND_STATUS,
-	liveOffers, areWordsOnTheirWay,
+	liveOffers, askingSenders, areWordsOnTheirWay,
 } from "../derive.js";
 import { renderMarkdown } from "../markdown.js";
 import { documentPillHtml } from "../document.js";
@@ -331,7 +331,7 @@ export function ConversationDetail({ store }) {
 		seen: state.seenSends, nowMs: Date.now(), connected: state.connected,
 	});
 	const offers = liveOffers({
-		messages: conv && conv.messages, askingSenders: pendings.map((p) => p.sender), taken: state.takenOffers,
+		messages: conv && conv.messages, askingSenders: askingSenders(pendings), taken: state.takenOffers,
 		isSending: areWordsOnTheirWay(id, pendingSends, state.messageCommands), isActive: active,
 	});
 	const sendActions = {

@@ -35,6 +35,12 @@ class PendingReconcilerTest {
 	}
 
 	@Test
+	fun `pendingFromNode knows a background question, and takes any other for a blocking one`() {
+		assertEquals(true, pendingFromNode("req-1", "Claude", "Later?", false, "m1", null, background = true)?.background)
+		assertEquals(false, pendingFromNode("req-1", "Claude", "Proceed?", false, "m1", null)?.background)
+	}
+
+	@Test
 	fun `pendingFromNode tolerates a null msgId`() {
 		val p = pendingFromNode("req-1", "Claude", "Proceed?", false, null, null)
 		assertNull(p?.msgId)

@@ -23,7 +23,8 @@ fun answeredQuestionMsgIds(messages: List<Pair<String, ChannelMessage>>): Set<St
  * Build a Pending from one pending_questions child's fields, or null if a required field
  * (sender, questionText) is absent. requestId is the child key. Mirrors the server node
  * written by add_pending_question_record: {sender, questionText, cancelled, msgId,
- * suggestions, ...}; presence of the child means the question is genuinely pending.
+ * suggestions, ...}; presence of the child means the question is genuinely pending. The
+ * server writes background only when it is true.
  */
 fun pendingFromNode(
 	requestId: String,
@@ -33,6 +34,7 @@ fun pendingFromNode(
 	msgId: String?,
 	suggestions: List<String>?,
 	cliSessionId: String? = null,
+	background: Boolean = false,
 ): Pending? {
 	if (sender == null || questionText == null) return null
 	return Pending(
@@ -43,5 +45,6 @@ fun pendingFromNode(
 		msgId = msgId,
 		suggestions = suggestions,
 		cliSessionId = cliSessionId,
+		background = background,
 	)
 }

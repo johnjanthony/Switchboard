@@ -60,7 +60,7 @@ class ReplyPolicyTest {
 	}
 
 	@Test fun `an offer that a question overtook was not sent, and the question stays`() {
-		assertEquals("A has asked you something since, so this was not sent. Answer its question, or say it in your own words. You said: Merge it", replyNotice("overtaken", "A", "Merge it"))
+		assertEquals("A has a question open for you, so this was not sent. Answer that question in its own message: a reply here would close it. You said: Merge it", replyNotice("overtaken", "A", "Merge it"))
 		assertFalse(endsQuestion("overtaken"))
 	}
 

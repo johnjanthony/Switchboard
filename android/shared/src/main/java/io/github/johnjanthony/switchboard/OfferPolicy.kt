@@ -2,12 +2,13 @@ package io.github.johnjanthony.switchboard
 
 import io.github.johnjanthony.switchboard.network.ChannelMessage
 import io.github.johnjanthony.switchboard.network.ConversationMember
+import io.github.johnjanthony.switchboard.network.Pending
 import io.github.johnjanthony.switchboard.reply.ReplyTo
 
 /**
  * The replies each message still offers, by message id: those of an agent's newest message, until
- * John sends anything, and never while that agent asks him something. A tapped offer must not
- * close a question. Operator's dashboard/derive.js has the same rule.
+ * John sends anything, and never while that agent is one of [askingSenders]. A tapped offer must
+ * not close a question. Operator's dashboard/derive.js has the same rule.
  *
  * [messages] may be in any order. The ids say which is newer, while on the screen an answer
  * stands under its question. [taken] are the messages whose offer he took on this phone.
@@ -26,6 +27,10 @@ fun liveOffers(
 	}
 	return live
 }
+
+/** The agents with a question open that a message to them would close. One asked in the background stays open. */
+fun askingSenders(questions: Collection<Pending>): Set<String> =
+	questions.filter { !it.cancelled && !it.background }.mapTo(mutableSetOf()) { it.sender }
 
 /** Whom a reply to the offer of [messageId] goes to: the one member of that name, if there is exactly one. Without one the server looks for the agent by its name. */
 fun offerReplyTo(convId: String, messageId: String, sender: String, members: List<ConversationMember>): ReplyTo {

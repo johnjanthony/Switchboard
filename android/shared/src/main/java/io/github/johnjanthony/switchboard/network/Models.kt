@@ -30,6 +30,8 @@ data class Pending(
 	val msgId: String? = null,
 	val suggestions: List<String>? = null,
 	val cliSessionId: String? = null,
+	/** Its agent does not wait on it, so a message to the agent leaves it open. */
+	val background: Boolean = false,
 )
 
 const val AGENT_STATUS_RECENCY_MS = 30L * 60L * 1000L  // 30 minutes

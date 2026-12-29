@@ -575,6 +575,7 @@ export function createStore(deps) {
 					suggestions: record.suggestions,
 					msgId: record.msgId,
 					askedAt: record.askedAt,
+					background: record.background === true,
 					firstObservedMs,
 				});
 			}

@@ -406,8 +406,19 @@ test('mergeConversationPending builds pendingsFlat from camelCase keys, dropping
 		suggestions: ['a'],
 		msgId: 'm1',
 		askedAt: '2026-06-15T00:00:00.000Z',
+		background: false,
 		firstObservedMs: 5000,
 	});
+});
+
+test('pendingsFlat says which question was asked in the background', () => {
+	const { store } = makeStore();
+	store.upsertConversationMeta('c1', { state: 'active' });
+	store.mergeConversationPending('c1', {
+		r1: { sender: 'A', questionText: 'later?', cancelled: false, background: true },
+		r2: { sender: 'A', questionText: 'now?', cancelled: false },
+	});
+	assert.deepEqual(store.getState().pendingsFlat.map((p) => [p.requestId, p.background]), [['r1', true], ['r2', false]]);
 });
 
 test('pendingsFlat firstObservedMs is stable across re-emits of the same (convId,requestId)', () => {

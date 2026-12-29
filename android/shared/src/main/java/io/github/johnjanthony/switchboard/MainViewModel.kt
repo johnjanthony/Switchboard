@@ -876,6 +876,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 						suggestions = child.child("suggestions").getValue(object :
 							com.google.firebase.database.GenericTypeIndicator<List<String>>() {}),
 						cliSessionId = child.child("cliSessionId").getValue(String::class.java),
+						background = child.child("background").getValue(Boolean::class.java) ?: false,
 					)
 					if (p != null) parsed[requestId] = p
 				}

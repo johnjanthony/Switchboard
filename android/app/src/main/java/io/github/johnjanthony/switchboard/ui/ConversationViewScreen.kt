@@ -57,6 +57,7 @@ import io.github.johnjanthony.switchboard.SeenSend
 import io.github.johnjanthony.switchboard.SlashCommand
 import io.github.johnjanthony.switchboard.SlashCommandPolicy
 import io.github.johnjanthony.switchboard.areWordsOnTheirWay
+import io.github.johnjanthony.switchboard.askingSenders
 import io.github.johnjanthony.switchboard.listen.ListenState
 import io.github.johnjanthony.switchboard.liveOffers
 import io.github.johnjanthony.switchboard.network.ChannelMessage
@@ -130,7 +131,7 @@ fun ConversationViewScreen(
 
 	val isSending = areWordsOnTheirWay(pendingSends, isReplyQueued)
 	val offers = remember(messages, currentPending, takenOffers, isSending, row.state) {
-		liveOffers(messages, activePending.values.mapTo(mutableSetOf()) { it.sender }, takenOffers, isSending, isActive = row.state == "active")
+		liveOffers(messages, askingSenders(currentPending.values), takenOffers, isSending, isActive = row.state == "active")
 	}
 
 	// Keyed on the conversation and the questions themselves, not their number: a tapped

@@ -595,9 +595,15 @@ export function sessionReplyNote(reply) {
 
 // ---- The replies a message offers ----
 
+// The agents with a question open that a message to them would close. One asked in the
+// background stays open.
+export function askingSenders(pendings) {
+	return [...new Set(pendings.filter((p) => !p.background).map((p) => p.sender))];
+}
+
 // Those of an agent's newest message, by message id, until John sends anything, and never
-// while that agent asks him something: a taken offer must not close a question. The phone's
-// OfferPolicy.kt has the same rule. The ids say which message is newer; they sort by their
+// while that agent is one of askingSenders: a taken offer must not close a question. The
+// phone's OfferPolicy.kt has the same rule. The ids say which message is newer; they sort by their
 // characters, which localeCompare does not do.
 export function liveOffers({ messages, askingSenders, taken, isSending, isActive }) {
 	const live = {};
@@ -632,7 +638,7 @@ export function areWordsOnTheirWay(convId, pendingSends, queued) {
 export function offerReplyNote(state, sender, text) {
 	const said = `You said: ${text}`;
 	if (state === 'delivered') return null;
-	if (state === 'overtaken') return `${sender} has asked you something since, so this was not sent. Answer its question, or say it in your own words. ${said}`;
+	if (state === 'overtaken') return `${sender} has a question open for you, so this was not sent. Answer it in its box below. ${said}`;
 	if (state === 'held') return `${sender} is not running, and gets this when it is resumed. ${said}`;
 	return `This was not delivered to ${sender}. ${said}`;
 }

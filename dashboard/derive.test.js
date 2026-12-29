@@ -684,6 +684,12 @@ test('liveOffers: none while that agent asks, once taken, while his words are on
 	assert.deepEqual(live(OFFER, { isActive: false }), {});
 });
 
+test('askingSenders: who has a question open that a message to them would close', () => {
+	assert.deepEqual(derive.askingSenders([{ sender: 'A', background: false }, { sender: 'B', background: true }]), ['A']);
+	assert.deepEqual(derive.askingSenders([{ sender: 'A', background: true }, { sender: 'A' }]), ['A']);
+	assert.deepEqual(derive.askingSenders([]), []);
+});
+
 test('liveOffers: a taken offer does not bring back an older one', () => {
 	assert.deepEqual(live({ '-a': offering('A', ['Old']), ...OFFER }, { taken: ['-b'] }), {});
 });
@@ -725,7 +731,7 @@ test('areWordsOnTheirWay: a queued reply to one agent counts, in its own convers
 test('offerReplyNote names the agent, and says nothing of a reply that arrived', () => {
 	const note = (state) => derive.offerReplyNote(state, 'Claude Win', 'Merge it');
 	assert.equal(note('delivered'), null);
-	assert.equal(note('overtaken'), 'Claude Win has asked you something since, so this was not sent. Answer its question, or say it in your own words. You said: Merge it');
+	assert.equal(note('overtaken'), 'Claude Win has a question open for you, so this was not sent. Answer it in its box below. You said: Merge it');
 	assert.equal(note('held'), 'Claude Win is not running, and gets this when it is resumed. You said: Merge it');
 	for (const state of ['failed', 'whatever']) assert.equal(note(state), 'This was not delivered to Claude Win. You said: Merge it');
 });
