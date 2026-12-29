@@ -40,6 +40,8 @@ async def _until(cond, cap: int = 200, dt: float = 0.005) -> bool:
 
 
 def _events(log_path):
+	if not log_path.exists():
+		return []
 	return [json.loads(line) for line in log_path.read_text().splitlines() if line]
 
 
@@ -83,6 +85,11 @@ class _SingleAnswerBackend:
 
 	async def mark_question_cancelled(self, conversation_id, request_id):
 		self.cancelled.append((conversation_id, request_id))
+
+
+def test_a_log_not_written_yet_has_no_events(tmp_path):
+	"""The tests below poll the log, and under load they look before its first line."""
+	assert _events(tmp_path / "log.jsonl") == []
 
 
 @pytest.mark.asyncio
