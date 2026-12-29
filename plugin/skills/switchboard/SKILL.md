@@ -221,7 +221,7 @@ A ref-less `join_conversation()` from a session already in a conversation rejoin
 
 - **Alive** — your CLI session is bound; you are running and responsive.
 - **Dormant** — your CLI session exited (SessionEnd hook fired); you are retained in the conversation for revival via resume or combine. The conversation stays Active.
-- **Permanently lost** — your session exited via `clear` or `compact` (unrecoverable). Non-resumable.
+- **Permanently lost** — your session exited via `clear` (unrecoverable). Non-resumable.
 
 ## Session-fallback rule
 

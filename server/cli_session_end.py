@@ -3,11 +3,14 @@
 Called by:
 - POST /session_end (_build_session_end_route in server/main.py), the Claude Code mod's session.end hook
 
-reason values:
-- "logout"        — agent typed /exit; member dormant but resumable
-- "clear"         — /clear command; member permanently lost (no resume)
-- "compact"       — context compaction; member permanently lost (no resume)
-- "other"         — fallback for anything else; member dormant but resumable
+reason values, as the engine's session.end names them:
+- "clear"              — /clear started a fresh session; member permanently lost (no resume)
+- "prompt_input_exit"  — the person left (/exit, Ctrl+C, Ctrl+D); member dormant but resumable
+- "resume"             — another session took its place in the process; dormant but resumable
+- "logout"             — dormant but resumable
+- "other"              — a -p run done, a signal, or Claude Code restarting itself (/tui); dormant but resumable
+- "unload"             — the plugin was turned off while the session goes on; dormant but resumable
+Any other value is treated like "other".
 """
 
 from __future__ import annotations
@@ -15,7 +18,7 @@ from typing import Callable
 
 from server.member_lifecycle import close_revive_window, make_member_dormant
 
-PERMANENTLY_LOST_REASONS = {"clear", "compact"}
+PERMANENTLY_LOST_REASONS = {"clear"}
 
 
 async def handle_session_end(
@@ -83,9 +86,9 @@ async def end_pendings(registry, backend, logger, conversation_id: str, session_
 	# Live futures are cancelled - freeing the asker instead of a 24h wait -
 	# and the awaiting coroutine's CancelledError arm performs the Firebase
 	# cancel, so no direct write happens here. Parked records (future=None,
-	# T-001) have no coroutine: on a resumable end (logout/other) the question
+	# T-001) have no coroutine: on a resumable end (any reason but clear) the question
 	# SURVIVES - it stays parked and phone-answerable, and the answer notice
-	# queues for delivery on resume. On a permanent end (clear/compact)
+	# queues for delivery on resume. On a permanent end (clear)
 	# nothing can ever deliver the answer, so the record terminates properly:
 	# Firebase cancel + replay memory, the pair the old remove()-only path
 	# forgot (ghost questions that resurrected across restarts).

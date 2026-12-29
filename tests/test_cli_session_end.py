@@ -72,17 +72,30 @@ async def test_dormant_mark():
 	assert "s-1" not in registry.session_to_conversation_id
 
 
-@pytest.mark.asyncio
-async def test_permanently_lost_on_clear_or_compact():
-	"""SessionEnd with reason='compact' (or 'clear') sets session_lost_permanently."""
+async def _ended(reason: str):
+	"""The member of a session that ended for this reason."""
 	from tests.conftest import make_active_conversation
 	registry = Registry()
 	conv = make_active_conversation(conversation_id="conv-1", member_session_id="s-1", sender="Claude")
 	registry.conversations["conv-1"] = conv
 	registry.bind_session("s-1", "conv-1")
+	await handle_session_end(registry=registry, session_id="s-1", reason=reason, now=_fixed_now)
+	return conv.members_active["s-1"]
 
-	await handle_session_end(registry=registry, session_id="s-1", reason="compact", now=_fixed_now)
-	assert conv.members_active["s-1"].session_lost_permanently is True
+
+@pytest.mark.asyncio
+async def test_permanently_lost_on_clear():
+	"""A /clear leaves nothing to resume."""
+	assert (await _ended("clear")).session_lost_permanently is True
+
+
+# The engine's other reasons, and two it never sends: "compact" was once listed as permanent.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reason", ["prompt_input_exit", "logout", "resume", "other", "unload", "compact", "no such reason"])
+async def test_every_other_reason_is_resumable(reason):
+	member = await _ended(reason)
+	assert member.alive is False
+	assert member.session_lost_permanently is False
 
 
 @pytest.mark.asyncio
