@@ -592,3 +592,47 @@ export function sessionReplyNote(reply) {
 	if (reply.state === 'held') return `It is not running, and gets this when it is resumed. ${said}`;
 	return `This was not delivered. ${said}`;
 }
+
+// ---- The replies a message offers ----
+
+// Those of an agent's newest message, by message id, until John sends anything, and never
+// while that agent asks him something: a taken offer must not close a question. The phone's
+// OfferPolicy.kt has the same rule. The ids say which message is newer; they sort by their
+// characters, which localeCompare does not do.
+export function liveOffers({ messages, askingSenders, taken, isSending, isActive }) {
+	const live = {};
+	if (!isActive || isSending) return live;
+	const heardFrom = new Set();
+	for (const id of Object.keys(messages || {}).sort().reverse()) {
+		const m = messages[id];
+		if (!m) continue;
+		if (m.type === 'human') break;
+		const isNewest = !heardFrom.has(m.sender);
+		heardFrom.add(m.sender);
+		const replies = m.suggestions || [];
+		if (isNewest && m.type === 'notify' && replies.length > 0 && !taken.includes(id) && !askingSenders.includes(m.sender)) live[id] = replies;
+	}
+	return live;
+}
+
+// The session of the one member of that name, else null: the server then looks for the agent by its name.
+export function sessionOfSender(members, sender) {
+	const named = Object.values(members || {}).filter((m) => m && m.sender === sender);
+	return named.length === 1 ? named[0].cli_session_id || null : null;
+}
+
+// Whether words of his have yet to reach the conversation: one of its pending sends, or a
+// queued reply to one agent, which that list leaves out.
+export function areWordsOnTheirWay(convId, pendingSends, queued) {
+	return pendingSends.some((row) => row.state !== 'expired' && row.state !== 'notDelivered')
+		|| Object.values(queued || {}).some((cmd) => !!cmd && cmd.via === 'notification' && cmd.conversation_id === convId);
+}
+
+// What became of an offered reply John took, or null when it arrived. The phone's replyNotice is its twin.
+export function offerReplyNote(state, sender, text) {
+	const said = `You said: ${text}`;
+	if (state === 'delivered') return null;
+	if (state === 'overtaken') return `${sender} has asked you something since, so this was not sent. Answer its question, or say it in your own words. ${said}`;
+	if (state === 'held') return `${sender} is not running, and gets this when it is resumed. ${said}`;
+	return `This was not delivered to ${sender}. ${said}`;
+}

@@ -12,9 +12,12 @@ import {
 	answerCmd, resumeCmd, combineCmd, forceEndCmd,
 	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd,
 	conveneCmd, ackSessionCmd, stopCmd, handOffCmd, messageCmd, deleteMessageCmd, dismissAdminNotificationCmd,
-	sessionReplyCmd,
+	sessionReplyCmd, offerReplyCmd,
 } from './commands.js';
-import { updateSeenSends, pruneDeliveredSends, commandIdsIn, ringsFromSessions, quotaFromNode } from './derive.js';
+import {
+	updateSeenSends, pruneDeliveredSends, commandIdsIn, ringsFromSessions, quotaFromNode,
+	sessionOfSender, offerReplyNote,
+} from './derive.js';
 
 export function createStore(deps) {
 	const { fb, paths, storage, nowMs, requestStatus } = deps;
@@ -268,6 +271,26 @@ export function createStore(deps) {
 		notify();
 	}
 
+	// Calls back once, with what became of a reply. Returns how to stop waiting for that.
+	function awaitReceipt(key, onOutcome) {
+		let unsub = null;
+		let isOver = false;
+		const stop = () => {
+			isOver = true;
+			if (unsub) unsub();
+			unsub = null;
+		};
+		const listening = fb.onValue(paths.replyResult(key), (val) => {
+			if (!val || !val.state || isOver) return;
+			stop();
+			onOutcome(val.state);
+		});
+		// The receipt may have been there already, before there was anything to let go of.
+		if (isOver) listening();
+		else unsub = listening;
+		return stop;
+	}
+
 	// Not awaited: with no connection the write settles only when there is one again.
 	function replyToSession(sessionId, text) {
 		const c = sessionReplyCmd(sessionId, state.sessions[sessionId] || {}, text, fb.nowIso);
@@ -281,17 +304,30 @@ export function createStore(deps) {
 			letGoOfReceipt();
 			setPaneError('global', String(err && err.message ? err.message : err));
 		});
-		let isKnown = false;
-		const unsub = fb.onValue(paths.replyResult(pushed.key), (val) => {
-			if (!val || !val.state || isKnown) return;
-			isKnown = true;
-			if (isCurrent()) state.sessionReply = { text, state: val.state };
-			letGoOfReceipt();
+		receiptUnsub = awaitReceipt(pushed.key, (outcome) => {
+			if (isCurrent()) state.sessionReply = { text, state: outcome };
 			notify();
 		});
-		// The receipt may have been there already, before there was anything to let go of.
-		if (isKnown) unsub();
-		else receiptUnsub = unsub;
+		notify();
+	}
+
+	// Sends a reply that a message offered to the agent that offered it. Its buttons go at
+	// once and stay gone, unless the reply could not even be stored.
+	function takeOffer(convId, msgId, sender, text) {
+		if (state.takenOffers.includes(msgId)) return;
+		state.takenOffers = [...state.takenOffers, msgId];
+		const { members } = state.conversations[convId] || {};
+		const c = offerReplyCmd(convId, msgId, sender, sessionOfSender(members, sender), text, fb.nowIso);
+		const pushed = fb.pushValue(c.path, c.value);
+		const letGo = awaitReceipt(pushed.key, (outcome) => {
+			const note = offerReplyNote(outcome, sender, text);
+			if (note !== null) setPaneError('global', note);
+		});
+		Promise.resolve(pushed).catch((err) => {
+			letGo();
+			state.takenOffers = state.takenOffers.filter((id) => id !== msgId);
+			setPaneError('global', String(err && err.message ? err.message : err));
+		});
 		notify();
 	}
 
@@ -655,6 +691,7 @@ export function createStore(deps) {
 		stopSession,
 		openSessionWords,
 		replyToSession,
+		takeOffer,
 		handOffSession,
 		conveneSelected,
 		spawnFresh,
@@ -729,6 +766,8 @@ function initialState(storage) {
 		adminNotifications: {},
 		messageCommands: {},
 		seenSends: {},
+		// The messages whose offered reply he took here, before the server has said anything.
+		takenOffers: [],
 		connected: true,
 		widget: { rings: {}, quota: null, status: null, serverAt: null },
 		selectedConversationId: null,

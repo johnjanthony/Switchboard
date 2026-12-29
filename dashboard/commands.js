@@ -111,6 +111,19 @@ export function sessionReplyCmd(sessionId, record, text, nowIsoFn) {
 	};
 }
 
+// A reply that the message [msgId] offered, to the agent that offered it. Without a session
+// the server looks for the agent by its name.
+export function offerReplyCmd(convId, msgId, sender, sessionId, text, nowIsoFn) {
+	const to = { message_id: msgId, type: 'notify', sender };
+	if (sessionId) {
+		to.session_id = sessionId;
+	}
+	return {
+		path: 'message_commands',
+		value: { conversation_id: convId, text, issued_at: nowIsoFn(), via: 'notification', reply_to: to },
+	};
+}
+
 export function deleteMessageCmd(key) {
 	return { path: `message_commands/${key}`, value: null };
 }

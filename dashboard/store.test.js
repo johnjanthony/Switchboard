@@ -2,10 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createStore } from './store.js';
 import * as paths from './schema.js';
-import { pendingCountFor } from './derive.js';
+import { pendingCountFor, offerReplyNote } from './derive.js';
 import {
 	answerCmd, resumeCmd, combineCmd, forceEndCmd, conveneCmd, ackSessionCmd, stopCmd, handOffCmd, sessionReplyCmd,
-	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd, messageCmd,
+	spawnFreshCmd, awayOnCmd, awayOffCmd, setHiddenCmd, messageCmd, offerReplyCmd,
 } from './commands.js';
 
 function makeFakeStorage(initial = {}) {
@@ -68,6 +68,7 @@ test('initialState shape is exactly the contract', () => {
 		adminNotifications: {},
 		messageCommands: {},
 		seenSends: {},
+		takenOffers: [],
 		connected: true,
 		widget: { rings: {}, quota: null, status: null, serverAt: null },
 		selectedConversationId: null,
@@ -874,4 +875,82 @@ test('a reply the database refuses is an error in the pane', async () => {
 	assert.equal(store.getState().sessionReply, null);
 	assert.equal(live.has('reply_results/-R1'), false);
 	assert.match(JSON.stringify(store.getState()), /denied/);
+});
+
+// -- a reply that a message offered -----------------------------------------------
+
+function offerStore(fb) {
+	const { store } = makeStore({ fb });
+	store.mergeConversationMembers('c1', { A: { sender: 'A', cli_session_id: 's1' } });
+	return store;
+}
+
+test('a taken offer goes to the agent that made it, and is gone before any receipt', () => {
+	const { fb, live } = listenFb();
+	const store = offerStore(fb);
+	store.takeOffer('c1', '-m1', 'A', 'Merge it');
+	assert.deepEqual(fb.calls.pushed, [offerReplyCmd('c1', '-m1', 'A', 's1', 'Merge it', fb.nowIso)]);
+	assert.deepEqual(store.getState().takenOffers, ['-m1']);
+	live.get('reply_results/-R1')(null);
+	live.get('reply_results/-R1')({ state: 'delivered' });
+	assert.equal(live.has('reply_results/-R1'), false);
+	assert.deepEqual(store.getState().takenOffers, ['-m1']);
+	assert.deepEqual(store.getState().paneErrors, {});
+});
+
+test('an offer of an agent that is no member is taken without a session', () => {
+	const { fb } = listenFb();
+	const { store } = makeStore({ fb });
+	store.takeOffer('c1', '-m1', 'A', 'Merge it');
+	assert.deepEqual(fb.calls.pushed, [offerReplyCmd('c1', '-m1', 'A', null, 'Merge it', fb.nowIso)]);
+});
+
+test('a second click on an offer sends nothing', () => {
+	const { fb } = listenFb();
+	const store = offerStore(fb);
+	store.takeOffer('c1', '-m1', 'A', 'Merge it');
+	store.takeOffer('c1', '-m1', 'A', 'Leave it');
+	assert.equal(fb.calls.pushed.length, 1);
+});
+
+test('a receipt that is no delivery is a notice above the panes, and the offer stays taken', () => {
+	for (const outcome of ['overtaken', 'held', 'failed']) {
+		const { fb, live } = listenFb();
+		const store = offerStore(fb);
+		store.takeOffer('c1', '-m1', 'A', 'Merge it');
+		live.get('reply_results/-R1')({ state: outcome });
+		assert.deepEqual(store.getState().paneErrors, { global: offerReplyNote(outcome, 'A', 'Merge it') });
+		assert.deepEqual(store.getState().takenOffers, ['-m1']);
+		assert.equal(live.has('reply_results/-R1'), false);
+	}
+});
+
+test('each reply waits for its own receipt, whatever is opened or sent meanwhile', () => {
+	const { fb, live } = listenFb();
+	let n = 0;
+	fb.pushValue = (path, value) => { fb.calls.pushed.push({ path, value }); return Object.assign(Promise.resolve(), { key: `-R${++n}` }); };
+	const store = offerStore(fb);
+	store.setSessions({ s1: { sender: 'A', conversation_id: 'c1' } });
+	store.takeOffer('c1', '-m1', 'A', 'Merge it');
+	store.takeOffer('c1', '-m2', 'B', 'Run them');
+	store.openSessionWords('s1');
+	store.replyToSession('s1', 'Yes');
+	live.get('reply_results/-R2')({ state: 'delivered' });
+	live.get('reply_results/-R1')({ state: 'failed' });
+	assert.deepEqual(store.getState().paneErrors, { global: offerReplyNote('failed', 'A', 'Merge it') });
+	assert.equal(store.getState().sessionReply.state, 'sent');
+	live.get('reply_results/-R3')({ state: 'delivered' });
+	assert.equal(store.getState().sessionReply.state, 'delivered');
+});
+
+test('a taken offer that the database refuses comes back, with the error', async () => {
+	const { fb, live } = listenFb();
+	fb.pushValue = () => Object.assign(Promise.reject(new Error('denied')), { key: '-R1' });
+	const store = offerStore(fb);
+	store.takeOffer('c1', '-m1', 'A', 'Merge it');
+	assert.deepEqual(store.getState().takenOffers, ['-m1']);
+	await new Promise((r) => setTimeout(r, 0));
+	assert.deepEqual(store.getState().takenOffers, []);
+	assert.deepEqual(store.getState().paneErrors, { global: 'denied' });
+	assert.equal(live.has('reply_results/-R1'), false);
 });

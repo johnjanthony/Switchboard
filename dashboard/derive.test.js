@@ -643,3 +643,89 @@ test('sessionReplyNote says what became of a reply', () => {
 	assert.match(note('held'), /^It is not running, and gets this when it is resumed\./);
 	assert.match(note('failed'), /^This was not delivered\./);
 });
+
+// -- the replies a message offers: the cases of the phone's OfferPolicyTest -------
+
+const offering = (sender, suggestions, type = 'notify') => ({ sender, type, text: 't', ...(suggestions ? { suggestions } : {}) });
+const OFFER = { '-b': offering('A', ['Merge it', 'Leave it']) };
+const live = (messages, over) => derive.liveOffers({ messages, askingSenders: [], taken: [], isSending: false, isActive: true, ...over });
+
+test("liveOffers: an agent's newest message offers its replies, an older one does not", () => {
+	assert.deepEqual(live({ '-a': offering('A', ['Old']), ...OFFER }), { '-b': ['Merge it', 'Leave it'] });
+	assert.deepEqual(live({}), {});
+	assert.deepEqual(live(undefined), {});
+});
+
+test('liveOffers: anything newer from that agent ends the offer', () => {
+	for (const type of ['notify', 'question', 'agent_msg', 'document']) {
+		assert.deepEqual(live({ ...OFFER, '-c': offering('A', null, type) }), {}, type);
+	}
+});
+
+test('liveOffers: anything of his after it ends the offer, in whatever order the rows come', () => {
+	assert.deepEqual(live({ '-c': offering('John', null, 'human'), ...OFFER }), {});
+	assert.deepEqual(live({ ...OFFER, '-a': offering('John', null, 'human') }), { '-b': ['Merge it', 'Leave it'] });
+});
+
+test('liveOffers: newer is what its id says, an upper-case letter before a lower-case one', () => {
+	assert.deepEqual(live({ '-Oa': offering('A', ['New']), '-OZ': offering('A', ['Old']) }), { '-Oa': ['New'] });
+});
+
+test("liveOffers: another agent's message leaves it, and two agents may each offer", () => {
+	assert.deepEqual(Object.keys(live({ ...OFFER, '-c': offering('B', ['Run them']) })).sort(), ['-b', '-c']);
+	assert.deepEqual(Object.keys(live({ ...OFFER, '-c': offering('B') })), ['-b']);
+});
+
+test('liveOffers: none while that agent asks, once taken, while his words are on their way, or in an ended conversation', () => {
+	assert.deepEqual(live(OFFER, { askingSenders: ['A'] }), {});
+	assert.deepEqual(Object.keys(live(OFFER, { askingSenders: ['B'] })), ['-b']);
+	assert.deepEqual(live(OFFER, { taken: ['-b'] }), {});
+	assert.deepEqual(live(OFFER, { isSending: true }), {});
+	assert.deepEqual(live(OFFER, { isActive: false }), {});
+});
+
+test('liveOffers: a taken offer does not bring back an older one', () => {
+	assert.deepEqual(live({ '-a': offering('A', ['Old']), ...OFFER }, { taken: ['-b'] }), {});
+});
+
+test('liveOffers: only a notice offers', () => {
+	assert.deepEqual(live({ '-b': offering('A', ['Yes', 'No'], 'question') }), {});
+	assert.deepEqual(live({ '-b': offering('A', []) }), {});
+	assert.deepEqual(live({ '-b': null }), {});
+});
+
+test('sessionOfSender: the one member of that name, else none', () => {
+	const members = { A: { sender: 'A', cli_session_id: 'sid-a' }, B: { sender: 'B', cli_session_id: 'sid-b' } };
+	assert.equal(derive.sessionOfSender(members, 'A'), 'sid-a');
+	assert.equal(derive.sessionOfSender({ ...members, A2: { sender: 'A', cli_session_id: 'sid-a2' } }, 'A'), null);
+	assert.equal(derive.sessionOfSender(members, 'C'), null);
+	assert.equal(derive.sessionOfSender({ A: { sender: 'A', cli_session_id: '' } }, 'A'), null);
+	assert.equal(derive.sessionOfSender(undefined, 'A'), null);
+});
+
+test('areWordsOnTheirWay: until they arrive, or will not', () => {
+	const onTheirWay = (states, queued = {}) => derive.areWordsOnTheirWay('c1', states.map((state) => ({ state })), queued);
+	assert.equal(onTheirWay([]), false);
+	for (const state of ['sending', 'offline', 'notPickedUp']) assert.equal(onTheirWay([state]), true, state);
+	for (const state of ['expired', 'notDelivered']) assert.equal(onTheirWay([state]), false, state);
+	assert.equal(onTheirWay(['notDelivered', 'sending']), true);
+	assert.deepEqual(Object.keys(PENDING_SEND_STATUS).sort(), ['expired', 'notDelivered', 'notPickedUp', 'offline', 'sending']);
+});
+
+test('areWordsOnTheirWay: a queued reply to one agent counts, in its own conversation', () => {
+	const onTheirWay = (cmd) => derive.areWordsOnTheirWay('c1', [], { k: cmd });
+	assert.equal(onTheirWay({ via: 'notification', conversation_id: 'c1', text: 'x' }), true);
+	assert.equal(onTheirWay({ via: 'notification', conversation_id: 'c2', text: 'x' }), false);
+	// A typed one is judged by its state, among the sends.
+	assert.equal(onTheirWay({ conversation_id: 'c1', text: 'x' }), false);
+	assert.equal(onTheirWay(null), false);
+	assert.equal(derive.areWordsOnTheirWay('c1', [], undefined), false);
+});
+
+test('offerReplyNote names the agent, and says nothing of a reply that arrived', () => {
+	const note = (state) => derive.offerReplyNote(state, 'Claude Win', 'Merge it');
+	assert.equal(note('delivered'), null);
+	assert.equal(note('overtaken'), 'Claude Win has asked you something since, so this was not sent. Answer its question, or say it in your own words. You said: Merge it');
+	assert.equal(note('held'), 'Claude Win is not running, and gets this when it is resumed. You said: Merge it');
+	for (const state of ['failed', 'whatever']) assert.equal(note(state), 'This was not delivered to Claude Win. You said: Merge it');
+});

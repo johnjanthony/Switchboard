@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
 	answerCmd, awayOnCmd, awayOffCmd, spawnFreshCmd, resumeCmd, combineCmd, forceEndCmd, setHiddenCmd,
 	conveneCmd, ackSessionCmd, stopCmd, handOffCmd, messageCmd, sessionReplyCmd, deleteMessageCmd, dismissAdminNotificationCmd,
+	offerReplyCmd,
 } from './commands.js';
 
 const FIXED_ISO = '2026-06-15T12:00:00.000Z';
@@ -188,4 +189,15 @@ test('sessionReplyCmd names the one session, with its conversation or without', 
 	const lone = sessionReplyCmd('s2', { name: 'RGO-189' }, 'Yes', () => 'T').value;
 	assert.equal(lone.conversation_id, '');
 	assert.equal(lone.reply_to.sender, 'RGO-189');
+});
+
+test('offerReplyCmd builds a reply to the message that offered it', () => {
+	assert.deepEqual(offerReplyCmd('c1', '-m1', 'Claude Win', 's1', 'Merge it', () => 'T'), {
+		path: 'message_commands',
+		value: {
+			conversation_id: 'c1', text: 'Merge it', issued_at: 'T', via: 'notification',
+			reply_to: { message_id: '-m1', type: 'notify', session_id: 's1', sender: 'Claude Win' },
+		},
+	});
+	assert.equal('session_id' in offerReplyCmd('c1', '-m1', 'Claude Win', null, 'Merge it', () => 'T').value.reply_to, false);
 });

@@ -2,6 +2,7 @@ import { html, useState, useEffect } from "../vendor/htm-preact.js";
 import {
 	memberState, isActive, predecessorTitle, ringForMember, ringSeverity,
 	derivePendingSends, pendingSendsNeedTick, restoreDraft, PENDING_SEND_STATUS,
+	liveOffers, areWordsOnTheirWay,
 } from "../derive.js";
 import { renderMarkdown } from "../markdown.js";
 import { documentPillHtml } from "../document.js";
@@ -85,7 +86,7 @@ function PendingSendRow({ row, active, actions }) {
 	`;
 }
 
-function Transcript({ conv, convId, pendingMsgIds, pendingSends, active, sendActions }) {
+function Transcript({ conv, convId, pendingMsgIds, pendingSends, active, sendActions, offers, onTakeOffer }) {
 	const messages = (conv && conv.messages) || {};
 	// A currently-pending question already shows in its own answer box below, so
 	// suppress its transcript copy. Once answered it is no longer pending and
@@ -114,6 +115,13 @@ function Transcript({ conv, convId, pendingMsgIds, pendingSends, active, sendAct
 							<span class="msg-time">${fmtMsgTime(m.timestamp)}</span>
 						</div>
 						<div class="msg-bubble"><${MessageBody} msg=${m} convId=${convId} msgId=${msgId} /></div>
+						${offers[msgId]
+							? html`<div class="suggestions">
+									${offers[msgId].map((s, i) => html`
+										<button key=${i} class="suggestion" onClick=${() => onTakeOffer(msgId, m.sender, s)}>${s}</button>
+									`)}
+								</div>`
+							: null}
 					</div>
 				`;
 			})}
@@ -322,6 +330,10 @@ export function ConversationDetail({ store }) {
 		convId: id, queued: state.messageCommands, messages: (conv && conv.messages) || {},
 		seen: state.seenSends, nowMs: Date.now(), connected: state.connected,
 	});
+	const offers = liveOffers({
+		messages: conv && conv.messages, askingSenders: pendings.map((p) => p.sender), taken: state.takenOffers,
+		isSending: areWordsOnTheirWay(id, pendingSends, state.messageCommands), isActive: active,
+	});
 	const sendActions = {
 		// The delete's promise settles only on server acknowledgement, so the text
 		// goes back into the composer first.
@@ -359,7 +371,8 @@ export function ConversationDetail({ store }) {
 			</div>
 			<div class="detail-body">
 				<${Transcript} conv=${conv} convId=${id} pendingMsgIds=${pendingMsgIds}
-					pendingSends=${pendingSends} active=${active} sendActions=${sendActions} />
+					pendingSends=${pendingSends} active=${active} sendActions=${sendActions}
+					offers=${offers} onTakeOffer=${(msgId, sender, text) => store.takeOffer(id, msgId, sender, text)} />
 				<div class="pending-stack">
 					${pendings.map((p) => html`<${AnswerBox} key=${p.requestId} store=${store} convId=${id} pending=${p} />`)}
 				</div>
