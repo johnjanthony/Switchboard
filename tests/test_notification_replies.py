@@ -474,7 +474,7 @@ async def test_a_failure_writes_a_failed_receipt_and_does_not_raise(w):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("broken", [{"text": "  "}, {"text": None}, {"conversation_id": None}, {"reply_to": "x"}])
+@pytest.mark.parametrize("broken", [{"text": "  "}, {"text": None}, {"conversation_id": 5}, {"reply_to": "x"}])
 async def test_a_malformed_reply_fails_rather_than_leaving_the_phone_waiting(w, broken):
 	await w.send(("-R1", {**reply("x"), **broken}))
 	assert w.backend.receipts["-R1"] == "failed"
