@@ -28,12 +28,16 @@ class _Logger:
 	def __init__(self) -> None:
 		self.errors: list[str] = []
 		self.quota_readings: list[dict] = []
+		self.cache_pings: list[tuple] = []
 
 	async def surface_error(self, msg):
 		self.errors.append(msg)
 
 	async def quota_reading(self, reading):
 		self.quota_readings.append(reading)
+
+	async def cache_ping(self, session_id, model, ping):
+		self.cache_pings.append((session_id, model, ping))
 
 
 def _app(sessions, quota, backend, logger, registry=None, clock=None):
@@ -185,3 +189,12 @@ def test_a_changed_quota_is_logged_even_when_firebase_refuses_it():
 	with TestClient(_app(sessions, quota, backend, logger)) as client:
 		client.post("/sessions/s1/telemetry", json=FULL)
 	assert len(logger.quota_readings) == 1
+
+
+def test_a_cache_ping_is_logged_with_its_session_and_model():
+	sessions, logger = SessionRegistry(), _Logger()
+	ping = {"nth": 1, "tokens": 428000, "read": 427998, "written": 4, "outcome": "warm"}
+	with TestClient(_app(sessions, QuotaStore(), _Backend(), logger)) as client:
+		client.post("/sessions/s1/telemetry", json=FULL)
+		client.post("/sessions/s1/telemetry", json={"cache_ping": ping})
+	assert logger.cache_pings == [("s1", "claude-opus-5-5", ping)]

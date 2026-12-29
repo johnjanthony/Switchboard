@@ -123,6 +123,11 @@ class JsonlLogger:
 			"seven_day": reading.get("seven_day"),
 		})
 
+	async def cache_ping(self, session_id: str, model: str | None, ping: dict[str, Any]) -> None:
+		"""One line per keep-alive of an idle session's prompt cache: with the
+		transcripts, which returns it kept warm and what it cost."""
+		await self._write({"event": "cache_ping", "session_id": session_id, "model": model, **ping})
+
 	async def spawn_started(
 		self,
 		spawn_id: str,

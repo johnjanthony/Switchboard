@@ -86,6 +86,10 @@ class Config:
 	# Days a rotated NSSM console log survives before the sweep deletes it; 0 disables.
 	# Env: SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS, default 30.
 	console_log_retention_days: int = 30
+	# Whether sessions may keep the prompt cache of a large idle conversation alive
+	# (plugin/hooks/keep-warm.ts), which spends a little usage by itself.
+	# Env: SWITCHBOARD_KEEP_CACHES_WARM, 1 or 0, default 1.
+	keep_caches_warm: bool = True
 	# Folders send_document_human may send from besides the session's repo.
 	# Env: SWITCHBOARD_DOCUMENT_ROOTS, absolute paths separated by ";".
 	document_roots: tuple[Path, ...] = ()
@@ -97,6 +101,13 @@ def _parse_document_roots(raw: str) -> tuple[Path, ...]:
 		if not root.is_absolute():
 			raise ConfigError(f"SWITCHBOARD_DOCUMENT_ROOTS needs absolute paths separated by ';', got: {root}")
 	return roots
+
+
+def _parse_switch(name: str, default: str) -> bool:
+	raw = os.environ.get(name, default).strip()
+	if raw not in ("0", "1"):
+		raise ConfigError(f"{name} must be 1 or 0, got: {raw}")
+	return raw == "1"
 
 
 def load_config(dotenv_path: str | Path | None = None) -> Config:
@@ -136,6 +147,7 @@ def load_config(dotenv_path: str | Path | None = None) -> Config:
 		conversation_idle_end_days=int(os.environ.get("SWITCHBOARD_CONVERSATION_IDLE_END_DAYS", "14")),
 		admin_notification_retention_hours=int(os.environ.get("SWITCHBOARD_ADMIN_NOTIFICATION_RETENTION_HOURS", "168")),
 		console_log_retention_days=int(os.environ.get("SWITCHBOARD_CONSOLE_LOG_RETENTION_DAYS", "30")),
+		keep_caches_warm=_parse_switch("SWITCHBOARD_KEEP_CACHES_WARM", "1"),
 		document_roots=_parse_document_roots(os.environ.get("SWITCHBOARD_DOCUMENT_ROOTS", "")),
 	)
 	require_token_for_nonloopback(cfg.host, cfg.auth_token)

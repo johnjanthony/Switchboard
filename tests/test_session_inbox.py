@@ -42,7 +42,7 @@ def test_inbox_pops_notices_once():
 	with TestClient(_app(Registry(), sessions)) as client:
 		first = client.get("/sessions/s1/inbox").json()
 		second = client.get("/sessions/s1/inbox").json()
-	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False, "round_waits": False, "control": None}
+	assert first == {"notices": ["John (from phone): hi"], "stop": False, "away": False, "pending_ask": False, "round_waits": False, "control": None, "keep_warm": False}
 	assert second["notices"] == []
 
 
@@ -66,7 +66,7 @@ def test_inbox_for_an_unknown_session_has_nothing_but_still_reads_away():
 	registry.global_away_mode = True
 	with TestClient(_app(registry, _sessions())) as client:
 		body = client.get("/sessions/nope/inbox").json()
-	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False, "round_waits": False, "control": None}
+	assert body == {"notices": [], "stop": False, "away": True, "pending_ask": False, "round_waits": False, "control": None, "keep_warm": False}
 
 
 @pytest.mark.asyncio
@@ -142,3 +142,12 @@ def test_held_replies_arrive_with_the_first_poll():
 		second = client.get("/sessions/s1/inbox").json()["notices"]
 	assert first == ["John (said 2026-12-23 14:05 UTC, held until you ran again): one", "John (from phone): and this"]
 	assert second == []
+
+
+def test_inbox_asks_afresh_whether_caches_may_be_kept_warm():
+	from server.main import _build_inbox_route
+	allowed = [True, False]
+	app = Starlette()
+	app.add_route("/sessions/{sid}/inbox", _build_inbox_route(Registry(), _sessions("s1"), keep_warm=lambda: allowed.pop(0)), methods=["GET"])
+	with TestClient(app) as client:
+		assert [client.get("/sessions/s1/inbox").json()["keep_warm"] for _ in range(2)] == [True, False]

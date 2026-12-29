@@ -283,3 +283,20 @@ def test_document_roots_refuse_a_relative_path(monkeypatch, tmp_path):
 	monkeypatch.setenv("SWITCHBOARD_DOCUMENT_ROOTS", "scratch")
 	with pytest.raises(ConfigError, match="SWITCHBOARD_DOCUMENT_ROOTS"):
 		load_config(dotenv_path=tmp_path / "nope.env")
+
+
+def test_caches_are_kept_warm_unless_switched_off(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	monkeypatch.delenv("SWITCHBOARD_KEEP_CACHES_WARM", raising=False)
+	assert load_config(dotenv_path=tmp_path / "no.env").keep_caches_warm is True
+	monkeypatch.setenv("SWITCHBOARD_KEEP_CACHES_WARM", "0")
+	assert load_config(dotenv_path=tmp_path / "no.env").keep_caches_warm is False
+	monkeypatch.setenv("SWITCHBOARD_KEEP_CACHES_WARM", "1")
+	assert load_config(dotenv_path=tmp_path / "no.env").keep_caches_warm is True
+
+
+def test_a_keep_warm_switch_that_is_neither_0_nor_1_is_refused(monkeypatch, tmp_path):
+	_clear_env(monkeypatch)
+	monkeypatch.setenv("SWITCHBOARD_KEEP_CACHES_WARM", "off")
+	with pytest.raises(ConfigError, match="SWITCHBOARD_KEEP_CACHES_WARM"):
+		load_config(dotenv_path=tmp_path / "no.env")
