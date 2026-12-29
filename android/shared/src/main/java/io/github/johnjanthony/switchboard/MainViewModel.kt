@@ -21,6 +21,8 @@ import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import io.github.johnjanthony.switchboard.reply.enqueueReply
+import io.github.johnjanthony.switchboard.reply.replyNotice
 import io.github.johnjanthony.switchboard.network.BulkRespondEntry
 import io.github.johnjanthony.switchboard.network.BulkRespondPayload
 import io.github.johnjanthony.switchboard.network.BulkRespondSection
@@ -461,6 +463,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	 */
 	fun releaseSessionCommands(owner: Any) {
 		if (owner === commandOwner) watchSessionCommands(owner, null)
+	}
+
+	private val _lastWords = MutableStateFlow<LastWords?>(null)
+	/** What the session whose details are open last said. */
+	val lastWords: StateFlow<LastWords?> = _lastWords.asStateFlow()
+	private var lastWordsSession: String? = null
+	private var lastWordsListener: ValueEventListener? = null
+
+	/** Listen to session_last/<sessionId> while its details are open; null stops. */
+	fun watchLastWords(sessionId: String?) {
+		if (sessionId == lastWordsSession) return
+		lastWordsListener?.let { database.getReference("session_last/$lastWordsSession").removeEventListener(it) }
+		lastWordsListener = null
+		lastWordsSession = sessionId
+		_lastWords.value = null
+		if (sessionId == null) return
+		val listener = object : ValueEventListener {
+			override fun onDataChange(snapshot: DataSnapshot) { _lastWords.value = lastWordsOf(snapshot.value as? Map<*, *>) }
+			override fun onCancelled(error: DatabaseError) {
+				android.util.Log.w("MainViewModel", "session_last listener cancelled ($sessionId): $error")
+			}
+		}
+		lastWordsListener = listener
+		database.getReference("session_last/$sessionId").addValueEventListener(listener)
+	}
+
+	/** Send John's words to one session, by the way his replies to notifications go. */
+	fun replyToSession(rec: RegistrySession, text: String) {
+		val to = sessionReplyTo(rec)
+		viewModelScope.launch(Dispatchers.IO) {
+			try {
+				enqueueReply(getApplication(), to, text, note = null, spokenAtMs = System.currentTimeMillis(), shownId = "")
+			} catch (e: java.io.IOException) {
+				android.util.Log.e("MainViewModel", "A reply could not be stored", e)
+				MessageNotifier.postNotice(getApplication(), to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
+			}
+		}
 	}
 
 	private fun startMessageCommandListeners() {

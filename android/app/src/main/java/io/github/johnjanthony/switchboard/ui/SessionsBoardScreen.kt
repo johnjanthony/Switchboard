@@ -259,6 +259,7 @@ private fun SessionBoardRowWithMenu(
 			onClick = onClick,
 			onLongPress = onOpenMenu,
 			onToggleSelected = onToggleSelected,
+			onLastWords = { onDetails(rec) },
 		)
 		DropdownMenu(expanded = menuOpen, onDismissRequest = onDismissMenu) {
 			if (isSessionSelectable(rec)) {

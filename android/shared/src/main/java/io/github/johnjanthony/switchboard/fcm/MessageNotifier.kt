@@ -256,7 +256,8 @@ object MessageNotifier {
 			val intent = Intent()
 				.setComponent(context.packageManager.getLaunchIntentForPackage(context.packageName)?.component)
 				.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-				.putExtra(EXTRA_AGENT_ID, last.convId)
+				// A session may have no conversation to open.
+				.putExtra(EXTRA_AGENT_ID, last.convId.ifEmpty { null })
 				.putExtra(EXTRA_MESSAGE_ID, last.messageId)
 			return PendingIntent.getActivity(context, code, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 		}

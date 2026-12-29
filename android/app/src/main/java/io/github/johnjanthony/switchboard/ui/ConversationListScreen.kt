@@ -12,8 +12,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallMerge
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
@@ -26,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +68,7 @@ fun ConversationListScreen(
 	onHideConversation: (ConversationRow) -> Unit,
 	onUnhideConversation: (ConversationRow) -> Unit,
 	onSpawnClick: () -> Unit,
+	sessionsWaiting: Int = 0,
 	onSessionsClick: () -> Unit = {},
 	prWaiting: Int = 0,
 	onPullRequestsClick: () -> Unit = {},
@@ -140,6 +146,8 @@ fun ConversationListScreen(
 						IconButton(onClick = onSpawnClick) {
 							Icon(Icons.Default.Add, contentDescription = "Spawn")
 						}
+						CountedButton(Icons.Default.Terminal, "Sessions", sessionsWaiting, onSessionsClick)
+						CountedButton(Icons.AutoMirrored.Filled.CallMerge, "Pull requests", prWaiting, onPullRequestsClick)
 					}
 				},
 				title = {},
@@ -249,4 +257,16 @@ fun ConversationListScreen(
 		}
 	}
 
+}
+
+/** A button of the top bar, with the number of things behind it that wait for John. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CountedButton(icon: ImageVector, name: String, count: Int, onClick: () -> Unit) {
+	val label = io.github.johnjanthony.switchboard.countLabel(count)
+	IconButton(onClick = onClick) {
+		BadgedBox(badge = { if (label != null) Badge { Text(label) } }) {
+			Icon(icon, contentDescription = if (label != null) "$name, $label waiting" else name)
+		}
+	}
 }

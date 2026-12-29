@@ -225,6 +225,9 @@ data class RegistrySession(
 	// Whether the session can hand its conversation to a fresh one, and when a handoff under way was asked for.
 	@get:PropertyName("can_hand_off") @set:PropertyName("can_hand_off") var canHandOff: Boolean = false,
 	@get:PropertyName("handoff_requested_at") @set:PropertyName("handoff_requested_at") var handoffRequestedAt: String? = null,
+	// The end of what the session last said, and when; all of it is in session_last/<id>.
+	@get:PropertyName("last_line") @set:PropertyName("last_line") var lastLine: String? = null,
+	@get:PropertyName("last_said_at") @set:PropertyName("last_said_at") var lastSaidAt: String? = null,
 )
 
 @IgnoreExtraProperties

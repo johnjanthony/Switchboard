@@ -4,19 +4,34 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.LastWords
+import io.github.johnjanthony.switchboard.MarkdownText
+import io.github.johnjanthony.switchboard.lastLineOf
 import io.github.johnjanthony.switchboard.network.RegistrySession
+import io.github.johnjanthony.switchboard.replyHint
 import io.github.johnjanthony.switchboard.sessionBoardLabel
 import io.github.johnjanthony.switchboard.sessionStateText
 import io.github.johnjanthony.switchboard.sessionModelDetail
@@ -39,13 +54,16 @@ fun SessionDetailSheet(
 	stopping: Boolean = false,
 	onStop: (() -> Unit)? = null,
 	onHandOff: (() -> Unit)? = null,
+	lastWords: LastWords? = null,
+	onReply: (String) -> Unit = {},
 ) {
-	val sheetState = rememberModalBottomSheetState()
+	val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
 	ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
 		Column(
 			modifier = Modifier
 				.fillMaxWidth()
+				.verticalScroll(rememberScrollState())
 				.padding(horizontal = 20.dp)
 				.padding(bottom = 24.dp),
 			verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -67,6 +85,9 @@ fun SessionDetailSheet(
 					color = MaterialTheme.colorScheme.secondary,
 				)
 			}
+
+			// A session on an older mod reports none, and could not be told apart from a silent one.
+			if (lastLineOf(rec) != null) LastWordsSection(rec, lastWords, onReply)
 
 			Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
 				DetailRow("State", sessionStateText(rec, stopping), Modifier.weight(1f))
@@ -105,6 +126,56 @@ fun SessionDetailSheet(
 			}
 		}
 	}
+}
+
+/** What the session last said, its end in view since a question stands there, and a reply to this session alone. */
+@Composable
+private fun LastWordsSection(rec: RegistrySession, words: LastWords?, onReply: (String) -> Unit) {
+	var draft by rememberSaveable(rec.cliSessionId) { mutableStateOf("") }
+	// What he sent in answer to these very words.
+	var sent by rememberSaveable(rec.cliSessionId, rec.lastSaidAt) { mutableStateOf<String?>(null) }
+	Text(
+		text = (if (words?.failed == true) "Stopped" else "Last words") + ", " + formatBubbleTimestamp(words?.saidAt ?: rec.lastSaidAt.orEmpty()),
+		style = MaterialTheme.typography.labelMedium,
+		color = if (words?.failed == true) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+		modifier = Modifier.padding(top = 8.dp),
+	)
+	Surface(
+		modifier = Modifier.fillMaxWidth(),
+		color = MaterialTheme.colorScheme.surfaceVariant,
+		shape = RoundedCornerShape(10.dp),
+	) {
+		// Anew for each text, so that each opens at its end.
+		key(words?.saidAt) {
+			Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState(Int.MAX_VALUE)).padding(12.dp)) {
+				if (words?.cut == true) Text("(the start is cut)", style = MaterialTheme.typography.labelSmall)
+				MarkdownText(
+					content = words?.text ?: lastLineOf(rec).orEmpty(),
+					format = if (words?.failed == true) "plain" else "markdown",
+					color = MaterialTheme.colorScheme.onSurface,
+				)
+			}
+		}
+	}
+	Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+		OutlinedTextField(
+			value = draft,
+			onValueChange = { draft = it },
+			placeholder = { Text("Reply to this session") },
+			modifier = Modifier.weight(1f),
+			maxLines = 4,
+		)
+		TextButton(
+			onClick = { onReply(draft.trim()); sent = draft.trim(); draft = "" },
+			enabled = draft.isNotBlank(),
+		) { Text("Send") }
+	}
+	Text(
+		text = sent?.let { "Sent: $it" } ?: replyHint(rec),
+		style = MaterialTheme.typography.labelSmall,
+		color = MaterialTheme.colorScheme.onSurfaceVariant,
+		modifier = Modifier.padding(bottom = 8.dp),
+	)
 }
 
 @Composable

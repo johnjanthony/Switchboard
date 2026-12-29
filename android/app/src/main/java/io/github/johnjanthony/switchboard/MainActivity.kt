@@ -306,7 +306,8 @@ private fun SwitchboardNavHost(
 				onHideConversation = { viewModel.hideConversation(it.id) },
 				onUnhideConversation = { viewModel.unhideConversation(it.id) },
 				onSpawnClick = { showSpawnDialog = true },
-				onSessionsClick = { navController.navigate("sessions") },
+				sessionsWaiting = sessionBadgeCount(registrySessions, sessionAcks),
+				onSessionsClick = { navController.navigate("sessions") { launchSingleTop = true } },
 				prWaiting = prInbox.waiting,
 				onPullRequestsClick = { navController.navigate("pull_requests") { launchSingleTop = true } },
 				resumableByConvId = resumableByConvId,
@@ -575,8 +576,15 @@ private fun SwitchboardNavHost(
 	detailSession?.let { opened ->
 		// The live record, so the sheet shows a stop or a model change taking effect.
 		val rec = registrySessions[opened.cliSessionId] ?: opened
+		val lastWords by viewModel.lastWords.collectAsState()
+		DisposableEffect(rec.cliSessionId) {
+			viewModel.watchLastWords(rec.cliSessionId)
+			onDispose { viewModel.watchLastWords(null) }
+		}
 		SessionDetailSheet(
 			rec = rec,
+			lastWords = lastWords,
+			onReply = { viewModel.replyToSession(rec, it) },
 			conversationTitle = activeConversations.firstOrNull { it.id == rec.conversationId }?.title,
 			onDismiss = { detailSession = null },
 			onOpenConversation = { convId ->

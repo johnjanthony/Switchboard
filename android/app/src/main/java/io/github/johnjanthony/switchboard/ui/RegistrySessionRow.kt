@@ -31,6 +31,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.cwdTail
 import io.github.johnjanthony.switchboard.isSessionSelectable
+import io.github.johnjanthony.switchboard.lastLineOf
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import io.github.johnjanthony.switchboard.parseIsoMs
 import io.github.johnjanthony.switchboard.sessionBoardLabel
@@ -66,6 +67,7 @@ fun RegistrySessionRow(
 	onClick: () -> Unit,
 	onLongPress: () -> Unit,
 	onToggleSelected: () -> Unit,
+	onLastWords: () -> Unit,
 ) {
 	// formatRelativeTime uses Instant.parse, which rejects the server's "+00:00" offset stamps.
 	// Normalize through parseIsoMs (OffsetDateTime-based) then back through Instant.ofEpochMilli,
@@ -137,6 +139,19 @@ fun RegistrySessionRow(
 					color = MaterialTheme.colorScheme.secondary,
 					maxLines = 1,
 					overflow = TextOverflow.Ellipsis,
+				)
+			}
+			lastLineOf(rec)?.let { line ->
+				// A target of its own: the rest of the row may open the conversation, where these words never are.
+				Text(
+					text = line,
+					style = MaterialTheme.typography.bodyMedium,
+					maxLines = 2,
+					overflow = TextOverflow.Ellipsis,
+					modifier = Modifier
+						.fillMaxWidth()
+						.combinedClickable(enabled = !selectionMode, onClickLabel = "Read and reply", onClick = onLastWords, onLongClick = onLongPress)
+						.padding(vertical = 6.dp),
 				)
 			}
 		}
