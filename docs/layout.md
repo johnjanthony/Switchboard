@@ -106,6 +106,7 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     SessionHandoffPolicy.kt  Pure rules for Hand off (when it shows, when it is under way)
     SessionStopPolicy.kt     Pure rules for the Stop button (when it shows, what its dialog says)
     LastWordsPolicy.kt       Pure: what a session last said, who a reply to it goes to, and when the session gets it
+    OfferPolicy.kt           Pure: which messages still offer replies as buttons, who a tapped one goes to, and whether words of his are still on their way
     PrInboxPolicy.kt         Pure: parse the pull request lists and word what is wrong with them
     AutoPolicy.kt            Pure: the usage page's parsing, what "Next" says, why nothing can be changed, taps on a limit merged into one change
     PrRoundPolicy.kt         Pure: parse a respond round, the confirmation before each press, the command it writes, what became of it

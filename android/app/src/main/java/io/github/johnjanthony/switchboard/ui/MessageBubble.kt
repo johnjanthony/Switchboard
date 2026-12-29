@@ -7,8 +7,10 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.DisableSelection
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Drafts
@@ -26,6 +29,7 @@ import androidx.compose.material.icons.filled.Email
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -76,6 +80,8 @@ fun MessageBubble(
 	onDownloadLongClick: (url: String, filename: String) -> Unit = { _, _ -> },
 	listenState: ListenState? = null,
 	onListen: () -> Unit = {},
+	replies: List<String> = emptyList(),
+	onReply: (String) -> Unit = {},
 ) {
 	val isHuman = message.type == "human"
 	val isQuestion = message.type == "question" || message.type == "ask_human"
@@ -177,6 +183,15 @@ fun MessageBubble(
 							ListenPill(listenState, onListen)
 						}
 					}
+				}
+			}
+		}
+
+		if (replies.isNotEmpty()) {
+			// The feed's text can be selected, and a button's is not text to copy.
+			DisableSelection {
+				FlowRow(modifier = Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+					for (reply in replies) AssistChip(onClick = { onReply(reply) }, label = { Text(reply, modifier = Modifier.padding(vertical = 6.dp)) })
 				}
 			}
 		}
@@ -327,6 +342,17 @@ fun PreviewMessageBubbleLinkInterception() {
 fun PreviewMessageBubbleNormal() {
 	SwitchboardTheme {
 		MessageBubble(message = ChannelMessage(sender = "claude", type = "notify", text = "This is a normal message.", timestamp = "2026-05-02T18:32:05+00:00"))
+	}
+}
+
+@Preview(showBackground = true, backgroundColor = 0xFF14161A)
+@Composable
+fun PreviewMessageBubbleOffer() {
+	SwitchboardTheme {
+		MessageBubble(
+			message = ChannelMessage(sender = "claude", type = "notify", text = "Built and tested, not merged yet. I would merge it.", timestamp = "2026-05-02T18:32:05+00:00"),
+			replies = listOf("Merge it", "Leave the branch"),
+		)
 	}
 }
 

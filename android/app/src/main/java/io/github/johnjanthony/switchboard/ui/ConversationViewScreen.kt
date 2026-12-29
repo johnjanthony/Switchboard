@@ -56,7 +56,9 @@ import io.github.johnjanthony.switchboard.QueuedCommand
 import io.github.johnjanthony.switchboard.SeenSend
 import io.github.johnjanthony.switchboard.SlashCommand
 import io.github.johnjanthony.switchboard.SlashCommandPolicy
+import io.github.johnjanthony.switchboard.areWordsOnTheirWay
 import io.github.johnjanthony.switchboard.listen.ListenState
+import io.github.johnjanthony.switchboard.liveOffers
 import io.github.johnjanthony.switchboard.network.ChannelMessage
 import io.github.johnjanthony.switchboard.network.ConversationRow
 import io.github.johnjanthony.switchboard.network.Pending
@@ -90,6 +92,9 @@ fun ConversationViewScreen(
 	commands: List<SlashCommand> = emptyList(),
 	onCommandSession: (owner: Any, sessionId: String?) -> Unit = { _, _ -> },
 	onReleaseCommands: (owner: Any) -> Unit = {},
+	isReplyQueued: Boolean = false,
+	takenOffers: Set<String> = emptySet(),
+	onTakeOffer: (msgId: String, sender: String, text: String) -> Unit = { _, _, _ -> },
 ) {
 	val messages = row.messages
 	val currentPending = row.pendingQuestions
@@ -122,6 +127,11 @@ fun ConversationViewScreen(
 	}
 	val deliveredIds = remember(messages) { PendingSendPolicy.commandIdsIn(messages) }
 	val pendingSends = PendingSendPolicy.derive(row.id, queuedCommands, deliveredIds, seenSends, nowMs, firebaseConnected)
+
+	val isSending = areWordsOnTheirWay(pendingSends, isReplyQueued)
+	val offers = remember(messages, currentPending, takenOffers, isSending, row.state) {
+		liveOffers(messages, activePending.values.mapTo(mutableSetOf()) { it.sender }, takenOffers, isSending, isActive = row.state == "active")
+	}
 
 	// Keyed on the conversation and the questions themselves, not their number: a tapped
 	// notification reuses this screen for another conversation, and one question can replace
@@ -313,6 +323,8 @@ fun ConversationViewScreen(
 							onDownloadLongClick = onLongPressDownloadFile,
 							listenState = listenState?.takeIf { it.messageId == msgId },
 							onListen = { onListen(msgId, msg) },
+							replies = offers[msgId].orEmpty(),
+							onReply = { onTakeOffer(msgId, msg.sender, it) },
 						)
 					}
 					items(pendingSends.size, key = { idx -> "pending:" + pendingSends[idx].key }) { idx ->

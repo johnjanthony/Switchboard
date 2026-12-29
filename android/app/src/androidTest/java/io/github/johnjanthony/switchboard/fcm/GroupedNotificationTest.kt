@@ -143,6 +143,18 @@ class GroupedNotificationTest {
 		}
 	}
 
+	@Test fun theRepliesAMessageOffersAreTheChoicesOfItsReply() {
+		fun choices() = group()!!.actions.single().remoteInputs.single().choices?.map { it.toString() }
+		send("1")
+		assertNull(choices())
+		MessageNotifier.post(context, push("2").copy(suggestions = listOf("Merge it", "Leave it")))
+		assertShows(listOf("Text 1", "Text 2"))
+		assertEquals(listOf("Merge it", "Leave it"), choices())
+		send("3")
+		assertShows(listOf("Text 1", "Text 2", "Text 3"))
+		assertNull(choices())
+	}
+
 	private fun swipe(notification: Notification) {
 		notification.deleteIntent!!.send()
 		SystemClock.sleep(800)

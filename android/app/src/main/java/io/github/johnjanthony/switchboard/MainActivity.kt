@@ -185,6 +185,8 @@ private fun SwitchboardNavHost(
 	val conversationRows by viewModel.conversationRows.collectAsState()
 	val messageCommands by viewModel.messageCommands.collectAsState()
 	val seenSends by viewModel.seenSends.collectAsState()
+	val queuedReplies by viewModel.queuedReplies.collectAsState()
+	val takenOffers by viewModel.takenOffers.collectAsState()
 	val firebaseConnected by viewModel.firebaseConnected.collectAsState()
 	val globalAway by viewModel.globalAway.collectAsState()
 	val pendingExitToggle by viewModel.pendingExitToggle.collectAsState()
@@ -421,6 +423,9 @@ private fun SwitchboardNavHost(
 				commands = sessionCommands,
 				onCommandSession = { owner, sessionId -> viewModel.watchSessionCommands(owner, sessionId) },
 				onReleaseCommands = { viewModel.releaseSessionCommands(it) },
+				isReplyQueued = convId in queuedReplies,
+				takenOffers = takenOffers,
+				onTakeOffer = { msgId, sender, text -> viewModel.takeOffer(convId, msgId, sender, text) },
 			)
 			if (infoOpen) {
 				TabInfoPopover(

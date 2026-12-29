@@ -59,6 +59,11 @@ class ReplyPolicyTest {
 		assertEquals(told("failed"), told("something new"))
 	}
 
+	@Test fun `an offer that a question overtook was not sent, and the question stays`() {
+		assertEquals("A has asked you something since, so this was not sent. Answer its question, or say it in your own words. You said: Merge it", replyNotice("overtaken", "A", "Merge it"))
+		assertFalse(endsQuestion("overtaken"))
+	}
+
 	@Test fun `a question stays open until its answer has counted`() {
 		for (state in listOf("delivered", "held", "answered", "ended")) assertTrue(state, endsQuestion(state))
 		for (state in listOf("unclear", "failed", "late", "expired")) assertFalse(state, endsQuestion(state))

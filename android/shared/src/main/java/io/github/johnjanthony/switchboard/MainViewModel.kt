@@ -21,6 +21,7 @@ import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
 import com.google.firebase.database.ValueEventListener
 import io.github.johnjanthony.switchboard.fcm.MessageNotifier
+import io.github.johnjanthony.switchboard.reply.ReplyTo
 import io.github.johnjanthony.switchboard.reply.enqueueReply
 import io.github.johnjanthony.switchboard.reply.replyNotice
 import io.github.johnjanthony.switchboard.network.BulkRespondEntry
@@ -44,6 +45,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -169,6 +171,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
 	private val _messageCommands = MutableStateFlow<Map<String, QueuedCommand>>(emptyMap())
 	val messageCommands: StateFlow<Map<String, QueuedCommand>> = _messageCommands.asStateFlow()
+
+	// The conversations that a reply to one agent has yet to reach, from whichever device.
+	private val _queuedReplies = MutableStateFlow<Set<String>>(emptySet())
+	val queuedReplies: StateFlow<Set<String>> = _queuedReplies.asStateFlow()
+
+	// The messages whose offered reply he tapped here, before the server has said anything.
+	private val _takenOffers = MutableStateFlow<Set<String>>(emptySet())
+	val takenOffers: StateFlow<Set<String>> = _takenOffers.asStateFlow()
 
 	// Sends this device saw queued, kept so a command that vanishes without its
 	// row can be shown as not delivered. In-memory only.
@@ -490,13 +500,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	}
 
 	/** Send John's words to one session, by the way his replies to notifications go. */
-	fun replyToSession(rec: RegistrySession, text: String) {
-		val to = sessionReplyTo(rec)
+	fun replyToSession(rec: RegistrySession, text: String) = sendReply(sessionReplyTo(rec), text)
+
+	/** Send a reply that the message [messageId] offered to the agent that offered it. */
+	fun takeOffer(convId: String, messageId: String, sender: String, text: String) {
+		if (messageId in _takenOffers.value) return
+		_takenOffers.update { it + messageId }
+		val members = _conversationRows.value[convId]?.members.orEmpty()
+		sendReply(offerReplyTo(convId, messageId, sender, members), text) { _takenOffers.update { it - messageId } }
+		clearNotificationsOf(convId)
+	}
+
+	private fun sendReply(to: ReplyTo, text: String, onFailure: () -> Unit = {}) {
 		viewModelScope.launch(Dispatchers.IO) {
 			try {
 				enqueueReply(getApplication(), to, text, note = null, spokenAtMs = System.currentTimeMillis(), shownId = "")
 			} catch (e: java.io.IOException) {
 				android.util.Log.e("MainViewModel", "A reply could not be stored", e)
+				onFailure()
 				MessageNotifier.postNotice(getApplication(), to.messageId, to, checkNotNull(replyNotice("failed", to.sender, text)))
 			}
 		}
@@ -512,6 +533,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 					PendingSendPolicy.parseQueued(child.value)?.let { parsed[key] = it }
 				}
 				_messageCommands.value = parsed
+				_queuedReplies.value = snapshot.children.mapNotNullTo(mutableSetOf()) { queuedReplyConversation(it.value) }
 				_seenSends.value = PendingSendPolicy.updateSeen(
 					_seenSends.value, parsed, System.currentTimeMillis(), allCommandIds(),
 				)
@@ -1243,6 +1265,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 			),
 			"send message",
 		)
+		// What came in while he was looking at it, he has now answered.
+		clearNotificationsOf(convId)
 	}
 
 	// Forget a send locally BEFORE its command disappears, so this device does not
