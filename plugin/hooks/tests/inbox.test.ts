@@ -1,6 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { backoffMs } from '../inbox'
+import { AWAY_NOTE } from '../turn-end'
 import { inboxPolls, questionPosts, startSession, world } from './harness'
 
 const HI = 'John (from phone): hi'
@@ -77,7 +78,7 @@ test('in away mode a leftover draft does not hold delivery back', async ($, on) 
 	w.draft = 'left behind'
 	w.inbox.push({ notices: [HI], away: true })
 	await w.clock.advance(2000)
-	expect(w.prompts.map(p => p.text)).toEqual([HI])
+	expect(w.prompts.map(p => p.text)).toEqual([`${HI}\n\n${AWAY_NOTE}`])
 })
 
 test('stop cancels the running turn', async ($, on) => {

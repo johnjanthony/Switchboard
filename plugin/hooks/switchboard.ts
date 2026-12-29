@@ -22,7 +22,7 @@ import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
 import { claudeConfigRoots, effortLevel, latestTitle, measureReport, WAIT_REPEAT_MS, waitingWord } from './telemetry'
-import { askedJohn, isBlockingAsk, isOwnSubmit, overtakenText, REDIRECT_CAP_NOTICE, redirectPlan } from './turn-end'
+import { AWAY_NOTE, carriesHisAnswer, failureText, isBlockingAsk, isOwnSubmit, overtakenText, turnEndPlan } from './turn-end'
 
 const SWITCHBOARD_TOOL = /^mcp__switchboard__/
 
@@ -42,8 +42,8 @@ const busy = atom({ plugin: 'switchboard', key: 'busy' } as const, false)
 const turnId = atom({ plugin: 'switchboard', key: 'turnId' } as const, null as string | null)
 // Whether this session has already been told about a 401.
 const warned401 = atom({ plugin: 'switchboard', key: 'warned401' } as const, false)
-// Bare redirects the turn-end check has submitted since the session's last real input.
-const redirects = atom({ plugin: 'switchboard', key: 'redirects' } as const, 0)
+// Whether the running turn's prompt carried AWAY_NOTE, so that its closing words are for John.
+const told = atom({ plugin: 'switchboard', key: 'told' } as const, false)
 // Subagents a stop ended whose wake-up prompt has not come yet.
 const stoppedAgents = atom({ plugin: 'switchboard', key: 'stoppedAgents' } as const, [] as string[])
 // The session whose next prompt tells the agent that John stopped it.
@@ -364,12 +364,13 @@ async function postReport(
 	path: string,
 	body: Record<string, unknown>,
 	isOver = async (): Promise<boolean> => false,
+	timeoutMs = FETCH_TIMEOUT_MS,
 ): Promise<boolean> {
 	let failure = ''
 	for (let attempt = 1; ; attempt += 1) {
 		let status = 0
 		try {
-			const res = await postJson($, path, body)
+			const res = await postJson($, path, body, timeoutMs)
 			if (res.ok) {
 				if (failure !== '') $.ui.log(`switchboard: reported ${what} on try ${attempt}, after: ${failure}`, { to: 'debug' })
 				return true
@@ -688,7 +689,7 @@ async function deliverIfIdle($: EngineInterface): Promise<void> {
 	if (!lastAway && (await $.prompt.read()).text.trim() !== '') return
 	const items = await takeHeld($)
 	if (items.length === 0) return
-	await submitPrompt($, items.join('\n\n'), items)
+	await submitPrompt($, [...items, ...(lastAway ? [AWAY_NOTE] : [])].join('\n\n'), items)
 }
 
 // Starts the agent's next turn with `text`, which carries the held `items`. Busy
@@ -696,9 +697,9 @@ async function deliverIfIdle($: EngineInterface): Promise<void> {
 // submit puts the items back for the next poll. Says whether the prompt went in.
 async function submitPrompt($: EngineInterface, text: string, items: readonly string[]): Promise<boolean> {
 	await update($, busy, () => true)
-	// Phone messages are new input; a bare redirect is not. The reset lives here
-	// because the engine never shows this mod's own submits to its prompt.submit hook.
-	if (items.length > 0) await update($, redirects, () => 0)
+	await update($, told, () => text.endsWith(AWAY_NOTE))
+	// His words may fail too, and he should hear of that each time.
+	if (items.length > 0) isFailureTold = false
 	const note = await takeStopNote($)
 	try {
 		const submitted = await $.prompt.submit({ text: [...note, text].join('\n\n') })
@@ -720,7 +721,7 @@ async function submitPrompt($: EngineInterface, text: string, items: readonly st
 // -- the MCP connection -----------------------------------------------------------
 // The engine retries a dropped server for some 15 s and then leaves it failed, though
 // one call to it dials it again. Without the connection the agent has none of
-// switchboard's tools, so an away-mode redirect would ask the impossible of it. Module
+// switchboard's tools, so AWAY_NOTE would ask the impossible of it. Module
 // variables on purpose: an outage outlasts a /clear.
 
 let isRedialling = false
@@ -786,7 +787,7 @@ async function settleOwed($: EngineInterface, answer: InboxAnswer, link: LinkSta
 	if (await read($, busy)) return
 	if (canAsk(link)) {
 		owed = null
-		await handBack($, true)
+		await endAwayTurn($, { said: '', isTold: false }, true)
 		return
 	}
 	// In an outage John knows of, the check stays owed until the tools are back. A
@@ -971,7 +972,7 @@ async function withdrawQuestion($: EngineInterface, sessionId: string, id: strin
 // Exported for its tests, which set the budget. `callId` tells this call's questions
 // from any other's; `startedAt` is when the hook began to wait on `$` calls. A question
 // it stops waiting for stays open on the server: it counts as the session's live ask,
-// so the turn ends with no redirect, and the late answer comes as a phone message.
+// so the turn ends quietly, and the late answer comes as a phone message.
 export async function askFromPhone(
 	$: EngineInterface,
 	questions: readonly AskQuestion[],
@@ -1089,7 +1090,10 @@ async function documentFromSession($: EngineInterface, path: string, cwd: string
 // hands the agent its next turn with $.prompt.submit (never awaited: the next
 // turn starts only after this hook returns).
 
-async function checkTurnEnd($: EngineInterface): Promise<void> {
+// `isTold`: the turn's prompt carried AWAY_NOTE.
+type EndedTurn = { said: string; isTold: boolean }
+
+async function checkTurnEnd($: EngineInterface, turn: EndedTurn): Promise<void> {
 	let answer: InboxAnswer | null = null
 	try {
 		answer = await fetchInbox($, await $.session.id())
@@ -1102,52 +1106,73 @@ async function checkTurnEnd($: EngineInterface): Promise<void> {
 	if (answer?.stop || stopDue) {
 		await endWork($, null)
 		await leaveStopNote($)
-		await update($, redirects, () => 0)
 		await setIdle($)
 		return
 	}
 	// A live blocking ask is the agent's handback (the harness backgrounds
-	// ask_human calls past ~120s), so it ends the turn quietly.
-	if (answer === null ? lastAway : answer.away && !answer.pending_ask) {
+	// ask_human calls past ~120s), so it ends the turn quietly. So does a respond round
+	// that waits on John's press, but for words the agent was told would reach him.
+	const isHandedBack = answer !== null && answer.pending_ask && !(answer.round_waits && turn.isTold)
+	if (answer === null ? lastAway : answer.away && !isHandedBack) {
 		const link = await readLink($)
 		// Without an answer nothing says whether a question is open. The engine also takes
 		// a second or so to notice that a server is gone, so its word is not enough then.
-		const canCheck = answer !== null && canAsk(link)
-		if (await handBack($, canCheck)) return
-		if (!canCheck) await oweCheck($, link)
-	} else if (answer !== null) {
-		await update($, redirects, () => 0)
+		if (await endAwayTurn($, turn, answer !== null && canAsk(link))) return
 	}
 	await setIdle($)
 	void deliverIfIdle($)
 }
 
-// What an agent that ended its turn in away mode without asking gets. Says whether
-// that starts its next turn.
-async function handBack($: EngineInterface, isAbleToAsk: boolean): Promise<boolean> {
+// An away-mode turn that ended without a live question. Says whether the agent's next
+// turn starts.
+async function endAwayTurn($: EngineInterface, turn: EndedTurn, isAbleToAsk: boolean): Promise<boolean> {
 	const items = await takeHeld($)
-	const plan = redirectPlan(items, await read($, redirects), isAbleToAsk)
-	await update($, redirects, () => plan.redirects)
-	if ('cap' in plan) void notifyRedirectCap($)
-	if (!('submit' in plan)) return false
-	void submitPrompt($, plan.submit, items)
-	return true
+	const isAgentWorking = items.length === 0 && (await workingAgents($)).length > 0
+	const plan = turnEndPlan({ held: items, isAgentWorking, ...turn, isPolling: pollerStarted, canAsk: isAbleToAsk })
+	if ('submit' in plan) {
+		void submitPrompt($, plan.submit, items)
+		return true
+	}
+	if ('tell' in plan) void postNotice($, 'the closing words', plan.tell)
+	if ('owe' in plan) await oweCheck($)
+	return false
 }
 
-// For the poller to settle. A session that does not poll tells John at once, if its
-// agent has no tools: awaited, since the run may exit once its turn's hooks are done.
-async function oweCheck($: EngineInterface, link: LinkState): Promise<void> {
-	if (pollerStarted) {
-		const due = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
-		// A poll may have taken a stop since the check began.
-		if (!stopDue) owed = due
-	} else if (!canAsk(link) && !isOutageTold) await tellOutage($, link)
+// For the poller to settle.
+async function oweCheck($: EngineInterface): Promise<void> {
+	const due = { sessionId: await $.session.id(), endedAt: await $.clock.now() }
+	// A poll may have taken a stop since the check began.
+	if (!stopDue) owed = due
 }
 
-// Past the cap the session goes idle, and John is told once, in the session's own
-// conversation, so his reply there starts its next turn.
-async function notifyRedirectCap($: EngineInterface): Promise<void> {
-	await tellJohn($, REDIRECT_CAP_NOTICE)
+// A message of the agent's own for John: tried again while the service restarts, and
+// not when the server took it and refused it.
+async function postNotice($: EngineInterface, what: string, message: string): Promise<void> {
+	const path = `/sessions/${encodeURIComponent(await $.session.id())}/notify`
+	await postReport($, what, path, { message, cwd: await $.session.cwd(), format: 'markdown' }, undefined, NOTIFY_TIMEOUT_MS)
+}
+
+// John has heard that turns are failing, and nothing has worked or been said since.
+let isFailureTold = false
+
+// A turn that died tells nobody else, and what John had just said to it was not acted on.
+async function tellFailure($: EngineInterface, refusal: { explanation: string | null } | undefined): Promise<void> {
+	if (!lastAway || !pollerStarted || isFailureTold) return
+	isFailureTold = true
+	void postNotice($, 'a turn that died', failureText(refusal === undefined ? await errorText($) : `it was refused. ${refusal.explanation ?? ''}`))
+}
+
+// The engine writes an API error into the transcript as the agent's words, and gives
+// turn.complete none.
+async function errorText($: EngineInterface): Promise<string> {
+	try {
+		const rows = await $.session.messages({ last: 1 })
+		const row = 'deny' in rows ? undefined : rows.at(-1)
+		return row?.role === 'assistant' ? row.text : ''
+	} catch (error) {
+		$.ui.log(`switchboard: could not read why the turn died: ${String(error)}`, { to: 'debug' })
+		return ''
+	}
 }
 
 // Over HTTP, not MCP: a notice must get through when the MCP connection is what broke.
@@ -1230,8 +1255,11 @@ export const register: Register = on => {
 			return { drop: 'John stopped this agent' }
 		}
 		if (isSwitching && !isOwnSubmit(e.origin)) lateTurns.push(e.text)
-		// A prompt from anywhere but this mod is new input.
-		if (!isOwnSubmit(e.origin)) await update($, redirects, () => 0)
+		if (!isOwnSubmit(e.origin)) {
+			// One delivered into a running turn leaves that turn's prompt as it was.
+			if (e.turnId === undefined) await update($, told, () => false)
+			if (e.origin.kind === 'composer' || carriesHisAnswer(e.text)) isFailureTold = false
+		}
 		const items = [...(await takeStopNote($)), ...(await takeHeld($))]
 		return items.length === 0 ? next(e) : next({ ...e, context: [...(e.context ?? []), ...items] })
 	})
@@ -1287,7 +1315,6 @@ export const register: Register = on => {
 		const aborted = stopping && agentId === undefined ? abortedTaskId(ran) : null
 		if (aborted !== null) $.clock.after(0, () => void endTask($, aborted))
 		if (tool === HAND_OFF_TOOL && agentId === undefined && !own) handoff = acceptedHandoff(input as Record<string, unknown>, ran)
-		if (askedJohn(tool, input as Record<string, unknown>, ran)) await update($, redirects, () => 0)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PostToolUse', state: 'thinking' })
 		// Main loop only: a subagent must never receive John's message. Nor an aborted
 		// turn, whose results no model reads, nor one about to be cleared: it waits for
@@ -1318,6 +1345,9 @@ export const register: Register = on => {
 		if (e.agentId !== undefined) return next(e)
 		stopping = false
 		await update($, turnId, () => null)
+		// For this turn alone, however it ends.
+		const isTold = await read($, told)
+		await update($, told, () => false)
 		await judgePick($, e.reason, e.usage?.model)
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
 		// Claude Code writes the AI title after the first turn; read until found.
@@ -1337,8 +1367,13 @@ export const register: Register = on => {
 			postTelemetry($, await $.session.id(), { handoff_cancelled: true })
 			void tellJohn($, HANDOFF_CANCELLED)
 		}
-		if (e.reason === 'answer') await checkTurnEnd($)
-		else await setIdle($)
+		if (e.reason === 'answer') {
+			isFailureTold = false
+			await checkTurnEnd($, { said: e.answer, isTold })
+		} else {
+			if (e.reason !== 'aborted') await tellFailure($, e.reason === 'refusal' ? e.refusal : undefined)
+			await setIdle($)
+		}
 		return next(e)
 	})
 

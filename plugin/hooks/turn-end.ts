@@ -1,36 +1,57 @@
-// The away-mode instruction for an agent ending its turn while John is away.
-export const REDIRECT_REASON_AWAY_MODE = [
-	'You are in away mode. John is on his phone, not watching the terminal.',
-	'To hand your turn back, call ask_human() and wait for his reply. This is the correct and ONLY way to end your turn while away.',
-	"A question is still live only if your ask_human call came back saying it was moved to a background task (~120s), or your AskUserQuestion came back saying his reply will arrive as a message and none has answered or closed it since: then do NOT call ask_human again (that would supersede it). Just end your turn: the pending question is your handback, this check will allow it, and John's reply reaches you by itself. An ask_human that was denied, rejected or returned an error is NOT a live question: call ask_human again.",
-	'Do NOT end your turn with notify_human(): it is non-blocking, so it will not end the turn and you will loop straight back to this message. (You may call notify_human() to push a status update, but you must still end on ask_human().)',
-	'Only call set_away_mode(False) if John has explicitly told you he is back.',
+// What an agent is told in away mode about ending a turn: with each phone message, and
+// by itself when a turn ends without a question.
+export const AWAY_NOTE = [
+	'John is away, on his phone, and sees nothing of this terminal.',
+	'If you need a decision or an answer from him, call ask_human() now, with suggestions where they fit.',
+	'If you need nothing from him, do not ask. Write him a short message that stands on its own: what is done, or what you are waiting for. He has seen nothing you wrote here, your last message included, so if it answered him, give the answer itself. The message goes to his phone quietly, and your turn ends.',
+	'If he knows all that already, reply with only: nothing new',
+	'His reply, or your own background work, wakes you again. Only call set_away_mode(False) if John has explicitly told you he is back.',
 ].join('\n')
 
-// Bare redirects in a row before the turn-end check stops and tells John. An agent
-// that answers the redirect in text would otherwise loop about once a second.
-export const REDIRECT_CAP = 2
+// The agent's word for having nothing to tell him, however it dresses it.
+export function isNothingNew(said: string): boolean {
+	return /^\W*(nothing new)?\W*$/i.test(said)
+}
 
-export const REDIRECT_CAP_NOTICE = `This session ended ${REDIRECT_CAP + 1} turns in a row without asking you anything, so the away-mode reminder has stopped. It is idle now; reply here to give it its next instruction.`
+export type TurnEnd = { submit: string } | { tell: string } | { quiet: true } | { owe: true }
 
-export type RedirectPlan = { submit: string; redirects: number } | { cap: true; redirects: number } | { quiet: true; redirects: number }
+export type TurnEndFacts = {
+	// Phone messages received and not yet delivered.
+	held: readonly string[]
+	// A subagent of the session is running: its report wakes the session.
+	isAgentWorking: boolean
+	// The turn's prompt carried AWAY_NOTE, so its closing words are written for John.
+	isTold: boolean
+	said: string
+	// False for a `claude -p` run: no message of John's could reach it.
+	isPolling: boolean
+	// False without switchboard's tools. The closing words need none.
+	canAsk: boolean
+}
 
-// An away-mode turn end with no live ask. `redirects` counts the bare redirects
-// (the redirect with no held items) since the session's last real input. Held
-// items are new input and always go, the redirect after them. At the cap the
-// count moves past it, so John is told once and a later turn end stays quiet.
-// An agent without switchboard's tools (`canAsk` false) could not follow a redirect.
-export function redirectPlan(heldItems: readonly string[], redirects: number, canAsk: boolean): RedirectPlan {
-	if (!canAsk) return heldItems.length > 0 ? { submit: heldItems.join('\n\n'), redirects } : { quiet: true, redirects }
-	if (heldItems.length > 0) return { submit: [...heldItems, REDIRECT_REASON_AWAY_MODE].join('\n\n'), redirects }
-	if (redirects < REDIRECT_CAP) return { submit: REDIRECT_REASON_AWAY_MODE, redirects: redirects + 1 }
-	if (redirects === REDIRECT_CAP) return { cap: true, redirects: redirects + 1 }
-	return { quiet: true, redirects }
+// How an away-mode turn with no live question ends: with another prompt for the agent,
+// with its closing words on John's phone, silently, or owed its note until it can ask.
+export function turnEndPlan(at: TurnEndFacts): TurnEnd {
+	if (at.held.length > 0) return { submit: [...at.held, AWAY_NOTE].join('\n\n') }
+	if (!at.isPolling) return { quiet: true }
+	if (at.isTold) return isNothingNew(at.said) ? { quiet: true } : { tell: at.said }
+	if (at.isAgentWorking) return { quiet: true }
+	return at.canAsk ? { submit: AWAY_NOTE } : { owe: true }
+}
+
+// The notice about a turn that died: on an API error, an expired login, or refused.
+export function failureText(why: string): string {
+	return `This session stopped before it could finish: ${why.trim() || 'the engine gave no reason'}\n\nIf you had just written to it, it may not have acted on that. Reply here to try again.`
+}
+
+// The prompt that brings John's answer to a question Claude Code had moved to the background.
+export function carriesHisAnswer(text: string): boolean {
+	return /\(switchboard\/ask_human\) completed/.test(text)
 }
 
 // A prompt this mod submitted. Live the engine never shows the mod's own submits
-// to its prompt.submit hook (it logs them as re-entry), so submitPrompt decides
-// their reset; the test kit does pass them through, and this keeps them out.
+// to its prompt.submit hook (it logs them as re-entry), so submitPrompt does what
+// that hook would; the test kit does pass them through, and this keeps them out.
 export function isOwnSubmit(origin: { kind: string; name?: string } | undefined): boolean {
 	return origin !== undefined && origin.kind === 'plugin' && origin.name === 'switchboard'
 }
@@ -43,13 +64,4 @@ export function overtakenText(messages: readonly string[]): string {
 // A blocking question, which holds the turn until John replies.
 export function isBlockingAsk(tool: string, input: Readonly<Record<string, unknown>>): boolean {
 	return tool === 'mcp__switchboard__ask_human' && input.background !== true
-}
-
-// A question that reached John and ran: a blocking ask_human, or AskUserQuestion
-// (from the phone or the terminal). A rejected dialog comes back as isError, not
-// deny. A background ask does not count: it does not end an away-mode turn either.
-export function askedJohn(tool: string, input: Readonly<Record<string, unknown>>, ran: { deny?: string; isError?: boolean }): boolean {
-	if (ran.deny !== undefined || ran.isError === true) return false
-	if (tool === 'AskUserQuestion') return true
-	return isBlockingAsk(tool, input)
 }

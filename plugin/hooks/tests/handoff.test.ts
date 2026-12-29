@@ -72,7 +72,7 @@ describe('the pure parts', () => {
 	})
 })
 
-test('a handed-off session clears itself after its turn and starts the fresh one, with no redirect', async ($, on) => {
+test('a handed-off session clears itself after its turn and starts the fresh one, with no note', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await poll(w, { away: true })
@@ -325,7 +325,7 @@ test('nothing is polled while the session is being cleared, so no message is los
 	expect(w.prompts.map(p => p.text).slice(1)).toEqual([HI])
 })
 
-test('a turn that slips in before the clear gets no redirect, and the fresh session hears of it', async ($, on) => {
+test('a turn that slips in before the clear gets no note, and the fresh session hears of it', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await poll(w, { away: true })

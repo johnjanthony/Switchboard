@@ -1,36 +1,60 @@
 import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
-import { askedJohn, isOwnSubmit, REDIRECT_CAP, REDIRECT_CAP_NOTICE, REDIRECT_REASON_AWAY_MODE, redirectPlan } from '../turn-end'
-import { inboxPolls, postsTo, questionPosts, startSession, world } from './harness'
+import { AWAY_NOTE, carriesHisAnswer, failureText, isNothingNew, isOwnSubmit, turnEndPlan } from '../turn-end'
+import { inboxPolls, postsTo, startSession, world } from './harness'
 
-const R = REDIRECT_REASON_AWAY_MODE
+const R = AWAY_NOTE
 
-describe('redirectPlan (an away-mode turn end with no live ask)', () => {
-	test('below the cap: the bare redirect, counted', () => {
-		expect(redirectPlan([], 0, true)).toEqual({ submit: R, redirects: 1 })
-		expect(redirectPlan([], 1, true)).toEqual({ submit: R, redirects: 2 })
+describe('turnEndPlan (an away-mode turn end with no live question)', () => {
+	const AT = { held: [], isAgentWorking: false, isTold: false, said: 'The build is done.', isPolling: true, canAsk: true }
+
+	test('an agent not told yet gets the note', () => {
+		expect(turnEndPlan(AT)).toEqual({ submit: R })
 	})
 
-	test('at the cap: stop and tell John, once', () => {
-		expect(REDIRECT_CAP).toBe(2)
-		expect(redirectPlan([], 2, true)).toEqual({ cap: true, redirects: 3 })
-		expect(redirectPlan([], 3, true)).toEqual({ quiet: true, redirects: 3 })
+	test('told, its closing words go to John, tools or no tools', () => {
+		expect(turnEndPlan({ ...AT, isTold: true })).toEqual({ tell: 'The build is done.' })
+		expect(turnEndPlan({ ...AT, isTold: true, canAsk: false })).toEqual({ tell: 'The build is done.' })
 	})
 
-	test('held items always go, ahead of the redirect, whatever the count', () => {
-		expect(redirectPlan(['a', 'b'], 3, true)).toEqual({ submit: `a\n\nb\n\n${R}`, redirects: 3 })
+	test('told and with nothing new, silence', () => {
+		expect(turnEndPlan({ ...AT, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
 	})
 
-	test('an agent that cannot ask gets held items without the redirect, and the count stays', () => {
-		expect(redirectPlan(['a', 'b'], 1, false)).toEqual({ submit: 'a\n\nb', redirects: 1 })
-		expect(redirectPlan([], 0, false)).toEqual({ quiet: true, redirects: 0 })
-		expect(redirectPlan([], 2, false)).toEqual({ quiet: true, redirects: 2 })
+	test('while a subagent works, silence, unless the agent was told that its words go to him', () => {
+		expect(turnEndPlan({ ...AT, isAgentWorking: true })).toEqual({ quiet: true })
+		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true })).toEqual({ tell: 'The build is done.' })
+		expect(turnEndPlan({ ...AT, isAgentWorking: true, isTold: true, said: 'nothing new' })).toEqual({ quiet: true })
+	})
+
+	test('messages of his go first, with the note, whatever else holds', () => {
+		for (const over of [{}, { isAgentWorking: true }, { isTold: true }, { isPolling: false }, { canAsk: false }]) {
+			expect(turnEndPlan({ ...AT, held: ['a', 'b'], ...over })).toEqual({ submit: `a\n\nb\n\n${R}` })
+		}
+	})
+
+	test('a run that does not poll ends silently', () => {
+		expect(turnEndPlan({ ...AT, isPolling: false })).toEqual({ quiet: true })
+	})
+
+	test('without the tools the note is owed', () => {
+		expect(turnEndPlan({ ...AT, canAsk: false })).toEqual({ owe: true })
 	})
 })
 
+test('nothing new, however the agent dresses it, and nothing that says more', () => {
+	expect(['nothing new', 'Nothing new.', '**Nothing new**', '', ' \n'].filter(said => !isNothingNew(said))).toEqual([])
+	expect(['Nothing new on the build, but two tests fail.', 'No.', 'nothing new\nThe PR is open.'].filter(isNothingNew)).toEqual([])
+})
+
+test('the prompt that brings his answer to a question moved to the background', () => {
+	expect(carriesHisAnswer('<summary>MCP task k7vs75amk (switchboard/ask_human) completed.</summary>')).toBe(true)
+	expect(carriesHisAnswer('<summary>Agent "review" completed</summary>')).toBe(false)
+})
+
 describe('isOwnSubmit', () => {
-	test('a prompt this mod submitted, redirect or phone message', () => {
+	test('a prompt this mod submitted, note or phone message', () => {
 		expect(isOwnSubmit({ kind: 'plugin', name: 'switchboard' })).toBe(true)
 	})
 
@@ -42,27 +66,8 @@ describe('isOwnSubmit', () => {
 	})
 })
 
-describe('askedJohn', () => {
-	test('a blocking ask_human or an AskUserQuestion that ran', () => {
-		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { isError: undefined })).toBe(true)
-		expect(askedJohn('AskUserQuestion', { questions: [] }, {})).toBe(true)
-	})
-
-	test('a rejected, refused or background ask does not count', () => {
-		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { isError: true })).toBe(false)
-		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?' }, { deny: 'no' })).toBe(false)
-		expect(askedJohn('mcp__switchboard__ask_human', { question: 'ok?', background: true }, {})).toBe(false)
-		expect(askedJohn('AskUserQuestion', { questions: [] }, { deny: "John's phone did not answer" })).toBe(false)
-		expect(askedJohn('mcp__switchboard__notify_human', { message: 'hi' }, {})).toBe(false)
-	})
-})
-
-test('the redirect text keeps its first and last lines and says a failed ask is not a live question', () => {
-	expect(R.startsWith('You are in away mode. John is on his phone, not watching the terminal.\n')).toBe(true)
-	expect(R.endsWith('Only call set_away_mode(False) if John has explicitly told you he is back.')).toBe(true)
-	expect(R).toContain('A question is still live only if your ask_human call came back saying it was moved to a background task (~120s), or your AskUserQuestion came back saying his reply will arrive as a message and none has answered or closed it since: then do NOT call ask_human again')
-	expect(R).toContain('An ask_human that was denied, rejected or returned an error is NOT a live question: call ask_human again.')
-	expect(REDIRECT_CAP_NOTICE).toBe('This session ended 3 turns in a row without asking you anything, so the away-mode reminder has stopped. It is idle now; reply here to give it its next instruction.')
+test('the note says where he is, how to ask, and that he saw nothing', () => {
+	for (const part of ['sees nothing of this terminal', 'call ask_human() now', 'He has seen nothing you wrote here, your last message included', 'reply with only: nothing new', 'Only call set_away_mode(False) if John has explicitly told you he is back.']) expect(R).toContain(part)
 })
 
 const DONE = { answer: '', durationMs: 1, isAborted: false, reason: 'answer' as const }
@@ -79,182 +84,220 @@ test('at the desk the turn ends quietly', async ($, on) => {
 	expect(w.prompts).toEqual([])
 })
 
-test('away with no live ask, the turn end hands the agent the redirect', async ($, on) => {
-	const w = world(on)
-	w.inbox.push({ away: true })
-	await runTurn($, 'T1')
-	await w.clock.settle()
-	expect(w.prompts).toEqual([{ text: REDIRECT_REASON_AWAY_MODE, context: [] }])
-})
+const HI = 'John (from phone): wait'
 
-test('away with a live ask, the turn ends quietly', async ($, on) => {
-	const w = world(on)
-	w.inbox.push({ away: true, pending_ask: true })
-	await runTurn($, 'T1')
-	await w.clock.settle()
-	expect(w.prompts).toEqual([])
-})
-
-test('messages waiting at turn end ride ahead of the redirect', async ($, on) => {
-	const w = world(on)
-	w.inbox.push({ away: true, notices: ['John (from phone): wait'] })
-	await runTurn($, 'T1')
-	await w.clock.settle()
-	expect(w.prompts.map(p => p.text)).toEqual([`John (from phone): wait\n\n${REDIRECT_REASON_AWAY_MODE}`])
-})
-
-// One away-mode turn end with no live ask.
-async function awayTurn($: Engine, w: ReturnType<typeof world>, id: string, inbox: Record<string, unknown> = {}): Promise<void> {
+// One away-mode turn that ends with `said` and no live question.
+async function awayTurn($: Engine, w: ReturnType<typeof world>, id: string, said = '', inbox: Record<string, unknown> = {}): Promise<void> {
 	w.inbox.push({ away: true, ...inbox })
-	await runTurn($, id)
+	await runTurn($, id, { answer: said })
 	await w.clock.settle()
 }
 
-const CAP_POST = ['S1/notify', { message: REDIRECT_CAP_NOTICE, cwd: 'C:/Work/X' }]
+const texts = (w: ReturnType<typeof world>) => w.prompts.map(p => p.text)
 const noticePosts = (w: ReturnType<typeof world>) => postsTo(w, '/notify').map(s => [s.url.split('/sessions/')[1], s.body])
+const told = (message: string) => ['S1/notify', { message, cwd: 'C:/Work/X', format: 'markdown' }]
 
-test('an agent that keeps answering in text gets two redirects, then John is told once', async ($, on) => {
-	const w = world(on)
-	for (const id of ['T1', 'T2', 'T3', 'T4']) await awayTurn($, w, id)
-	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(noticePosts(w)).toEqual([CAP_POST])
-})
-
-test('a typed prompt starts a new chain', async ($, on) => {
-	const w = world(on)
-	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
-	await $.prompt.submit({ text: 'carry on', wait: false, origin: { kind: 'composer' } })
-	await awayTurn($, w, 'T4')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'carry on', R])
-	expect(noticePosts(w)).toEqual([CAP_POST])
-})
-
-test('messages riding the redirect start a new chain', async ($, on) => {
-	const w = world(on)
-	await awayTurn($, w, 'T1')
-	await awayTurn($, w, 'T2')
-	await awayTurn($, w, 'T3', { notices: ['John (from phone): wait'] })
-	for (const id of ['T4', 'T5', 'T6']) await awayTurn($, w, id)
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, `John (from phone): wait\n\n${R}`, R, R])
-	expect(noticePosts(w)).toEqual([CAP_POST])
-})
-
-test('a phone message after the cap starts a new chain', async ($, on) => {
+test('away with no live question, the agent is told how to end, and its next words go to John', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
-	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
-	expect(noticePosts(w)).toEqual([CAP_POST])
-	w.inbox.push({ away: true, notices: ['John (from phone): carry on'] })
+	await awayTurn($, w, 'T1', 'A long report for the terminal.')
+	expect(w.prompts).toEqual([{ text: R, context: [] }])
+	expect(noticePosts(w)).toEqual([])
+	await awayTurn($, w, 'T2', 'The build is done.')
+	expect(noticePosts(w)).toEqual([told('The build is done.')])
+	expect(texts(w)).toEqual([R])
+	await awayTurn($, w, 'T3', 'More work, from a wake-up.')
+	expect(texts(w)).toEqual([R, R])
+	expect(noticePosts(w)).toHaveLength(1)
+})
+
+test('nothing new sends John nothing', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x')
+	await awayTurn($, w, 'T2', 'Nothing new.')
+	expect(noticePosts(w)).toEqual([])
+	expect(texts(w)).toEqual([R])
+})
+
+test('away with a live question, the turn ends quietly', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x', { pending_ask: true })
+	expect(texts(w)).toEqual([])
+	expect(noticePosts(w)).toEqual([])
+})
+
+test('a phone message carries the note, and the answer to it goes straight to John', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	w.inbox.push({ away: true, notices: [HI] })
 	await w.clock.advance(2000)
-	await awayTurn($, w, 'T4')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'John (from phone): carry on', R])
+	expect(texts(w)).toEqual([`${HI}\n\n${R}`])
+	await awayTurn($, w, 'T1', 'Waiting, as you asked.')
+	expect(noticePosts(w)).toEqual([told('Waiting, as you asked.')])
+	expect(texts(w)).toHaveLength(1)
 })
 
-test('a blocking ask_human that ran starts a new chain', async ($, on) => {
+test('messages waiting at the turn end go in with the note', async ($, on) => {
 	const w = world(on)
-	await awayTurn($, w, 'T1')
-	await awayTurn($, w, 'T2')
-	await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })
-	await awayTurn($, w, 'T3')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, R])
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x', { notices: [HI] })
+	expect(texts(w)).toEqual([`${HI}\n\n${R}`])
 	expect(noticePosts(w)).toEqual([])
 })
 
-test('an answered AskUserQuestion starts a new chain', async ($, on) => {
+test('while a subagent works the turn ends silently, and the turn its report starts gets the note', async ($, on) => {
 	const w = world(on)
-	await awayTurn($, w, 'T1')
-	await awayTurn($, w, 'T2')
+	await startSession($, w)
+	await $.turn.start({ text: 'look', turnId: 'T-A', agentId: 'A1' })
+	await awayTurn($, w, 'T1', 'Waiting for the agent.')
+	expect([texts(w), noticePosts(w)]).toEqual([[], []])
+	await $.turn.complete({ ...DONE, turnId: 'T-A', agentId: 'A1' })
+	await awayTurn($, w, 'T2', 'It found two bugs.')
+	expect(texts(w)).toEqual([R])
+})
+
+test('a message of his is answered while subagents work, and while a round waits on his press', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await $.turn.start({ text: 'look', turnId: 'T-A', agentId: 'A1' })
+	w.inbox.push({ away: true, notices: [HI] })
+	await w.clock.advance(2000)
+	await awayTurn($, w, 'T1', 'One of two agents is done.')
+	await $.turn.complete({ ...DONE, turnId: 'T-A', agentId: 'A1' })
+	const onPress = { pending_ask: true, round_waits: true }
+	w.inbox.push({ away: true, notices: [HI], ...onPress })
+	await w.clock.advance(2000)
+	await awayTurn($, w, 'T2', 'F3 is deferred to CER-9.', onPress)
+	await awayTurn($, w, 'T3', 'For the terminal.', onPress)
+	expect(noticePosts(w)).toEqual([told('One of two agents is done.'), told('F3 is deferred to CER-9.')])
+	expect(texts(w)).toEqual([`${HI}\n\n${R}`, `${HI}\n\n${R}`])
+})
+
+test('a prompt from elsewhere starts afresh, one delivered into the running turn does not', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x')
+	await $.prompt.submit({ text: 'carry on', wait: false, origin: { kind: 'composer' } })
+	await awayTurn($, w, 'T2', 'y')
+	expect(texts(w)).toEqual([R, 'carry on', R])
+	await $.turn.start({ text: '', turnId: 'T3' })
+	await $.prompt.submit({ text: 'a report', wait: false, turnId: 'T3', origin: { kind: 'task-notification' } })
 	w.inbox.push({ away: true })
-	w.questions.push({ reply: 'yes' })
-	const question = { question: 'Push now?', header: 'Push', options: [{ label: 'yes', description: '' }], multiSelect: false }
-	await $.tool.call({ tool: 'AskUserQuestion', questions: [question] })
-	await awayTurn($, w, 'T3')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, R])
-	expect(questionPosts(w)).toHaveLength(1)
-})
-
-test('a rejected ask_human does not start a new chain', async ($, on) => {
-	const w = world(on)
-	await awayTurn($, w, 'T1')
-	w.toolError = "The user doesn't want to proceed with this tool use."
-	await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?' })
-	w.toolError = null
-	await awayTurn($, w, 'T2')
-	await awayTurn($, w, 'T3')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(noticePosts(w)).toEqual([CAP_POST])
-})
-
-test('a background ask_human does not start a new chain', async ($, on) => {
-	const w = world(on)
-	await awayTurn($, w, 'T1')
-	await $.tool.call({ tool: 'mcp__switchboard__ask_human', sender: 'Claude', question: 'ok?', background: true })
-	await awayTurn($, w, 'T2')
-	await awayTurn($, w, 'T3')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(noticePosts(w)).toEqual([CAP_POST])
-})
-
-test('a live ask, or away mode off, at a turn end starts a new chain', async ($, on) => {
-	const w = world(on)
-	await awayTurn($, w, 'T1')
-	await awayTurn($, w, 'T2')
-	await awayTurn($, w, 'T3', { pending_ask: true })
-	await awayTurn($, w, 'T4')
-	await awayTurn($, w, 'T5')
-	w.inbox.push({ away: false })
-	await runTurn($, 'T6')
+	await $.turn.complete({ ...DONE, answer: 'Both are done.', turnId: 'T3' })
 	await w.clock.settle()
-	await awayTurn($, w, 'T7')
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, R, R, R])
-	expect(noticePosts(w)).toEqual([])
+	expect(noticePosts(w)).toEqual([told('Both are done.')])
 })
 
-// Three away-mode turn ends: two redirects, then the cap notice.
-async function reachCap($: Engine, w: ReturnType<typeof world>): Promise<void> {
-	for (const id of ['T1', 'T2', 'T3']) await awayTurn($, w, id)
+test('what the agent was told holds for that turn alone, away mode off or a live question in between', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	for (const between of [{ away: false }, { away: true, pending_ask: true }]) {
+		await awayTurn($, w, 'T1', 'x')
+		w.inbox.push(between)
+		await runTurn($, 'T2', { answer: 'For the terminal.' })
+		await w.clock.settle()
+		await awayTurn($, w, 'T3', 'Still for the terminal.')
+		await awayTurn($, w, 'T4', 'nothing new')
+	}
+	expect(noticePosts(w)).toEqual([])
+	expect(texts(w)).toEqual([R, R, R, R])
+})
+
+test('nor does it outlast a turn that died, for a report that waited behind it', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x')
+	await $.turn.start({ text: '', turnId: 'T2' })
+	await $.prompt.submit({ text: 'a report', wait: false, turnId: 'T2', origin: { kind: 'task-notification' } })
+	await $.turn.complete({ ...DONE, reason: 'aborted', isAborted: true, turnId: 'T2' })
+	await awayTurn($, w, 'T3', 'For the terminal.')
+	expect(noticePosts(w)).toEqual([])
+	expect(texts(w)).toEqual([R, 'a report', R])
+})
+
+test('closing words go again while the service is away, and not once it has refused them', async ($, on) => {
+	const w = world(on)
+	await startSession($, w)
+	await awayTurn($, w, 'T1', 'x')
+	w.notifyStatus = 503
+	await awayTurn($, w, 'T2', 'The build is done.')
+	expect(noticePosts(w)).toHaveLength(1)
+	w.notifyStatus = 200
+	w.notifyReply = 'ERROR: rate limited'
+	await w.clock.advance(2000)
+	expect(noticePosts(w)).toHaveLength(2)
+	await w.clock.advance(60_000)
+	expect(noticePosts(w)).toHaveLength(2)
+})
+
+const API_ERROR = { role: 'assistant' as const, text: 'API Error: 529 Overloaded' }
+const deaths = (w: ReturnType<typeof world>) => noticePosts(w).map(p => (p[1] as { message: string }).message)
+
+async function die($: Engine, w: ReturnType<typeof world>, id: string, done: Record<string, unknown> = { reason: 'error' }): Promise<void> {
+	await runTurn($, id, done)
+	await w.clock.settle()
 }
 
-const refusals = (w: ReturnType<typeof world>) => w.logs.filter(l => l.to === 'debug' && l.text.includes('could not notify John'))
-
-test('a notice is sent although the MCP connection is down', async ($, on) => {
+test('a turn that dies while John is away tells him why, once in a row of them', async ($, on) => {
 	const w = world(on)
-	w.mcpError = 'switchboard is not connected'
-	await reachCap($, w)
-	expect(noticePosts(w)).toEqual([CAP_POST])
-	expect(refusals(w)).toEqual([])
+	await startSession($, w)
+	w.inbox.push({ away: true })
+	await w.clock.advance(2000)
+	w.rows = [{ role: 'user', text: 'go' }, API_ERROR]
+	await die($, w, 'T1')
+	await die($, w, 'T2')
+	expect(noticePosts(w)).toEqual([told(failureText(API_ERROR.text))])
+	expect(texts(w)).toEqual([])
+	await awayTurn($, w, 'T3', 'x', { pending_ask: true })
+	await die($, w, 'T4')
+	expect(deaths(w)).toHaveLength(2)
 })
 
-test('a notice delivered to John at his desk is not logged as a failure', async ($, on) => {
+test('he hears it again when the turn that died had his words in it', async ($, on) => {
 	const w = world(on)
-	w.notifyReply = 'ERROR: John is at his desk (notification delivered to phone anyway).'
-	await reachCap($, w)
-	expect(noticePosts(w)).toEqual([CAP_POST])
-	expect(refusals(w)).toEqual([])
+	await startSession($, w)
+	w.rows = [API_ERROR]
+	w.inbox.push({ away: true })
+	await w.clock.advance(2000)
+	await die($, w, 'T1')
+	w.inbox.push({ away: true, notices: [HI] })
+	await w.clock.advance(2000)
+	await die($, w, 'T2')
+	expect(deaths(w)).toHaveLength(2)
+	await $.prompt.submit({ text: '<summary>MCP task k7 (switchboard/ask_human) completed.</summary>', wait: false, origin: { kind: 'task-notification' } })
+	await die($, w, 'T3')
+	expect(deaths(w)).toHaveLength(3)
 })
 
-test('a refused notice is logged with the server\'s reason', async ($, on) => {
+test('a refused turn gives the refusal, and one whose reason cannot be read says so', async ($, on) => {
 	const w = world(on)
-	w.notifyReply = 'ERROR: rate limited'
-	await reachCap($, w)
-	expect(refusals(w).map(l => l.text)).toEqual(['switchboard: could not notify John: ERROR: rate limited'])
+	await startSession($, w)
+	w.inbox.push({ away: true })
+	await w.clock.advance(2000)
+	await die($, w, 'T1', { reason: 'refusal', refusal: { category: null, explanation: 'Not something I can help with.' } })
+	await awayTurn($, w, 'T2', 'x', { pending_ask: true })
+	w.rowsError = 'gone'
+	await die($, w, 'T3')
+	expect(deaths(w)).toEqual([failureText('it was refused. Not something I can help with.'), failureText('')])
 })
 
-test('a failed cap notice is only logged, and the session still goes idle', async ($, on) => {
+test('at the desk, and after Esc, a turn that ends early tells nobody', async ($, on) => {
 	const w = world(on)
-	w.notifyStatus = 500
-	await reachCap($, w)
-	expect(w.prompts.map(p => p.text)).toEqual([R, R])
-	expect(refusals(w).map(l => l.text)).toEqual(['switchboard: could not notify John: Error: answered 500'])
-	expect(w.mcpCalls).toEqual([])
-	await $.prompt.submit({ text: 'next', wait: false, origin: { kind: 'composer' } })
-	expect(w.prompts.map(p => p.text)).toEqual([R, R, 'next'])
+	await startSession($, w)
+	w.rows = [API_ERROR]
+	await die($, w, 'T1')
+	w.inbox.push({ away: true })
+	await w.clock.advance(2000)
+	await die($, w, 'T2', { reason: 'aborted', isAborted: true })
+	expect(noticePosts(w)).toEqual([])
 })
 
 test('every request carries its own timeout, a notice the longer one', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
-	await reachCap($, w)
+	for (const id of ['T1', 'T2']) await awayTurn($, w, id, 'x')
 	await w.clock.advance(2000)
 	await $.session.end({ reason: 'prompt_input_exit', sessionId: 'S1', resume: { id: 'S1' } })
 	const routes = w.sent.map(s => [s.url.split('/').at(-1), s.timeoutMs])
@@ -284,7 +327,7 @@ test('held messages are delivered at turn end even with the server down', async 
 	expect(w.prompts.map(p => p.text)).toEqual(['John (from phone): held'])
 })
 
-test('an interrupted turn gets no redirect and no turn-end check', async ($, on) => {
+test('an interrupted turn gets no note and no turn-end check', async ($, on) => {
 	const w = world(on)
 	w.inbox.push({ away: true })
 	await runTurn($, 'T1', { isAborted: true, reason: 'aborted' })
@@ -293,7 +336,7 @@ test('an interrupted turn gets no redirect and no turn-end check', async ($, on)
 	expect(inboxPolls(w)).toEqual([])
 })
 
-test('a refused redirect puts the messages back for the next poll', async ($, on) => {
+test('a refused note puts the messages back for the next poll', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	w.rejectSubmit = true

@@ -25,7 +25,7 @@ export const HOOK_LIMIT_MS = 19 * 60_000
 // With less than this left a question is not sent.
 export const MIN_HOLD_MS = 5_000
 
-export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean; control: ControlRequest | null }
+export type InboxAnswer = { notices: string[]; stop: boolean; away: boolean; pending_ask: boolean; round_waits: boolean; control: ControlRequest | null }
 
 export type StatusBody = { session_id: string; state: string; event: string; cwd?: string; detail?: string }
 
@@ -45,7 +45,7 @@ export function parseInboxBody(text: string): InboxAnswer {
 	if (typeof data !== 'object' || data === null) throw new Error('inbox answered a non-object')
 	const raw = data as Record<string, unknown>
 	const notices = Array.isArray(raw.notices) ? raw.notices.filter((n): n is string => typeof n === 'string') : []
-	return { notices, stop: raw.stop === true, away: raw.away === true, pending_ask: raw.pending_ask === true, control: parseControl(raw.control) }
+	return { notices, stop: raw.stop === true, away: raw.away === true, pending_ask: raw.pending_ask === true, round_waits: raw.round_waits === true, control: parseControl(raw.control) }
 }
 
 // A notice sent while John is at his desk answers with an ERROR: line, and was

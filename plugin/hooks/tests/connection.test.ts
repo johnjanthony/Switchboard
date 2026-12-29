@@ -2,13 +2,15 @@ import type { Engine } from 'claude-code/testing'
 import { describe, expect, test } from 'claude-code/testing'
 
 import { canAsk, linkState, mcpDownNotice, NOTICE_RETRY_MS, OWED_MS, REDIAL_MS } from '../connection'
-import { REDIRECT_CAP_NOTICE, REDIRECT_REASON_AWAY_MODE } from '../turn-end'
+import { AWAY_NOTE } from '../turn-end'
 import type { World } from './harness'
 import { inboxPolls, notices, postsTo, setLink, startSession, world } from './harness'
 
-const R = REDIRECT_REASON_AWAY_MODE
+const R = AWAY_NOTE
 const AWAY = { away: true }
 const HI = 'John (from phone): hi'
+// As it goes in while John is away.
+const HI_R = `${HI}\n\n${R}`
 const FAILED_NOTICE = mcpDownNotice('failed')
 
 describe('linkState', () => {
@@ -168,7 +170,7 @@ describe('redial', () => {
 })
 
 describe('a turn that ends in away mode without the tools', () => {
-	test('no redirect until the redial connects', async ($, on) => {
+	test('no note until the redial connects', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'failed')
@@ -197,7 +199,7 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(w.mcpCalls).toEqual([])
 	})
 
-	test('still down after 60 s: one notice, and no redirect once it is back', async ($, on) => {
+	test('still down after 60 s: one notice, and no note once it is back', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'disabled')
@@ -230,14 +232,14 @@ describe('a turn that ends in away mode without the tools', () => {
 		await endTurn($, w, 'T1')
 		await poll(w, 30)
 		await poll(w, 1, { away: true, notices: [HI] })
-		expect(texts(w)).toEqual([HI])
+		expect(texts(w)).toEqual([HI_R])
 		await endTurn($, w, 'T2')
 		await poll(w, 60)
 		expect(notices(w)).toHaveLength(1)
-		expect(texts(w)).toEqual([HI])
+		expect(texts(w)).toEqual([HI_R])
 	})
 
-	test('a second turn end in the same outage still gets its redirect on the way back', async ($, on) => {
+	test('a second turn end in the same outage still gets its note on the way back', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'disabled')
@@ -256,13 +258,12 @@ describe('a turn that ends in away mode without the tools', () => {
 		setLink(w, 'disabled')
 		await endTurn($, w, 'T1')
 		await poll(w, 31)
-		await poll(w, 1, { away: true, notices: [HI] })
 		await endTurn($, w, 'T2')
 		await poll(w, 40)
-		expect(texts(w)).toEqual([HI])
+		expect(texts(w)).toEqual([])
 		setLink(w, 'connected')
 		await poll(w, 3)
-		expect(texts(w)).toEqual([HI, R])
+		expect(texts(w)).toEqual([R])
 		expect(notices(w)).toHaveLength(1)
 	})
 
@@ -335,12 +336,12 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(notices(w)).toHaveLength(1)
 	})
 
-	test('messages waiting at the turn end go without the redirect', async ($, on) => {
+	test('messages waiting at the turn end go in at once, with the note', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
 		setLink(w, 'disabled')
 		await endTurn($, w, 'T1', { away: true, notices: [HI] })
-		expect(texts(w)).toEqual([HI])
+		expect(texts(w)).toEqual([HI_R])
 		await poll(w, 40)
 		expect(notices(w)).toEqual([])
 	})
@@ -368,30 +369,30 @@ describe('a turn that ends in away mode without the tools', () => {
 		await poll(w, 1, { away: true, notices: [HI] })
 		setLink(w, 'connected')
 		await poll(w)
-		expect(texts(w)).toEqual([HI])
+		expect(texts(w)).toEqual([HI_R])
 	})
 
 	test('once its check has run, a turn end is owed nothing more, a notice included', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
-		for (const id of ['T1', 'T2']) await endTurn($, w, id)
 		setLink(w, 'disabled')
-		await endTurn($, w, 'T3')
+		await endTurn($, w, 'T1')
 		setLink(w, 'connected')
 		await poll(w)
-		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
+		expect(texts(w)).toEqual([R])
+		await endTurn($, w, 'T2')
 		setLink(w, 'disabled')
 		await poll(w, 40)
-		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
+		expect(notices(w)).toEqual([])
 	})
 
 	test('nor is one that was checked at once, when the connection drops later', async ($, on) => {
 		const w = world(on)
 		await startSession($, w)
-		for (const id of ['T1', 'T2', 'T3']) await endTurn($, w, id)
+		for (const id of ['T1', 'T2']) await endTurn($, w, id)
 		setLink(w, 'disabled')
 		await poll(w, 40)
-		expect(notices(w)).toEqual([REDIRECT_CAP_NOTICE])
+		expect(notices(w)).toEqual([])
 	})
 
 	test('/clear cancels what is owed', async ($, on) => {
@@ -589,36 +590,27 @@ describe('a turn that ends in away mode without the tools', () => {
 		expect(texts(w)).toEqual([R])
 	})
 
-	test('a run that does not poll is left alone when only the inbox is unreachable', async ($, on) => {
+	test('a run that does not poll is left alone, with and without the tools', async ($, on) => {
 		const w = world(on)
 		await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
 		await endTurn($, w, 'T1')
-		w.fetchError = 'connect ECONNREFUSED 127.0.0.1:9876'
+		setLink(w, 'failed')
 		await endTurn($, w, 'T2')
-		expect(texts(w)).toEqual([R])
-		expect(notices(w)).toEqual([])
+		w.fetchError = 'connect ECONNREFUSED 127.0.0.1:9876'
+		await endTurn($, w, 'T3')
+		await w.clock.advance(90_000)
+		expect([texts(w), notices(w), w.mcpCalls]).toEqual([[], [], []])
 	})
 
-	test('a run that does not poll tells John at the turn end', async ($, on) => {
+	test('told how to end, an agent without the tools still reaches John', async ($, on) => {
 		const w = world(on)
-		await $.session.start({ cwd: 'C:/Work/X', surface: null, isInteractive: false })
-		setLink(w, 'failed')
-		// The run may exit once the turn's hooks are done, so they wait for the notice.
-		w.notifyAfterMs = 3000
-		let isOver = false
-		await $.turn.start({ text: 'go', turnId: 'T1' })
+		await startSession($, w)
+		await endTurn($, w, 'T1')
+		setLink(w, 'disabled')
+		await $.turn.start({ text: '', turnId: 'T2' })
 		w.inbox.push(AWAY)
-		const ended = $.turn.complete({ ...DONE, turnId: 'T1' }).then(() => {
-			isOver = true
-		})
-		await w.clock.advance(2000)
-		expect([notices(w), isOver]).toEqual([[FAILED_NOTICE], false])
-		await w.clock.advance(1000)
-		await ended
-		await endTurn($, w, 'T2')
-		await w.clock.advance(90_000)
-		expect(notices(w)).toEqual([FAILED_NOTICE])
-		expect(texts(w)).toEqual([])
-		expect(w.mcpCalls).toEqual([])
+		await $.turn.complete({ ...DONE, answer: 'Which branch?', turnId: 'T2' })
+		await poll(w, 40)
+		expect(notices(w)).toEqual(['Which branch?'])
 	})
 })

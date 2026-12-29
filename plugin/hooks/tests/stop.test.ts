@@ -204,7 +204,7 @@ test('a phone message held while a command runs is not lost to the stop', async 
 	expect(w.prompts.map(p => p.text)).toEqual([`${STOP_NOTE}\n\n${HI}`])
 })
 
-test('a stop the turn-end check takes ends the agents and starts no redirect', async ($, on) => {
+test('a stop the turn-end check takes ends the agents and starts no note', async ($, on) => {
 	const w = world(on)
 	await startSession($, w)
 	await start($, 'T1')
