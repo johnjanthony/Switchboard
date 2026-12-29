@@ -398,3 +398,17 @@ def test_a_report_without_a_folder_leaves_it():
 	reg.record_session_start("s1", cwd="C:/Work/X")
 	reg.apply_telemetry("s1", {"model": "claude-opus-5-6"})
 	assert reg.get("s1").cwd == "C:/Work/X"
+
+
+PING = {"nth": 1, "tokens": 428000, "read": 427998, "written": 4, "outcome": "warm"}
+
+
+def test_parse_keeps_a_cache_ping():
+	assert parse_telemetry({"cache_ping": {**PING, "extra": 1}}) == {"cache_ping": PING}
+
+
+@pytest.mark.parametrize("bad", [
+	None, "warm", {}, {**PING, "read": -1}, {**PING, "nth": True}, {**PING, "written": "4"}, {**PING, "outcome": ""}, {**PING, "outcome": "x" * 61},
+])
+def test_parse_drops_a_malformed_cache_ping(bad):
+	assert parse_telemetry({"cache_ping": bad}) == {}

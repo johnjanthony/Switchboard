@@ -1,4 +1,4 @@
-import type { On, SessionLoadInput, SessionLoadResult, SessionState, SessionUsage } from 'claude-code'
+import type { ModelUsage, On, SessionLoadInput, SessionLoadResult, SessionPromptCache, SessionState, SessionUsage } from 'claude-code'
 import type { Engine } from 'claude-code/testing'
 import { mock } from 'claude-code/testing'
 
@@ -135,12 +135,25 @@ export type World = {
 	onAgentsRead: (() => Promise<void>) | null
 	// Set to make a tool call fail beneath the mod, as an aborted one does.
 	toolThrows: string | null
+	// The main conversation's prompt cache, as $.session.usage() gives it. A fork moves
+	// its expiry, whether or not it found the cache.
+	promptCache: SessionPromptCache | undefined
+	cacheLifeMs: number
+	// Set to make $.session.usage() fail.
+	usageError: string | null
+	// Whether the server lets sessions keep their caches warm.
+	keepWarm: boolean
+	// The prompts the mod forked the conversation with, what a fork costs (null: it reads
+	// the whole cache), and how it fails: with an HTTP status, or without any text.
+	forks: string[]
+	forkUsage: ModelUsage | null
+	forkError: number | 'empty-reply' | null
 	// The model and effort of each request that reached the engine.
 	requests: Array<{ model: string; effort: string | number | undefined; agentId?: string }>
 }
 
 // A session's usage whose breakdown lists these skills, the rest left empty.
-function usage(skills: string[] | null): SessionUsage {
+function usage(skills: string[] | null, promptCache: SessionPromptCache | undefined): SessionUsage {
 	const breakdown = {
 		categories: [], totalTokens: 0, maxTokens: 1, rawMaxTokens: 1, autocompactSource: 'model-default' as const, percentage: 0,
 		gridRows: [], model: 'm', memoryFiles: [], mcpTools: [], agents: [], isAutoCompactEnabled: false, apiUsage: null,
@@ -151,7 +164,7 @@ function usage(skills: string[] | null): SessionUsage {
 			skillFrontmatter: skills.map(name => ({ name, source: 'plugin' as const, tokens: 1 })),
 		},
 	}
-	return { startedAt: 0, context: { window: 1, breakdown: { ...breakdown, ...listing } }, rateLimits: [] }
+	return { startedAt: 0, context: { window: 1, breakdown: { ...breakdown, ...listing } }, rateLimits: [], ...(promptCache === undefined ? {} : { promptCache }) }
 }
 
 // What the engine's session.load answers here.
@@ -224,6 +237,13 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		telemetryStatus: 200,
 		telemetryGate: null,
 		hangTelemetry: false,
+		promptCache: undefined,
+		cacheLifeMs: 3_600_000,
+		usageError: null,
+		keepWarm: false,
+		forks: [],
+		forkUsage: null,
+		forkError: null,
 		requests: [],
 		state: { status: 'idle' },
 		infoError: null,
@@ -270,7 +290,18 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		await w.onModelRead?.()
 		return { value: w.model }
 	})
-	on('session.usage', () => ({ value: usage(w.skills) }))
+	on('session.usage', () => (w.usageError === null ? { value: usage(w.skills, w.promptCache) } : { deny: w.usageError }))
+	on('model.fork', (_$, e) => {
+		w.forks.push(e.prompt)
+		const size = w.promptCache?.recacheTokens ?? 0
+		if (w.promptCache !== undefined) w.promptCache = { ...w.promptCache, expiresAt: w.clock.now() + w.cacheLifeMs }
+		if (typeof w.forkError === 'number') {
+			return { value: { isAnswered: false as const, reason: 'api-error' as const, status: w.forkError, error: 'overloaded' as const, usage: { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } } }
+		}
+		const cost = w.forkUsage ?? { input_tokens: 13, output_tokens: 4, cache_read_input_tokens: size, cache_creation_input_tokens: 4 }
+		if (w.forkError === 'empty-reply') return { value: { isAnswered: false as const, reason: 'empty-reply' as const, usage: cost } }
+		return { value: { isAnswered: true as const, text: 'OK', usage: cost } }
+	})
 	on('classic.SessionStart', () => ({}))
 	on('classic.Stop', () => ({}))
 	const setAgent = (id: string, status: World['agents'][number]['status']): void => {
@@ -389,7 +420,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
-		const answer = { notices: [], stop: false, away: false, pending_ask: false, ...(w.inbox.shift() ?? {}) }
+		const answer = { notices: [], stop: false, away: false, pending_ask: false, keep_warm: w.keepWarm, ...(w.inbox.shift() ?? {}) }
 		const ok = w.inboxStatus >= 200 && w.inboxStatus < 300
 		return { value: { status: w.inboxStatus, ok, headers: {}, text: w.inboxRaw ?? JSON.stringify(answer) } }
 	})

@@ -76,6 +76,20 @@ def _control(raw):
 	return {"id": request_id, "model": model, "effort": effort}
 
 
+def _cache_ping(raw):
+	"""One keep-alive of the session's prompt cache: the nth of its idle spell, the
+	conversation's size, what the ping read and wrote, and how it went."""
+	if not isinstance(raw, dict):
+		return None
+	counts = {key: raw.get(key) for key in ("nth", "tokens", "read", "written")}
+	if any(not _is_int(value) or value < 0 for value in counts.values()):
+		return None
+	outcome = raw.get("outcome")
+	if not isinstance(outcome, str) or not 1 <= len(outcome) <= 60:
+		return None
+	return {**counts, "outcome": outcome}
+
+
 def parse_telemetry(body) -> dict:
 	"""The valid part of a telemetry body, normalized; {} for a non-object."""
 	if not isinstance(body, dict):
@@ -113,6 +127,9 @@ def parse_telemetry(body) -> dict:
 		report["can_hand_off"] = body["can_hand_off"]
 	if body.get("handoff_cancelled") is True:
 		report["handoff_cancelled"] = True
+	ping = _cache_ping(body.get("cache_ping"))
+	if ping is not None:
+		report["cache_ping"] = ping
 	fingerprint = body.get("mod_fingerprint")
 	if isinstance(fingerprint, str) and _FINGERPRINT.fullmatch(fingerprint):
 		report["mod_fingerprint"] = fingerprint

@@ -218,3 +218,14 @@ async def test_quota_reading_records_both_windows(tmp_path):
 	assert ev["seven_day"] == week
 	assert ev["five_hour"] is None
 	assert "ts" in ev
+
+
+@pytest.mark.asyncio
+async def test_cache_ping_records_what_it_read_and_wrote(tmp_path):
+	logger = JsonlLogger(tmp_path / "log.jsonl")
+	await logger.cache_ping("s1", "claude-opus-5-6", {"nth": 2, "tokens": 428000, "read": 427998, "written": 4, "outcome": "warm"})
+	ev = read_events(tmp_path / "log.jsonl")[0]
+	assert {k: v for k, v in ev.items() if k != "ts"} == {
+		"event": "cache_ping", "session_id": "s1", "model": "claude-opus-5-6",
+		"nth": 2, "tokens": 428000, "read": 427998, "written": 4, "outcome": "warm",
+	}

@@ -140,3 +140,24 @@ def test_confirm_before_any_reading_does_nothing():
 	store = QuotaStore()
 	assert store.confirm("t1", 1000.0) is False
 	assert store.snapshot() is None
+
+
+@pytest.mark.parametrize("used, has_room", [(0, True), (94, True), (94.9, True), (95, False), (100, False)])
+def test_the_week_has_room_below_95_percent(used, has_room):
+	store = QuotaStore()
+	store.apply([{**SEVEN, "percent_used": used}], "2026-10-10T19:19:49+00:00")
+	assert store.week_has_room() is has_room
+
+
+def test_a_week_nobody_has_reported_has_no_room():
+	store = QuotaStore()
+	assert store.week_has_room() is False
+	store.apply([FIVE], "2026-10-10T19:19:49+00:00")
+	assert store.week_has_room() is False
+
+
+def test_a_week_that_reset_has_room_again():
+	store = QuotaStore()
+	store.apply([{**SEVEN, "percent_used": 99}], "2026-10-10T19:19:49+00:00")
+	store.expire(_ts(SEVEN["resets_at"]) + 1)
+	assert store.week_has_room() is True

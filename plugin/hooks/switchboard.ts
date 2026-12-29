@@ -18,6 +18,8 @@ import { fromBase64, modFingerprint } from './fingerprint'
 import type { Handoff } from './handoff'
 import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, handoffFailedText, successorPrompt } from './handoff'
 import { backoffMs, POLL_MS } from './inbox'
+import type { IdleSpell } from './keep-warm'
+import { MAX_PINGS, PING_TEXT, pingOutcome, pingPlan } from './keep-warm'
 import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
@@ -458,6 +460,8 @@ async function reportControl($: EngineInterface): Promise<void> {
 }
 
 async function yieldToDesk($: EngineInterface): Promise<void> {
+	// The next request may not find the cache of the last one.
+	idleSpell = null
 	const p = await pickFor($, await $.session.id())
 	if (isActive(p)) await dropPick($, p)
 }
@@ -515,6 +519,7 @@ async function tick($: EngineInterface): Promise<void> {
 		await reportAgents($)
 		await deliverIfIdle($)
 		await watchConnection($, answer, now)
+		if (answer.keep_warm) await keepWarm($, now)
 		await reportWaiting($, now)
 	} catch (error) {
 		failures += 1
@@ -810,6 +815,64 @@ async function tellOutage($: EngineInterface, link: DownState): Promise<boolean>
 	isOutageTold = await tellJohn($, mcpDownNotice(link))
 	if (!isOutageTold) nextNoticeAt = (await $.clock.now()) + NOTICE_RETRY_MS
 	return isOutageTold
+}
+
+// -- the prompt cache --------------------------------------------------------------
+// A large session that sits idle is kept in the prompt cache for a while, so that John's
+// next message reads the conversation instead of writing it again (keep-warm.ts). The
+// server says whether it may: it knows the account's usage. Module variables on purpose: a
+// reload does not know what the last request ran on, so it waits for the next turn.
+
+// What the session's last main-loop request ran on; null for one on a phone pick, which a
+// fork does not follow.
+let requestModel: string | null = null
+// Only between turns: a fork of a running turn tries to go on with its work.
+let idleSpell: IdleSpell | null = null
+let isPinging = false
+
+function endSpell(spell: IdleSpell): void {
+	if (idleSpell === spell) idleSpell = null
+}
+
+// From the poller, so only a session that John can reach is kept warm.
+async function keepWarm($: EngineInterface, now: number): Promise<void> {
+	const spell = idleSpell
+	if (spell === null || isPinging || now < spell.lookAt) return
+	try {
+		const sessionId = await $.session.id()
+		// On another model the ping, and the next message, would miss the cache.
+		if (sessionId !== spell.sessionId || (await $.session.model()) !== spell.model || isActive(await pickFor($, sessionId))) return endSpell(spell)
+		const plan = pingPlan((await $.session.usage()).promptCache, now)
+		if (plan === 'over') return endSpell(spell)
+		if ('lookAt' in plan) spell.lookAt = plan.lookAt
+		// Not awaited: a reply can take longer than a poll. A turn may have begun meanwhile.
+		else if (idleSpell === spell) void ping($, spell, plan.tokens)
+	} catch (error) {
+		coolDown($, spell, error)
+	}
+}
+
+// Caught here, since a failed poll would hold up John's messages.
+function coolDown($: EngineInterface, spell: IdleSpell, error: unknown): void {
+	endSpell(spell)
+	$.ui.log(`switchboard: could not keep the prompt cache warm: ${String(error)}`, { to: 'debug' })
+}
+
+async function ping($: EngineInterface, spell: IdleSpell, tokens: number): Promise<void> {
+	isPinging = true
+	spell.pings += 1
+	const nth = spell.pings
+	try {
+		const done = pingOutcome(await $.model.fork({ prompt: PING_TEXT }))
+		if (done.outcome !== 'warm' || nth === MAX_PINGS) endSpell(spell)
+		// A tool it tried marked the session active, and no turn follows to clear that.
+		if (done.outcome === 'empty-reply' && !(await read($, busy))) postStatus($, { session_id: spell.sessionId, cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
+		await postReport($, 'a cache ping', `/sessions/${encodeURIComponent(spell.sessionId)}/telemetry`, { cache_ping: { nth, tokens, ...done } })
+	} catch (error) {
+		coolDown($, spell, error)
+	} finally {
+		isPinging = false
+	}
 }
 
 // -- handoff -------------------------------------------------------------------
@@ -1326,6 +1389,7 @@ export const register: Register = on => {
 	on('turn.start', async ($, e, next) => {
 		if (e.agentId === undefined) {
 			owed = null
+			idleSpell = null
 			await update($, busy, () => true)
 			await update($, turnId, () => e.turnId)
 			// From the turn's own text, in the engine's wrapping: another prompt may have
@@ -1346,6 +1410,7 @@ export const register: Register = on => {
 	on('turn.complete', async ($, e, next) => {
 		if (e.agentId !== undefined) return next(e)
 		stopping = false
+		idleSpell = requestModel === null ? null : { sessionId: await $.session.id(), model: requestModel, pings: 0, lookAt: 0 }
 		await update($, turnId, () => null)
 		// For this turn alone, however it ends.
 		const ended = { said: e.answer, isTold: await read($, told), hasHisWords }
@@ -1419,6 +1484,7 @@ export const register: Register = on => {
 		// The engine is retrying on its fallback model: sending the pick again would undo that.
 		if (p?.model != null && p.stepModel !== null && e.model !== p.stepModel) p = null
 		noteModel($, t, p?.fullModel ?? p?.model ?? e.model, p?.effort ?? t.ownEffort)
+		requestModel = p === null ? e.model : null
 		if (p === null) return yield* next(e)
 		if (p.stepModel === null) await replacePick($, p, { ...p, stepModel: e.model })
 		return yield* next({ ...e, model: p.model ?? e.model, effort: p.effort ?? e.effort })

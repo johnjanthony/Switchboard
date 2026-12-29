@@ -14,6 +14,9 @@ from server.telemetry import QUOTA_KINDS
 # that confirmation at most once a minute keeps an active session to one write.
 CONFIRM_PUBLISH_SECONDS = 60.0
 
+# Past this much of the 7-day window, sessions spend nothing on their own.
+WEEK_STOP_PERCENT = 95
+
 
 class QuotaStore:
 	"""received_at is when a session last confirmed the reading: a value change,
@@ -51,6 +54,12 @@ class QuotaStore:
 
 	def mark_published(self, now_ts: float) -> None:
 		self._published_ts = now_ts
+
+	def week_has_room(self) -> bool:
+		"""Whether the 7-day window leaves room for usage nobody asked for (the
+		mod's cache pings). Without a reading there is no telling, so no."""
+		week = self._windows.get("seven_day")
+		return week is not None and week["percent_used"] < WEEK_STOP_PERCENT
 
 	def expire(self, now_ts: float) -> bool:
 		"""Zero each window whose reset time has passed with no newer reading, so

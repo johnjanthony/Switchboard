@@ -114,7 +114,7 @@ def _build_away_mode_route(registry: Registry, backend=None, logger=None):
 	return away_mode
 
 
-def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None, pr_inbox=None, held=None):
+def _build_inbox_route(registry: Registry, session_registry, backend=None, logger=None, pr_inbox=None, held=None, keep_warm=None):
 	"""GET /sessions/{sid}/inbox - the Claude Code mod's single read route,
 	polled every 2 s, and so the session's liveness heartbeat (note_poll). Pops
 	the session's queued notices, after anything John said to it while it was not
@@ -123,7 +123,8 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 	effort pick fresh. pending_ask is true as well for a session whose respond
 	round waits on a press of John's (PrInbox.holds): the round is its question,
 	and one through ask_human would only hold that press up. round_waits tells
-	that case from an open question.
+	that case from an open question. keep_warm, asked at each poll, is whether the
+	session may keep its prompt cache alive while it is idle.
 	An unknown session gets no notices, stop or pick, with away still read."""
 	async def inbox(request: Request):
 		session_id = request.path_params["sid"]
@@ -141,6 +142,7 @@ def _build_inbox_route(registry: Registry, session_registry, backend=None, logge
 			"away": bool(registry.global_away_mode),
 			"pending_ask": asks or round_waits,
 			"round_waits": round_waits,
+			"keep_warm": keep_warm is not None and keep_warm(),
 		})
 	return inbox
 
@@ -427,6 +429,8 @@ def _build_telemetry_route(session_registry, quota_store, backend, logger, regis
 		if not report:
 			return JSONResponse({}, status_code=200)
 		rec = session_registry.apply_telemetry(session_id, report)
+		if "cache_ping" in report:
+			await logger.cache_ping(session_id, None if rec is None else rec.model, report["cache_ping"])
 		if "handoff_cancelled" in report:
 			session_registry.cancel_handoff(session_id)
 			if registry is not None:
@@ -1509,7 +1513,10 @@ async def _run(config: Config) -> None:
 	app.add_route("/sessions", _build_sessions_route(session_registry), methods=["GET"])
 	app.add_route(
 		"/sessions/{sid}/inbox",
-		_build_inbox_route(registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox, held=held),
+		_build_inbox_route(
+			registry, session_registry, backend=backend, logger=logger, pr_inbox=pr_inbox, held=held,
+			keep_warm=lambda: config.keep_caches_warm and quota_store.week_has_room(),
+		),
 		methods=["GET"],
 	)
 	app.add_route(
