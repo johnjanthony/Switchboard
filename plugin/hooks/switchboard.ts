@@ -20,6 +20,8 @@ import { acceptedHandoff, HAND_OFF_TOOL, HANDOFF_CANCELLED, handoffFailedText, s
 import { backoffMs, POLL_MS } from './inbox'
 import type { IdleSpell } from './keep-warm'
 import { MAX_PINGS, PING_TEXT, pingOutcome, pingPlan } from './keep-warm'
+import type { LastWords } from './last-words'
+import { lastWordsReport } from './last-words'
 import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
 import type { Title } from './telemetry'
@@ -521,6 +523,7 @@ async function tick($: EngineInterface): Promise<void> {
 		await watchConnection($, answer, now)
 		if (answer.keep_warm) await keepWarm($, now)
 		await reportWaiting($, now)
+		await sendLastWords($)
 	} catch (error) {
 		failures += 1
 		resumeAt = now + backoffMs(failures)
@@ -1220,10 +1223,46 @@ async function postNotice($: EngineInterface, what: string, message: string): Pr
 let isFailureTold = false
 
 // A turn that died tells nobody else, and what John had just said to it was not acted on.
-async function tellFailure($: EngineInterface, refusal: { explanation: string | null } | undefined): Promise<void> {
+async function tellFailure($: EngineInterface, refusal: Refusal): Promise<void> {
 	if (!lastAway || !pollerStarted || isFailureTold) return
 	isFailureTold = true
-	void postNotice($, 'a turn that died', failureText(refusal === undefined ? await errorText($) : `it was refused. ${refusal.explanation ?? ''}`))
+	void postNotice($, 'a turn that died', failureText(await whyDied($, refusal)))
+}
+
+type Refusal = { explanation: string | null } | undefined
+
+async function whyDied($: EngineInterface, refusal: Refusal): Promise<string> {
+	return refusal === undefined ? errorText($) : `it was refused. ${refusal.explanation ?? ''}`
+}
+
+// What the session last said, until the server has it or refuses it for good.
+let unsentWords: { sessionId: string; words: LastWords } | null = null
+let isSendingWords = false
+
+async function noteLastWords($: EngineInterface, e: { reason: string; answer: string; refusal?: Refusal }): Promise<void> {
+	const [sessionId, at] = [await $.session.id(), await $.clock.now()]
+	const hasDied = e.reason !== 'answer' && e.reason !== 'aborted'
+	const words = lastWordsReport(e.reason, e.answer, hasDied ? await whyDied($, e.reason === 'refusal' ? e.refusal : undefined) : '', at)
+	if (words === null) return
+	unsentWords = { sessionId, words }
+	await sendLastWords($)
+}
+
+// At the turn's end, and with each answered poll until it has arrived.
+async function sendLastWords($: EngineInterface): Promise<void> {
+	const due = unsentWords
+	if (due === null || isSendingWords) return
+	isSendingWords = true
+	try {
+		const res = await postJson($, `/sessions/${encodeURIComponent(due.sessionId)}/last_words`, due.words)
+		const isSettled = res.ok || res.status === 400 || FINAL_REFUSALS.includes(res.status)
+		// A newer text may have come in meanwhile.
+		if (isSettled && unsentWords === due) unsentWords = null
+	} catch (error) {
+		$.ui.log(`switchboard: could not report what the session said: ${String(error)}`, { to: 'debug' })
+	} finally {
+		isSendingWords = false
+	}
 }
 
 // The engine writes an API error into the transcript as the agent's words, and gives
@@ -1434,6 +1473,7 @@ export const register: Register = on => {
 			postTelemetry($, await $.session.id(), { handoff_cancelled: true })
 			void tellJohn($, HANDOFF_CANCELLED)
 		}
+		if (pollerStarted) void noteLastWords($, e)
 		if (e.reason === 'answer') {
 			isFailureTold = false
 			await checkTurnEnd($, ended)

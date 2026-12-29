@@ -67,6 +67,8 @@ export type World = {
 	notifyAfterMs: number
 	// The status the server answers a successor's report with.
 	succeedStatus: number
+	// The status the server answers what the session last said with.
+	lastWordsStatus: number
 	// Set to make $.turn.abort reject.
 	abortError: string | null
 	// Set to make the mod's own $.mcp.call fail.
@@ -202,6 +204,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		notifyReply: 'ok',
 		notifyAfterMs: 0,
 		succeedStatus: 200,
+		lastWordsStatus: 200,
 		abortError: null,
 		mcpError: null,
 		servers: [{ name: 'switchboard', scope: 'user', state: 'connected' }],
@@ -418,6 +421,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 			return w.seenGate === null ? answer : w.seenGate.then(() => answer)
 		}
 		if (e.url.endsWith('/succeed')) return { value: { status: w.succeedStatus, ok: w.succeedStatus === 200, headers: {}, text: '{}' } }
+		if (e.url.endsWith('/last_words')) return { value: { status: w.lastWordsStatus, ok: w.lastWordsStatus === 200, headers: {}, text: '{}' } }
 		if (e.url.endsWith('/commands')) return { value: { status: w.commandsStatus, ok: w.commandsStatus === 200, headers: {}, text: '{}' } }
 		if (!e.url.includes('/inbox')) return { value: { status: 200, ok: true, headers: {}, text: '{}' } }
 		const answer = { notices: [], stop: false, away: false, pending_ask: false, keep_warm: w.keepWarm, ...(w.inbox.shift() ?? {}) }
