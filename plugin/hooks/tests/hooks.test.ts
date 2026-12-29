@@ -1,6 +1,19 @@
+import type { Plugin } from 'claude-code/testing'
 import { expect, test } from 'claude-code/testing'
 
-import { postsTo, world } from './harness'
+import { postsTo, runCommand, world } from './harness'
+
+// Another plugin whose own code calls a tool, as cerebro's relay does from an idle session.
+const relay: Plugin = {
+	name: 'cerebro',
+	register(on) {
+		on('command.run', async ($, e, next) => {
+			if (e.command !== 'relay') return next(e)
+			await $.tool.call({ tool: 'SendMessage', to: 'peer', message: 'hello' })
+			return { text: 'sent' }
+		})
+	},
+}
 
 test('a switchboard tool call carries the session id and cwd', async ($, on) => {
 	const w = world(on)
@@ -49,4 +62,20 @@ test('a failed status post never fails the tool call', async ($, on) => {
 	await w.clock.settle()
 	expect(ran.result).toBe('ran')
 	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes('status post failed'))).toHaveLength(2)
+})
+
+test("another plugin's tool call in an idle session posts no status", { plugins: [relay] }, async ($, on) => {
+	const w = world(on)
+	await runCommand($, 'relay')
+	await w.clock.settle()
+	expect(w.toolInputs.map(i => i.tool)).toEqual(['SendMessage'])
+	expect(postsTo(w, '/agent_status')).toEqual([])
+})
+
+test("another plugin's tool call while a turn runs posts its status", { plugins: [relay] }, async ($, on) => {
+	const w = world(on)
+	await $.turn.start({ text: 'hello', turnId: 'T1' })
+	await runCommand($, 'relay')
+	await w.clock.settle()
+	expect(postsTo(w, '/agent_status').map(s => s.body?.state)).toEqual(['thinking', 'tool:SendMessage', 'thinking'])
 })

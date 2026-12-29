@@ -1372,7 +1372,7 @@ export const register: Register = on => {
 		// Their results go back to the mod, never the model, so they
 		// take no held messages.
 		const own = isOwnCall(next.origin)
-		const reports = reportsStatus(tool, own, (await read($, turnId)) !== null)
+		const reports = reportsStatus(tool, next.origin, (await read($, turnId)) !== null, agentId !== undefined)
 		if (reports) postStatus($, { session_id: sessionId, cwd, event: 'PreToolUse', ...preToolState(tool, input as Record<string, unknown>) })
 		let call = SWITCHBOARD_TOOL.test(tool) ? ({ ...e, cli_session_id: sessionId, cwd } as typeof e) : e
 		let answered = e.tool === 'AskUserQuestion' ? await answerIfAway($, e.questions, toolUseId, next) : undefined
@@ -1560,9 +1560,9 @@ export const register: Register = on => {
 	})
 
 	// Fires only once a call is allowed, by whoever answered its dialog. The
-	// matcher leaves out the tools the server never holds. The engine's docs say a
-	// hook matching a tool turns off its move to the background, but on 2.1.328 a
-	// long MCP call still moved at 120 s under a tool.run hook matching every tool.
+	// matcher leaves out the tools the server never holds. A hook here does not keep
+	// a long MCP call in the foreground: one still moved to the background at 120 s
+	// under a tool.run hook matching every tool (seen on 2.1.328).
 	on('tool.run', { tool: REPORTED_TOOL }, async ($, e, next) => {
 		const toolUseId = e.tool_use_id
 		const tracked = toolUseId === undefined ? undefined : inflight.get(toolUseId)

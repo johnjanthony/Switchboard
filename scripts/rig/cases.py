@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -427,6 +428,27 @@ def handoff(t: Trial):
 	members = [m["cli_session_id"] for m in (t.rig.db(f"conversations/{conversation}/members_active") or {}).values()]
 	t.check("it is the conversation's one member, under the old name", members == [fresh] and t.rig.db(f"sessions/{fresh}/sender") == "Harbor")
 	t.check("the old one has ended", x.record()["state"] == "ended")
+
+
+# --- What the roster shows ---
+
+
+@case
+def relay(t: Trial):
+	"""Another plugin's own tool call in an idle session leaves it idle."""
+	# From a copy: a session writes its types into the plugin folder it loads.
+	plugin = t.rig.folder / "relay"
+	shutil.copytree(HERE / "relay", plugin)
+	for left in (OUT / "cwd" / t.name).glob("relay-*"):
+		left.unlink()
+	x = t.open("--plugin-dir", str(plugin))
+	time.sleep(3)
+	t.check("the session is idle at first", x.record().get("state") == "idle")
+	(x.cwd / "relay-0").write_text("")
+	t.check("the other plugin's call ran", until("its call", lambda: (x.cwd / "relay-0.done").exists(), 30))
+	time.sleep(4)
+	state = x.record().get("state")
+	t.check(f"and the session still reads idle ({state})", state == "idle")
 
 
 def run(name: str) -> bool:

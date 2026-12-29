@@ -57,15 +57,29 @@ describe('isOwnCall', () => {
 	})
 })
 
+const MODEL = { plugin: 'engine', tier: 'core' } as const
+const OWN = { plugin: 'switchboard', tier: 'user' } as const
+const OTHER = { plugin: 'cerebro', tier: 'user' } as const
+
 describe('reportsStatus', () => {
-	test('every call of the model or another plugin', () => {
-		expect(reportsStatus('Bash', false, true)).toBe(true)
-		expect(reportsStatus('mcp__switchboard__ask_human', false, false)).toBe(true)
+	test("every call of the model, a subagent's included", () => {
+		expect(reportsStatus('Bash', MODEL, true, false)).toBe(true)
+		expect(reportsStatus('mcp__switchboard__ask_human', MODEL, false, false)).toBe(true)
+		expect(reportsStatus('Bash', MODEL, false, true)).toBe(true)
 	})
 
 	test("this mod's TaskStop only while a turn runs, its redial never", () => {
-		expect(reportsStatus('TaskStop', true, true)).toBe(true)
-		expect(reportsStatus('TaskStop', true, false)).toBe(false)
-		expect(reportsStatus('mcp__switchboard__lookup_conversation_ids', true, true)).toBe(false)
+		expect(reportsStatus('TaskStop', OWN, true, false)).toBe(true)
+		expect(reportsStatus('TaskStop', OWN, false, false)).toBe(false)
+		expect(reportsStatus('mcp__switchboard__lookup_conversation_ids', OWN, true, false)).toBe(false)
+	})
+
+	test("another plugin's call only while a turn runs", () => {
+		expect(reportsStatus('SendMessage', OTHER, true, false)).toBe(true)
+		expect(reportsStatus('SendMessage', OTHER, false, false)).toBe(false)
+	})
+
+	test('a call in a subagent that another plugin started, while the main loop is idle', () => {
+		expect(reportsStatus('Bash', OTHER, false, true)).toBe(true)
 	})
 })

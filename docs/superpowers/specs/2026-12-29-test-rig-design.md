@@ -32,7 +32,8 @@ Not goals: replacing the live smoke run after a deploy, since the stand-in is a 
 | `rig.py` | starts and stops a rig server and a session, and reads what became of them |
 | `driver.py` | an interactive session in a pseudo console, its screen in a file |
 | `fake_api.py` | a stand-in for the Messages API, for a turn that has to fail |
-| `cases.py` | the 19 cases, and the command that runs one, some or all of them |
+| `relay/` | a second plugin whose own code calls a tool, for the `relay` case (added 2026-12-29) |
+| `cases.py` | the 20 cases, and the command that runs one, some or all of them |
 
 - Each run picks free ports and has a folder of its own under the temp folder, so its sessions load no `CLAUDE.md` of a workspace.
 - **The guard** is a Python audit hook in the server's process, and a check in asyncio's own connect on Windows, which no audit event tells of. It refuses every new process and every connection that leaves this machine, and writes down what it refused. The launcher of terminal tabs and the push function are replaced by ones that only write down what they were asked.

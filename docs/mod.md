@@ -10,7 +10,7 @@ a `tool.call` hook adds `cli_session_id` and `cwd` to every `mcp__switchboard__*
 
 ## Status
 
-`tool.call` posts the tool state before a call and `thinking` after; `turn.start` posts `thinking`; the turn end posts `clear`. Fire-and-forget POSTs to `/agent_status`.
+`tool.call` posts the tool state before a call and `thinking` after; `turn.start` posts `thinking`; the turn end posts `clear`. Fire-and-forget POSTs to `/agent_status`. Whose call it is comes from `next.origin` (`reportsStatus` in `status.ts`): the model's always posts (`plugin` is `engine`, in a subagent's loop too), and another plugin's own `$.tool.call` posts only while a main-loop turn runs or in a subagent's loop (an `agentId`). From an idle session no turn end follows such a call to clear its `thinking`: a relay message cerebro's mod sent that way showed an idle session as active for 89 minutes. The rig's `relay` case holds it, with a second plugin of its own (`scripts/rig/relay/`).
 
 ## Documents from WSL
 

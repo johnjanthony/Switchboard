@@ -56,7 +56,7 @@ server/
     bg_tasks.py          _BG_TASKS + _spawn_bg — strong-ref tracker for background tasks
 scripts/
   test-all.sh                The whole pytest suite in parallel parts
-  rig/                       The test rig: the real server over a stand-in for Firebase (rigserver.py, fakedb.py), kept to itself (guard.py), real sessions on it (rig.py, driver.py), a stand-in for the Messages API (fake_api.py), and the cases (cases.py)
+  rig/                       The test rig: the real server over a stand-in for Firebase (rigserver.py, fakedb.py), kept to itself (guard.py), real sessions on it (rig.py, driver.py), a stand-in for the Messages API (fake_api.py), a second plugin that calls a tool by itself (relay/), and the cases (cases.py)
   install-service.ps1        One-time NSSM service install
   uninstall-service.ps1      Remove the service
   restart-service.ps1        Stop + pytest gate + start

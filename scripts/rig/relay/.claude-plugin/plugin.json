@@ -1,0 +1,4 @@
+{
+	"name": "relay",
+	"description": "The test rig's second plugin: its own code calls a tool, as another plugin does in a real session"
+}
