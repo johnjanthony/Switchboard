@@ -1355,6 +1355,7 @@ async def _run(config: Config) -> None:
 	await backend.delete_legacy_away_mode_node()
 	await backend.delete_open_conversation_node()
 	await backend.start_away_mode_listeners(registry)
+	await backend.start_push_token_listener()
 	await backend.reset_all_pending_responses()
 	await backend.start_conversation_answers_listener()
 
@@ -1469,6 +1470,7 @@ async def _run(config: Config) -> None:
 			"service": service,
 			"mod": session_registry.mod_health(),
 			"pr_bridge": pr_inbox.health(),
+			"push": backend.push_health(),
 		})
 
 	claude_status_service = ClaudeStatusService(publish=backend.write_widget_status)

@@ -17,6 +17,7 @@ from server.gateway.handlers import build_tool_handlers
 from server.logging_jsonl import JsonlLogger
 from server.main import _build_notify_route
 from server.registry import Conversation, Registry
+from server.push_tokens import PushTokens
 from server.spawn import SpawnHandler
 from tests.test_approvals_routes import _request
 from tests.test_gateway_notify_human import RecordingBackend
@@ -35,6 +36,8 @@ def _firebase() -> FirebaseBackend:
 	backend = FirebaseBackend.__new__(FirebaseBackend)
 	backend._logger = SimpleNamespace(info=AsyncMock(), surface_error=AsyncMock())
 	backend.write_admin_notification = AsyncMock()
+	backend._push_tokens = PushTokens()
+	backend._push_tokens.replace(None)
 	return backend
 
 

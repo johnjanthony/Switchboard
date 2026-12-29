@@ -14,6 +14,7 @@ from datetime import datetime, timedelta, timezone
 from server.pr_inbox import (
 	BRIDGE_SILENT_SECONDS, MAX_SNAPSHOT_BYTES, PrInbox, build_pr_commands_route, build_pr_result_route, build_pr_snapshot_route,
 )
+from server.push_tokens import PushTokens
 
 
 class _Clock:
@@ -259,12 +260,20 @@ def test_health_names_the_clone_the_lists_come_from():
 	assert health["cerebro_commit"] == "abc1234" and health["last_poll_seconds"] >= 0
 
 
+def _push_backend():
+	from server import firebase as fb
+	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
+	backend._push_tokens = PushTokens()
+	backend._push_tokens.replace(None)
+	return backend
+
+
 @pytest.mark.asyncio
 async def test_the_push_opens_the_lists(monkeypatch):
 	from server import firebase as fb
 	sent = []
 	monkeypatch.setattr(fb.messaging, "send", sent.append)
-	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
+	backend = _push_backend()
 	await backend.send_pr_push("rpdmx #8 - Ann commented", "a1")
 	await backend.send_pr_push("é" * 3000, "a2")
 	data = sent[0].data
@@ -511,7 +520,7 @@ async def test_a_push_for_a_round_opens_it(monkeypatch):
 	from server import firebase as fb
 	sent = []
 	monkeypatch.setattr(fb.messaging, "send", sent.append)
-	backend = fb.FirebaseBackend.__new__(fb.FirebaseBackend)
+	backend = _push_backend()
 	await backend.send_pr_push("the triage is ready", "triage:DM-7#1", title="DM-7", target="round:DM-7")
 	assert (sent[0].data["title"], sent[0].data["pr_target"], sent[0].data["message_id"]) == ("DM-7", "round:DM-7", "pr-triage:DM-7#1")
 

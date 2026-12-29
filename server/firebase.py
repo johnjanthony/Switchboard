@@ -24,6 +24,7 @@ from server.messenger import (
 	CorrelationToken,
 )
 from server.push_text import MAX_BODY_CHARS, push_data
+from server.push_tokens import PushTokens
 
 
 async def _no_op_async_logger(_message: str) -> None:
@@ -79,6 +80,10 @@ def _storage_paths_in_messages(messages) -> list[str]:
 _PR_PUSH_MAX_BYTES = 2500
 
 
+class _TokenReplaced(Exception):
+	"""Ends the transaction that drops a dead token: the app has written another one meanwhile."""
+
+
 class FirebaseBackend(
 	MessageWriter,
 	ResponsePoller,
@@ -125,6 +130,8 @@ class FirebaseBackend(
 		self._supervised: dict[str, SupervisedListener] = {}
 		self._away_mode_cmd_queue: asyncio.Queue[dict] = asyncio.Queue()
 		self._status_request_queue: asyncio.Queue[dict] = asyncio.Queue()
+		self._push_tokens = PushTokens()
+		self._push_tokens_lock = asyncio.Lock()
 
 	async def aclose(self) -> None:
 		# Stop supervised listeners first so their watchdogs don't try to
@@ -438,14 +445,6 @@ class FirebaseBackend(
 		session_id: str | None = None,
 		spoken: str | None = None,
 	) -> None:
-		# Data-only FCM messages: onMessageReceived runs on the client in foreground,
-		# background, AND killed states, so the client always controls the PendingIntent
-		# and its extras. Any android.notification field (even just channel_id) flips
-		# FCM into "notification message" mode and lets Android render the tray entry
-		# itself, bypassing our service — so we do NOT set AndroidNotification here.
-		android_cfg = messaging.AndroidConfig(
-			priority="high",  # data-only requires high to avoid doze deferral
-		)
 		title = (
 			f"Question from {sender}" if message_type == "question"
 			else f"Update from {sender}"
@@ -456,10 +455,90 @@ class FirebaseBackend(
 			conversation_title=title_provider(channel_key) if title_provider is not None else None,
 			session_id=session_id, suggestions=suggestions, filename=filename, spoken=spoken,
 		)
-		topic = "questions" if message_type == "question" else "notifications"
-		msg = messaging.Message(topic=topic, data=fcm_data, android=android_cfg)
+		await self._push(fcm_data, topic="questions" if message_type == "question" else "notifications")
 
-		await asyncio.to_thread(lambda: messaging.send(msg))
+	async def _push(self, data: dict[str, str], *, topic: str, priority: str = "high") -> None:
+		"""Send to every device that registered itself. The topic, which is public,
+		gets it only while none of them is a real phone: until the app that
+		registers is installed, or when the phone's token has just turned out dead.
+
+		Data-only messages: onMessageReceived runs on the client in foreground,
+		background, AND killed states, so the client always controls the PendingIntent
+		and its extras. Any android.notification field (even just channel_id) flips
+		FCM into "notification message" mode and lets Android render the tray entry
+		itself, bypassing our service - so we do NOT set AndroidNotification here.
+		They need high priority to avoid doze deferral."""
+		if not self._push_tokens.is_loaded:
+			await self.refresh_push_tokens()
+		android = messaging.AndroidConfig(priority=priority)
+		targets = self._push_tokens.targets()
+		results = await asyncio.gather(
+			*(asyncio.to_thread(messaging.send, messaging.Message(token=token, data=data, android=android)) for _, token in targets),
+			return_exceptions=True,
+		)
+		failures = []
+		for (device_id, token), result in zip(targets, results):
+			if isinstance(result, (messaging.UnregisteredError, messaging.SenderIdMismatchError)):
+				await self._drop_push_token(device_id, token, result)
+			elif isinstance(result, BaseException):
+				failures.append(result)
+		if not self._push_tokens.has_phone():
+			try:
+				await asyncio.to_thread(messaging.send, messaging.Message(topic=topic, data=data, android=android))
+			except Exception as exc:
+				failures.append(exc)
+		if failures:
+			self._push_tokens.note_error(str(failures[0]))
+			raise failures[0]
+
+	async def _drop_push_token(self, device_id: str, token: str, error: Exception) -> None:
+		"""Blank a token FCM called dead, unless its record holds another one by
+		now. Blanked, because a transaction cannot delete."""
+		self._push_tokens.forget(device_id, token)
+
+		def blank(current):
+			if current != token:
+				raise _TokenReplaced
+			return ""
+		try:
+			await asyncio.to_thread(lambda: db.reference(f"push_tokens/{device_id}/token").transaction(blank))
+			if self._logger:
+				await self._logger.info(f"push_token_dropped: device={device_id} {type(error).__name__}")
+		except _TokenReplaced:
+			pass
+		except Exception as exc:
+			if self._logger:
+				await self._logger.surface_error(f"push_token_drop_error: device={device_id} {exc}")
+
+	async def refresh_push_tokens(self) -> None:
+		# One read at a time, so that an older one never lands last.
+		async with self._push_tokens_lock:
+			self._push_tokens.replace(await asyncio.to_thread(lambda: db.reference("push_tokens").get()))
+
+	async def start_push_token_listener(self) -> None:
+		from server.firebase_supervisor import SupervisedListener
+
+		async def _refresh() -> None:
+			try:
+				await self.refresh_push_tokens()
+			except Exception as exc:
+				if self._logger:
+					await self._logger.surface_error(f"push_tokens_read_error: {exc}")
+
+		def _on_event(_event) -> None:
+			self._loop.call_soon_threadsafe(lambda: _spawn_bg(_refresh(), label="push_tokens"))
+
+		self._supervised["push_tokens"] = SupervisedListener(
+			name="push_tokens",
+			path="push_tokens",
+			callback=_on_event,
+			error_logger=self._logger.surface_error if self._logger else _no_op_async_logger,
+			loop=self._loop,
+		)
+		self._supervised["push_tokens"].start()
+
+	def push_health(self) -> dict:
+		return self._push_tokens.health()
 
 	def _dismiss_question_notification(self, conv_id: str, msg_id: str) -> None:
 		"""Clear a question's notification on the phone once the question has
@@ -489,13 +568,9 @@ class FirebaseBackend(
 		# they show no notification, and question pushes depend on high
 		# priority. A dismiss can wait for the phone to wake. No body, so a
 		# phone build without the dismiss handler drops it unseen.
-		msg = messaging.Message(
-			topic="questions",
-			data={"conv_id": conv_id, "sb_message_type": "dismiss", "message_id": msg_id},
-			android=messaging.AndroidConfig(priority="normal"),
-		)
+		data = {"conv_id": conv_id, "sb_message_type": "dismiss", "message_id": msg_id}
 		try:
-			await asyncio.to_thread(lambda: messaging.send(msg))
+			await self._push(data, topic="questions", priority="normal")
 		except Exception as exc:
 			if self._logger:
 				await self._logger.surface_error(f"firebase_fcm_dismiss_error: conv={conv_id} msg={msg_id} {exc}")
@@ -657,12 +732,8 @@ class FirebaseBackend(
 			return
 		try:
 			# No conv_id: the phone shows it on its Updates channel, with nothing to reply to.
-			msg = messaging.Message(
-				topic="notifications",
-				data={"title": "Switchboard", "body": text[:MAX_BODY_CHARS], "sb_message_type": "notify", "message_id": f"admin-{_uuid.uuid4().hex[:12]}"},
-				android=messaging.AndroidConfig(priority="high"),
-			)
-			await asyncio.to_thread(lambda: messaging.send(msg))
+			data = {"title": "Switchboard", "body": text[:MAX_BODY_CHARS], "sb_message_type": "notify", "message_id": f"admin-{_uuid.uuid4().hex[:12]}"}
+			await self._push(data, topic="notifications")
 		except Exception as exc:
 			if self._logger:
 				await self._logger.surface_error(f"firebase_fcm_error: {exc}")
@@ -776,8 +847,7 @@ class FirebaseBackend(
 			"sb_message_type": "pr", "title": title, "body": body,
 			"pr_target": target, "message_id": f"pr-{announce_id}",
 		}
-		msg = messaging.Message(topic="notifications", data=data, android=messaging.AndroidConfig(priority="high"))
-		await asyncio.to_thread(lambda: messaging.send(msg))
+		await self._push(data, topic="notifications")
 
 	async def read_quota(self) -> dict | None:
 		"""The last published plan usage, for the quota store to start from."""
@@ -1080,7 +1150,7 @@ class FirebaseBackend(
 			"preview": preview,
 		}))
 
-		# FCM notification (same topics / payload as write_channel_message).
+		# FCM notification.
 		# suppress_push (REV-109): a rate-limited agent_msg still writes and
 		# bumps unread, but must not buzz the phone.
 		if message_type != "human" and not suppress_push:

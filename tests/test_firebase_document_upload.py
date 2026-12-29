@@ -9,6 +9,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
+from server.push_tokens import PushTokens
+
 
 def _make_backend(monkeypatch, loop, bucket=None):
 	from server import firebase as fb_module
@@ -18,6 +20,9 @@ def _make_backend(monkeypatch, loop, bucket=None):
 	be._logger = None
 	be._loop = loop
 	be._storage_bucket = bucket
+	be._push_tokens = PushTokens()
+	be._push_tokens.replace(None)
+	be._push_tokens_lock = asyncio.Lock()
 	return be
 
 
