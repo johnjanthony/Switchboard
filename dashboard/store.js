@@ -258,11 +258,9 @@ export function createStore(deps) {
 		state.ui.openSessionId = state.ui.openSessionId === sessionId ? null : sessionId;
 		if (state.ui.openSessionId !== null) {
 			lastWordsUnsub = fb.onValue(paths.sessionLast(sessionId), (val) => {
-				// New words answer the reply, or follow it.
-				if (state.lastWords && val && val.said_at !== state.lastWords.said_at) {
-					state.sessionReply = null;
-					letGoOfReceipt();
-				}
+				// New words answer the reply, or follow it. One still on its way may yet fail.
+				const isSettled = state.sessionReply !== null && state.sessionReply.state !== 'sent';
+				if (isSettled && state.lastWords && val && val.said_at !== state.lastWords.said_at) state.sessionReply = null;
 				state.lastWords = val;
 				notify();
 			}, (err) => setPaneError('global', String(err && err.message ? err.message : err)));

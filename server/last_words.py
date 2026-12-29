@@ -12,12 +12,15 @@ MAX_LINE = 140
 # A clock that runs ahead by more would keep every later report out.
 _MAX_AHEAD_MS = 60_000
 
-_FENCE = re.compile(r"\s*(```|~~~)")
+# Of a very long line only the end can show, so nothing more of it is looked at.
+_MAX_LOOK = 600
+
+_FENCE = re.compile(r"(?:\s*(?:[-*+]|\d+[.)])\s)*\s*(`{3,}|~{3,})(.*)")
 _RULE = re.compile(r"[-*_=\s]{3,}")
 _LEAD = re.compile(r"(>\s*)*(#{1,6}\s+|[-*+]\s+(\[[ xX]\]\s+)?|\d+[.)]\s+)?")
-_LINK = re.compile(r"!?\[([^\]]*)\]\([^)]*\)")
-_EMPHASIS = re.compile(r"(?<![\w*])(\*{1,3})(\S|\S.*?\S)\1(?![\w*])")
-_CODE = re.compile(r"(`+)(.+?)\1")
+_LINK = re.compile(r"!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)")
+# Only around whole words, so that the stars of two file patterns stay.
+_EMPHASIS = re.compile(r"(?<![^\s(\[\"'])(\*{1,3})(\S|\S.*?\S)\1(?![\w*])")
 
 
 @dataclass(frozen=True)
@@ -44,25 +47,38 @@ def last_line(text: str, limit: int = MAX_LINE) -> str:
 	"""The last line that reads as words, as plain text: no table, no code block.
 	Too long, it loses its start. Empty when there is none."""
 	lines = text.splitlines()
-	# An odd fence closes a block whose start was cut off.
-	in_code = sum(bool(_FENCE.match(line)) for line in lines) % 2 == 1
-	found = ""
-	for line in lines:
-		if _FENCE.match(line):
-			in_code = not in_code
-			continue
-		line = line.strip()
-		if in_code or not line or line.startswith("|") or _RULE.fullmatch(line):
-			continue
-		found = _plain(line) or found
+	prose, is_open = _outside_code(lines, "")
+	if is_open:
+		# Cut at its start, the text may begin inside a block, whose end then looks like a start.
+		prose, _ = _outside_code(lines, "any")
+	found = next(filter(None, map(_plain, reversed(prose))), "")
 	if len(found) <= limit:
 		return found
 	tail = found[-(limit - 3):]
 	return "..." + (tail.split(" ", 1)[1] if " " in tail[:30] else tail).lstrip()
 
 
+def _outside_code(lines: list[str], fence: str) -> tuple[list[str], bool]:
+	"""The lines outside code blocks, and whether the last block was left open.
+	`fence` opened the block the lines start in, "any" when it is not known."""
+	prose = []
+	for line in lines:
+		match = _FENCE.match(line)
+		if match is None:
+			if not fence:
+				prose.append(line)
+		elif not fence:
+			fence = match[1]
+		# A block ends with its own sign, at least as long, and nothing after it.
+		elif not match[2].strip() and (fence == "any" or match[1].startswith(fence)):
+			fence = ""
+	return prose, bool(fence)
+
+
 def _plain(line: str) -> str:
-	line = _LEAD.sub("", line, count=1)
-	line = _LINK.sub(r"\1", line)
-	line = _CODE.sub(r"\2", _EMPHASIS.sub(r"\2", line))
+	line = line.strip()
+	if line.startswith("|") or _RULE.fullmatch(line):
+		return ""
+	line = _LEAD.sub("", line, count=1) if len(line) <= _MAX_LOOK else line[-_MAX_LOOK:]
+	line = _EMPHASIS.sub(r"\2", _LINK.sub(r"\1", line)).replace("`", "")
 	return " ".join(line.split())

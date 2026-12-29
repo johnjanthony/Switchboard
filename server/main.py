@@ -9,6 +9,7 @@ import logging
 import os
 import signal
 import time
+import weakref
 from datetime import datetime, timezone
 from pathlib import Path as _Path
 
@@ -411,6 +412,10 @@ def _build_last_words_route(session_registry, backend, logger, clock_ms=lambda: 
 	last said, or why its turn died (server/last_words.py). The text goes to
 	session_last/<sid>, a line of it to the session record. The mod sends it
 	again until it gets a 200, a 400 or a 404."""
+	# One write at a time for a session: the mod gives up on a post long before a stalled
+	# write ends, and one that landed late would put an old text over a newer one.
+	writing: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+
 	async def last_words(request: Request):
 		session_id = request.path_params["sid"]
 		rec = session_registry.get(session_id)
@@ -423,16 +428,18 @@ def _build_last_words_route(session_registry, backend, logger, clock_ms=lambda: 
 		if words is None:
 			return JSONResponse({}, status_code=400)
 		said_at = datetime.fromtimestamp(words.said_at_ms / 1000, timezone.utc).isoformat()
-		if session_registry.has_said_since(session_id, said_at):
+		lock = writing.setdefault(session_id, asyncio.Lock())
+		async with lock:
+			if session_registry.has_said_since(session_id, said_at):
+				return JSONResponse({}, status_code=200)
+			try:
+				await backend.write_session_last(session_id, {"text": words.text, "failed": words.failed, "cut": words.cut, "said_at": said_at})
+			except Exception as exc:
+				await logger.surface_error(f"session_last_write_error: {session_id} {exc!r}")
+				return JSONResponse({}, status_code=503)
+			line = last_line(words.text) or "(a table or code)"
+			session_registry.note_last_words(session_id, f"Stopped: {line}"[:MAX_LINE] if words.failed else line, said_at)
 			return JSONResponse({}, status_code=200)
-		try:
-			await backend.write_session_last(session_id, {"text": words.text, "failed": words.failed, "cut": words.cut, "said_at": said_at})
-		except Exception as exc:
-			await logger.surface_error(f"session_last_write_error: {session_id} {exc!r}")
-			return JSONResponse({}, status_code=503)
-		line = last_line(words.text) or "(a table or code)"
-		session_registry.note_last_words(session_id, f"Stopped: {line}"[:MAX_LINE] if words.failed else line, said_at)
-		return JSONResponse({}, status_code=200)
 	return last_words
 
 

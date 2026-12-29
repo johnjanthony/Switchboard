@@ -54,6 +54,12 @@ def test_a_time_that_cannot_be_is_now(at):
 	("Shall I?\n\n---\n", "Shall I?"),
 	("snake_case_name and 2 * 3 * 4 stay", "snake_case_name and 2 * 3 * 4 stay"),
 	("```\nonly code\n```", ""),
+	("Shall I?\n\n````md\n# Draft\n```js\nfoo()\n```\nmore\n````\n", "Shall I?"),
+	("Shall I?\n\n- ```\n  code\n  ```\n", "Shall I?"),
+	("Shall I?\n\n~~~\n```\ncode\n~~~\n", "Shall I?"),
+	("Look at src/*.ts and test/*.ts now", "Look at src/*.ts and test/*.ts now"),
+	("See [it](https://en.wikipedia.org/wiki/Lock_(computer_science)) first", "See it first"),
+	("(*really*) and ***so***", "(really) and so"),
 	("| only | table |", ""),
 	("", ""),
 ])
@@ -68,6 +74,14 @@ def test_a_long_last_paragraph_is_cut_at_its_start():
 
 def test_a_fence_the_cut_left_open_does_not_hide_the_words_after_it():
 	assert last_line("rest of some code\n```\n\nShall I push?") == "Shall I push?"
+
+
+@pytest.mark.parametrize("line", ["a" + "`" * (MAX_TEXT - 1), "*a" * (MAX_TEXT // 2), "[" * MAX_TEXT, "[a](" * (MAX_TEXT // 4), "> " * (MAX_TEXT // 2), "- " * (MAX_TEXT // 2)])
+def test_no_text_holds_the_server_up(line):
+	import time
+	start = time.perf_counter()
+	last_line(line)
+	assert time.perf_counter() - start < 0.2
 
 
 # -- the record -------------------------------------------------------------------
@@ -176,6 +190,36 @@ def test_refusals(rig):
 	assert post({"text": "x", "said_at": T1}) == 200 and sessions.get("S1").last_line == "x"
 	sessions.record_session_end("S1", reason="logout", ended_at="2026-12-29T14:00:00+00:00")
 	assert post({"text": "y", "said_at": T2}) == 404
+
+
+@pytest.mark.asyncio
+async def test_a_stalled_write_never_lands_on_a_newer_text():
+	"""The mod gives up on a post after 1.5 s and sends it again, while the write goes on."""
+	from server.main import _build_last_words_route
+	sessions, gates, node = _sessions(), [], {}
+
+	class Stalling:
+		async def write_session_last(self, sid, value):
+			gate = asyncio.Event()
+			gates.append(gate)
+			await gate.wait()
+			node.update(value)
+	route = _build_last_words_route(sessions, Stalling(), _Logger(), clock_ms=lambda: NOW)
+
+	def post(text, at):
+		async def body():
+			return {"text": text, "said_at": at}
+		return asyncio.create_task(route(MagicMock(path_params={"sid": "S1"}, json=body)))
+	posts = [post("old", T1), post("old", T1), post("new", T2)]
+	for _ in range(20):
+		await asyncio.sleep(0)
+	assert len(gates) == 1
+	while not all(p.done() for p in posts):
+		gates[-1].set()
+		for _ in range(5):
+			await asyncio.sleep(0)
+	assert node["text"] == "new" and sessions.get("S1").last_line == "new"
+	assert len(gates) == 2 and [p.result().status_code for p in posts] == [200, 200, 200]
 
 
 # -- the node ------------------------------------------------------------------------

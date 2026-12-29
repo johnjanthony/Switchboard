@@ -830,6 +830,21 @@ test('a reply goes to the session, and its receipt says what became of it', () =
 	assert.equal(store.getState().sessionReply, null);
 });
 
+test('new words do not hide what becomes of a reply still on its way', () => {
+	const { fb, live } = listenFb();
+	const { store } = makeStore({ fb });
+	store.setSessions({ s1: {} });
+	store.openSessionWords('s1');
+	live.get('session_last/s1')({ text: 'Working.', said_at: 'T1' });
+	store.replyToSession('s1', 'Yes');
+	live.get('session_last/s1')({ text: 'Done with the turn.', said_at: 'T2' });
+	assert.equal(store.getState().sessionReply.state, 'sent');
+	live.get('reply_results/-R1')({ state: 'failed' });
+	assert.equal(store.getState().sessionReply.state, 'failed');
+	live.get('session_last/s1')({ text: 'More.', said_at: 'T3' });
+	assert.equal(store.getState().sessionReply, null);
+});
+
 test('a receipt that comes at once is taken, and its listener let go', () => {
 	const { fb, live } = listenFb();
 	const real = fb.onValue;
