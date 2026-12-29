@@ -329,6 +329,8 @@ John's global CLAUDE.md Git tiers apply: `add` / `commit` are allowed subject to
 
 **This repo opts in to direct commits on `develop`.** Work here happens on `develop`, so the Branch Check's protected-branch rule does not block committing there. The opt-in does not extend to `main` or any other protected line, and every other step of the Branch Check still runs: confirm the branch fresh, confirm no merge or rebase is in progress, and never sweep changes you did not make into your commit.
 
+**After every push of `develop`, pull it into the other environment's clone,** as part of the same step and without asking: `C:\Work\Switchboard` on Windows, `~/work/switchboard` in WSL. Use `git pull --ff-only` and check that the clone is at the pushed commit. If it refuses, or that clone has changes of its own in the way, stop and tell John. Each environment's sessions load the mod from their own clone, so without the pull they stay on the old one. Before a pull that deletes or renames a hook script, see the relaunch rule under Developing and deploying it.
+
 ## Tracking and the journal
 
 The tracking docs are on disk only (gitignored); the daily backup takes them.
