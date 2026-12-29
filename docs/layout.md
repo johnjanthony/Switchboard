@@ -81,7 +81,7 @@ plugin/                The Claude Code plugin: the marketplace's ./plugin source
     status.ts            Pure: activity-indicator mapping (tool state + detail)
     inbox.ts             Pure: poll interval and backoff
     keep-warm.ts         Pure: when an idle session's prompt cache is pinged, and whether a ping found it
-    turn-end.ts          Pure: how an away-mode turn ends (AWAY_NOTE, the closing words, silence), and the notice of a turn that died
+    turn-end.ts          Pure: how an away-mode turn ends (AWAY_NOTE, the closing words and the replies they offer, silence), and the notice of a turn that died
     connection.ts        Pure: how the session's MCP connection to switchboard stands, and the notice when it stays away
     ask.ts               Pure: AskUserQuestion phone wording, terminal-sentinel check, the refusal when the server stops answering
     telemetry.ts         Pure: measurement report, effort level, latest title in a transcript, Claude config dir, the word for a wait at the terminal
@@ -142,7 +142,7 @@ dashboard/                  Switchboard Operator: zero-build Preact+htm web cock
   dashboard-config.js      Public Firebase web config (committed; the real access control is the RTDB rules)
   schema.js                RTDB path builders (single source of path truth)
   firebase.js              Firebase Web SDK wrapper (Google auth + RTDB listeners/writes)
-  derive.js                Pure derivations (member state, pending aggregation, oldest-pending age, composer pending sends)
+  derive.js                Pure derivations (member state, pending aggregation, oldest-pending age, composer pending sends, the replies a message still offers)
   commands.js              Pure write-command builders, each returning {path, value}
   store.js                 Reactive view-model store (the single owner of projected state)
   markdown.js              Markdown renderer wrapping vendored markdown-it + highlight.js (GFM + syntax coloring, link-scheme validation)
