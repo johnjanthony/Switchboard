@@ -126,3 +126,12 @@ async def test_leaving_away_mode_succeeds_when_clearing_the_unread_counts_fails(
 	assert await _set_away_mode(tmp_path, False, backend) == "ok. away_mode=False"
 
 	assert "unread_sweep_failed: firebase down" in (tmp_path / "server.log").read_text(encoding="utf-8")
+
+
+def test_operators_default_reply_is_the_tools_text():
+	"""Operator's exit dialog starts from the text the tool's exit sends; the page cannot import it."""
+	from pathlib import Path
+	from server.gateway.bulk_respond import BACK_AT_DESK_REPLY
+	page = (Path(__file__).resolve().parent.parent / "dashboard" / "components" / "StatusBar.js").read_text(encoding="utf-8")
+	assert f'const BACK_AT_DESK_REPLY = "{BACK_AT_DESK_REPLY}";' in page
+	assert "useState(BACK_AT_DESK_REPLY)" in page

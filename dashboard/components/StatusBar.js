@@ -2,6 +2,10 @@ import { html, useState } from "../vendor/htm-preact.js";
 import { isActive, globalPendingCount, oldestPendingAgeSeconds, formatAge, modelOptionsFor, effortOptionsFor } from "../derive.js";
 import { statusDotClass } from "../statusControl.js";
 
+// The reply the set_away_mode tool gives when it closes a question (BACK_AT_DESK_REPLY in
+// server/gateway/bulk_respond.py); a test holds the two in step.
+const BACK_AT_DESK_REPLY = "John is back at his desk; your question was not answered remotely. Re-ask in the terminal.";
+
 function healthLampClass(health) {
 	if (!health.reachable) return "lamp lamp-red";
 	return health.healthy ? "lamp lamp-green" : "lamp lamp-amber";
@@ -77,7 +81,7 @@ function SpawnDialog({ store, onClose }) {
 function AwayOffDialog({ store, onClose }) {
 	const state = store.getState();
 	const pendingCount = globalPendingCount(state.conversations);
-	const [defaultText, setDefaultText] = useState("");
+	const [defaultText, setDefaultText] = useState(BACK_AT_DESK_REPLY);
 
 	if (pendingCount === 0) {
 		const confirm = () => {
