@@ -274,13 +274,13 @@ The moment the operator says they are stepping away (or any similar phrasing), s
 
 If the Switchboard MCP tools disconnect from a session while the away-mode flag is on, the agent cannot ask him anything. The mod brings a failed connection back by itself, usually within a poll or two of the server's return (see Connection watch above; after a long outage the poll itself has backed off to up to 30 s), and holds the turn-end note back meanwhile. If the tools stay away for 60 s after a turn's end, the session is idle and John gets one notice on his phone, which goes over HTTP and names the reason; his reply starts the next turn. The mod cannot bring back a server that is turned off (`/mcp enable switchboard` does), needs a sign-in or is not set up in the session. A session on a mod from before 2026-12-28 gets up to two redirects its agent cannot follow, then a notice that the reminder has stopped. To get the tools back, or out of away mode, in order of preference:
 
-1. **Turn away mode off from the phone or Operator.** On the phone, long-press the global pill chip in the conversation list's top bar and choose Exit; in Operator, use its away-mode control. Either writes `global_settings/away_mode = false`, and turns end as at the desk again.
+1. **Turn away mode off from the phone or Operator.** On the phone, long-press the AWAY pill in the header and choose Exit; in Operator, use its away-mode control. Either writes `global_settings/away_mode = false`, and turns end as at the desk again.
 2. **Restart the service** (`.\scripts\restart-service.ps1 -SkipTests`) if the tools are genuinely wedged; Claude Code re-establishes its MCP session afterwards, and if a session does not recover, `/exit` and relaunch restores the tools. A restart does not turn away mode off (it persists across restarts), so it is not a way out of away mode.
 3. **Inspect `/healthz`.** It reports per-listener state (`live` / `reconnecting` / `starting` / `stopped`), per-loop crash counts, and pending-question state. A `reconnecting` listener means the supervisor detected its SDK thread died and is rebuilding with exponential backoff; wait about 5 s and retry.
 
 ## Spawn flow
 
-When the user taps "+" on the phone, they choose surface (Windows / WSL), project, optional prompt, and whether to create a new conversation or add the spawned agent into an existing one. The server dispatches via structured Firebase `/spawn_commands/` entries; `SpawnHandler.handle_fresh` and `handle_resume` are the two entry points. Spawn auto-enables away mode if currently off.
+When John chooses Spawn new session in the phone's menu, he picks surface (Windows / WSL), project, optional prompt, and whether to create a new conversation or add the spawned agent into an existing one. The server dispatches via structured Firebase `/spawn_commands/` entries; `SpawnHandler.handle_fresh` and `handle_resume` are the two entry points. Spawn auto-enables away mode if currently off.
 
 The fresh-spawn dialogs (phone and Operator) also offer **Model** and **Effort** pickers, populated from the server-published `spawn_options/` catalog that `server/spawn_catalog.py` builds; blank means no flag and the CLI's own default. Invalid picks are rejected loudly at dispatch (`send_text` to the phone plus an audit entry, no tab opened) because Claude Code cannot be trusted to reject them: it silently ignores a bad `--effort`, and real launch errors die inside the spawned `wt` tab where the phone never sees them. A pick is recorded on the session (`SessionRecord.spawn_model` / `spawn_effort`, distinct from the ring-observed `model`) and re-passed by every resume path, since `claude --resume` preserves the model but resets effort; a recorded value that no longer validates is dropped fail-soft with a phone notice rather than blocking the resume. A spawn that names another agent, or a resume of a record another CLI wrote, is rejected the same way.
 
@@ -306,12 +306,17 @@ The phone's **Pull requests** screen shows the three lists of cerebro's findings
 
 ## List-based UI
 
-The Android client uses a list-based two-page nav:
+The Android client opens on a **home page** with three tabs under one header (`ui/HomeScreen.kt`), and opens every other page over it:
 
-- **Page A**: conversation list, ordered by last activity. Each row shows the title, relative timestamp, unseen-activity dot, AWAY badge (when away mode is on), and the open-conversation accent border + "open" label. Swipe-right to end; swipe-left to hide. Long-press for a context menu: Resume, Combine into..., Hide/Unhide, End conversation. The Resume item is enabled when any of the conversation's member sessions has a terminal (ended/lost) registry record.
+- **The header**, the same on all three tabs: the overflow menu (Check status, Stop status watch while one runs, Spawn new session, Usage), the tabs as icons with a count of what waits for John, the stale, status and AWAY pills, and the quota bars, which open the Usage page. The tabs are state of the one page, not pages of their own, so system back leaves the app from each, a page opened from a tab returns to it, and a tab keeps its scroll position and open sections while another is shown. There is no swipe between them, since the conversation rows take a swipe each way.
+- **Chats** (Page A): the conversation list, ordered by last activity. Each row shows the title with its members, a line of the pending question, the agent's status or the latest message, the relative time, a count and a status lamp. Swipe right to end; swipe left to hide. Long-press for a context menu: Resume, Hide/Unhide, End conversation. The Resume item is enabled when any of the conversation's member sessions has a terminal (ended/lost) registry record. Hidden conversations are a section at the end of the list, which a tap opens.
+- **Sessions**: the board of live and recently ended sessions. A tap opens the session's conversation, or its details when it has none; a tap on its last words opens them with a reply box. Long-press for Details and Resume.
+- **PRs**: the pull request lists (see Pull requests on the phone).
 - **Page B**: per-conversation message view with the tab info popover and a reply input (visible only when there's a pending question).
 
-Hidden conversations are accessible via the overflow menu's "Show hidden" toggle. FCM notification taps deep-link directly to Page B. A tapped notification for a question selects that question for the reply bar (`questionToAnswer` in `ConversationPolicy.kt`); the screen is reused between conversations, so its effects must be keyed on the conversation too, not only on counts.
+The Chats count is of conversations that are not hidden and have unread messages or an open question (`chatsBadgeCount`). The phone neither convenes sessions nor combines conversations; Operator and the server still do.
+
+FCM notification taps deep-link directly to Page B. A tapped notification for a question selects that question for the reply bar (`questionToAnswer` in `ConversationPolicy.kt`); the screen is reused between conversations, so its effects must be keyed on the conversation too, not only on counts.
 
 A long press on a message's speaker icon reads the whole message aloud in the phone's own text-to-speech voice (`MessageSpeaker.kt`, `SpeechText.kt`); a tap stops it, as does leaving the conversation.
 

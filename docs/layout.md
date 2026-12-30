@@ -124,9 +124,9 @@ android/                     Two Gradle modules: app (phone UI), shared (library
     listen/                  The audio player for documents: Tracks and ListenPolicy (pure), ListenStore (the list on disk), FetchTextWorker, SpeechRenderer and SpeechDataSource (tracks spoken into files as the player opens them), SectionPlayer, ListenTree (the car's lists), ListenService (Media3), ListenControl (the app's own hold on it)
     network/Models.kt        Data classes (@PropertyName annotated): ConversationSummary/Member/Row, RegistrySession, widget DTOs
   app/src/main/java/io/github/johnjanthony/switchboard/
-    MainActivity.kt          NavHost (conversation list / chat / sessions board / markdown viewer) + dialog hoisting
+    MainActivity.kt          NavHost (the home page / chat / pull request round / usage / admin notices / markdown viewer) + dialog hoisting
     fcm/SwitchboardFirebaseMessagingService.kt  Push notifications (five channels, two for the car, tap-to-conversation; a question's notification clears when the question ends)
-    ui/                      Compose screens + composables (ConversationListScreen, SessionsBoardScreen, sheets, row composables)
+    ui/                      Compose screens + composables (HomeScreen with the header and the three tabs; its bodies ConversationListScreen, SessionsBoardScreen and PullRequestsScreen; sheets, row composables)
     ui/theme/                Material3 dark "console" theme (Brass/Jade/Coral palette)
   app/src/androidTest/       ListenServiceTest (the player with the emulator's real voice) and FakeCar (stands in for Android Auto's "a car is connected")
   app/build.gradle           Markwon, Firebase, Compose dependencies

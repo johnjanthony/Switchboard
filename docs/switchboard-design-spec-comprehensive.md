@@ -73,7 +73,7 @@ This is why a ref-less join sometimes lands two agents in the same conversation 
 
 ### 2.5 Convening
 
-Convening is the John-initiated membership path — the operator pulls chosen sessions into one conversation from the outside, without any agent calling a tool. From the phone's sessions board (§12.8) or the Operator dashboard, John multi-selects sessions; the client writes a `convene_commands/<push_id>` record (§10) carrying the `session_ids` and a `target` of either `"new"` or an existing conversation id, and `dispatch_convene_commands` (in `server/gateway/dispatch.py`) hands it to `_perform_convene` (in `server/conversation_ops.py`).
+Convening is the John-initiated membership path — the operator pulls chosen sessions into one conversation from the outside, without any agent calling a tool. From the Operator dashboard, John multi-selects sessions (the phone's sessions board offered the same until 2026-12-30); the client writes a `convene_commands/<push_id>` record (§10) carrying the `session_ids` and a `target` of either `"new"` or an existing conversation id, and `dispatch_convene_commands` (in `server/gateway/dispatch.py`) hands it to `_perform_convene` (in `server/conversation_ops.py`).
 
 A `"new"` target is minted lazily: the conversation id is reserved up front — a resume prompt must embed a real id before the fallible launch — but the `Conversation` itself (origin `"convene"`, default title `Convened <n> agents`) is materialized only once a session actually routes in, so an all-skipped or all-failed convene leaves no orphan empty Active conversation. An existing target must be Active; otherwise every session is skipped with reason `target not found or not Active`.
 
@@ -150,7 +150,7 @@ Ten tools, all decorated with `@require_cli_session_id`. Every tool accepts its 
 | `superseded` | a newer call from the same session replaced this one's pending wait (see Supersession, below) |
 | `parked` | `ask_human` only: the session sweep judged the asking session lost by its inbox poll and parked the question in place (§10.6); it stays answerable, and the answer arrives as a session notice |
 | `conversation_ended` | the conversation the caller was in ended out from under them; carries a `cause` field — observed values are `"force-ended"`, `"merged into target"`, `"combined into <target_id>; re-ask your question there"`, and the default `"ended"` |
-| `convened` | John convened the conversation from the phone while the caller was parked in `message_and_await_agent` (§7) |
+| `convened` | John convened the conversation from Operator while the caller was parked in `message_and_await_agent` (§7) |
 
 `ask_human` is the exception: on success it returns John's bare reply text, not an envelope. Only its terminal states — `timeout`, `superseded`, `parked`, `conversation_ended` (including a pre-flight self-heal off a stale binding to an already-Ended conversation, which resolves without ever registering a pending) — come back enveloped; its failure modes are plain `ERROR: ...` strings. Its `background=true` mode is the one case where a *successful* `ask_human` returns an envelope (`{"status": "pending", "request_id": ...}`), because there is no reply to return yet.
 
@@ -574,7 +574,7 @@ force_end_commands/<push_id>/   # phone → server
   conversation_id
   issued_at
 
-combine_commands/<push_id>/     # phone → server, or server-internal
+combine_commands/<push_id>/     # Operator → server, or server-internal
   source_conversation_id
   target_conversation_id
   issued_at
@@ -604,7 +604,7 @@ held_replies/<cli_session_id>/<push_id>/  # server only: what John said to a ses
   text
   at                            (iso-8601, when he said it)
 
-convene_commands/<push_id>/     # phone/Operator → server
+convene_commands/<push_id>/     # Operator → server
   session_ids                   (list[cli_session_id])
   target                        ("new" | conversation_id)   # "new" mints lazily, only once a session actually routes in
   title                         (str, optional)
@@ -830,11 +830,13 @@ Restart-survival has moved on from a blanket "everything in flight is lost": awa
 
 ## 12. Android UI
 
-Five nav destinations (conversation list, sessions board, conversation view, admin notices, markdown viewer) plus around seven hoisted dialogs/sheets/popovers.
+Six nav destinations (the home page with its three tabs, conversation view, pull request round, usage, admin notices, markdown viewer) plus the hoisted dialogs, sheets and popovers.
+
+**The home page** (`ui/HomeScreen.kt`, route `list`, the start of the back stack) holds one header and the selected tab. The conversation list (§12.1), the sessions board (§12.8) and the pull request lists are its three bodies, not pages of their own, so system back leaves the app from every tab and a page opened from a tab returns to it. The header is the same on all three: the overflow menu ("Check status", "Stop status watch" while one runs, "Spawn new session", "Usage"), three icon tabs (Chats, Sessions, Pull requests), the pills, and under them the quota bars. Each tab carries a count of what waits for John: conversations that are not hidden and have unread messages or an open question (`chatsBadgeCount`; the Admin row has no count and adds nothing), sessions that need attention (`sessionBadgeCount`), and what the pull request lists say waits. The selected tab is state above the nav host (`homeTab`), which a pull request notification sets before it opens its round, and a `SaveableStateHolder` keeps each tab's scroll position and open sections while another is shown. A cold start opens on Chats. There is no swipe between tabs, since the conversation rows take a swipe each way.
 
 ### 12.1 Page A — conversation list
 
-Top app bar carries the **away pill** (long-press to toggle in either direction; tapping it does nothing), plus a row of status pills — server staleness (`presence/server_at` over 5 minutes old; the pill turns on by itself the moment the heartbeat crosses that line, §10.5) and Anthropic status. Immediately below the top bar, in the screen body, a `WidgetStatusHeader` shows the Claude 5h and 7d quota bars from the `quota` node, greyed while the server is stale, tappable to a quota detail dialog that shows the reading's age. Turning away off raises a bulk-respond modal only when pending `ask_human` questions exist; with none pending it turns off immediately. Body is a vertical list of conversation rows — Active by default, plus Ended rows so the history is visible — topped by a synthetic, non-interactive admin row and followed by an inline collapsible "HIDDEN (n)" section rather than a separate toggle. Ended conversations' long-press menu **omits** the Combine and End items entirely (not merely greyed); only Resume is greyed, and its enablement is registry-state based, independent of conversation state.
+The home page's header carries the **away pill** (long-press to toggle in either direction; tapping it does nothing), plus a row of status pills — server staleness (`presence/server_at` over 5 minutes old; the pill turns on by itself the moment the heartbeat crosses that line, §10.5) and Anthropic status. Under them, still in the header, a `WidgetStatusHeader` shows the Claude 5h and 7d quota bars from the `quota` node, greyed while the server is stale; a tap opens the Usage page. Turning away off raises a bulk-respond modal only when pending `ask_human` questions exist; with none pending it turns off immediately. Body is a vertical list of conversation rows — Active by default, plus Ended rows so the history is visible — topped by a synthetic, non-interactive admin row and followed by an inline collapsible "HIDDEN (n)" section rather than a separate toggle. Ended conversations' long-press menu **omits** the End item entirely (not merely greyed); only Resume is greyed, and its enablement is registry-state based, independent of conversation state.
 
 Each row shows: title with the comma-joined member roster appended, a line-2 priority chain (pending question text, else agent-status text, else the latest-message preview), last-activity timestamp, a single `CountChip` badge (`max(unreadCount, pendingResponses)`, not two separate badges), a per-row context-window-fill badge (from the session records' `context_pct`), and a 4-state status lamp (Calling / Thinking / Active / Idle) that replaces a separate agent-status indicator. There is no "open" marker on the row (§16), and no session-file-aging warning glyph (§9.6 is unimplemented).
 
@@ -846,11 +848,10 @@ Swipe gestures (both raise a confirmation dialog before mutating):
 
 Long-press menu items (gated by conversation state):
 - **Resume** — always present, greyed via `enabled = resumable` (no tooltip). Enablement is registry-backed: resumable if any member's session has a terminal registry record, not member-dormancy-based. Opens the resume dialog.
-- **Combine into…** — shown for Active convs. Opens the combine target picker.
 - **Unhide channel / Hide channel** — toggles `meta.hidden` (the label still says "channel", not "conversation").
 - **End conversation** — force-end. Active convs only.
 
-Spawn is a top-bar icon button (there is no floating action button), with a second entry point in the empty state ("Spawn new session"). The overflow menu holds "Check status" / conditionally "Stop status watch" / "Sessions" — the last navigates to the **sessions board**, a separate screen (LIVE / recently-ended partition, needs-attention marking, multi-select convene-into, per-session resume) that has no Page-A equivalent; see §12.8.
+Spawn is an item of the header's overflow menu (there is no top-bar button and no floating action button), with a second entry point in the list's empty state ("Spawn new session").
 
 ### 12.2 Page B — conversation view
 
@@ -877,7 +878,7 @@ Pre-filled from the long-pressed row. Header shows title, member roster, last-ac
 
 ### 12.5 Combine dialog
 
-Target picker. List of every Active conversation except the long-pressed source. Single-select. Confirm dialog before merge.
+Removed from the phone on 2026-12-30: no row offers Combine, and the app writes no `combine_commands`. The `combine_conversations` tool and Operator's control remain.
 
 ### 12.6 FCM channels
 
@@ -902,7 +903,7 @@ There is no watch app. A paired Wear OS watch shows the phone's notifications th
 
 ### 12.8 Sessions board
 
-A separate screen (`sessions` nav destination, reached from Page A's overflow menu), listing the raw session roster rather than conversations: a LIVE section and a collapsible "RECENTLY ENDED (n)" section, per-session needs-attention marking with acknowledgment, a multi-select CONVENE mode that gathers chosen sessions into one conversation (flow semantics: §2.5), and a per-row menu ("Convene into…" / "Details" / "Resume…"). This is where `resume_session` (§9.1) originates. A session needs attention while it is marked, whatever was acknowledged, or while it is idle with an unacknowledged event. The mark takes the place of the state on the row and in the detail sheet: "needs approval" for an open approval (§6.1), else, for a session that is not `ended` or `lost`, what it waits on at its terminal by `waiting_for` (§10.5). The detail sheet's State line reads "Stopping..." while a stop is pending, else the mark, else "Handing off..." during a handoff, else the state:
+The home page's Sessions tab, listing the raw session roster rather than conversations: a LIVE section and a collapsible "RECENTLY ENDED (n)" section, per-session needs-attention marking with acknowledgment, and a per-row menu ("Details" / "Resume…"). The phone no longer convenes (§2.5): its multi-select mode and "Convene into…" went on 2026-12-30. This is where `resume_session` (§9.1) originates. A session needs attention while it is marked, whatever was acknowledged, or while it is idle with an unacknowledged event. The mark takes the place of the state on the row and in the detail sheet: "needs approval" for an open approval (§6.1), else, for a session that is not `ended` or `lost`, what it waits on at its terminal by `waiting_for` (§10.5). The detail sheet's State line reads "Stopping..." while a stop is pending, else the mark, else "Handing off..." during a handoff, else the state:
 
 | `waiting_for` | Text |
 |---|---|
