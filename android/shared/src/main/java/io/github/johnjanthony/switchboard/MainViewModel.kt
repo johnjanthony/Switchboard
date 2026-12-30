@@ -162,7 +162,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	/** The last thing asked in each place of the triage screens, by the name the place gives itself. */
 	val prSent: StateFlow<Map<String, PrSent>> = _prSent.asStateFlow()
 
-	// Session registry board (convening chunk 4): mirrors server sessions/* and session_acks/*.
+	// Session registry board: mirrors server sessions/* and session_acks/*.
 	private val _registrySessions = MutableStateFlow<Map<String, RegistrySession>>(emptyMap())
 	val registrySessions: StateFlow<Map<String, RegistrySession>> = _registrySessions.asStateFlow()
 
@@ -1089,7 +1089,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		return wasAwayOff
 	}
 
-	// --- Session registry board command writers (convening chunk 4) ---
+	// --- Session registry board command writers ---
 
 	/** Change a running session's model and effort; null means the session's own. */
 	fun controlSession(sessionId: String, model: String?, effort: String?) {

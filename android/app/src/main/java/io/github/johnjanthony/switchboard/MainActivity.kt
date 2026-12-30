@@ -38,6 +38,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.MutableState
 import androidx.compose.ui.Modifier
@@ -69,6 +70,8 @@ import io.github.johnjanthony.switchboard.ui.BulkRespondDialog
 import io.github.johnjanthony.switchboard.ui.MarkdownViewerScreen
 import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
+import io.github.johnjanthony.switchboard.ui.HomeScreen
+import io.github.johnjanthony.switchboard.ui.HomeTab
 import io.github.johnjanthony.switchboard.ui.PrRoundScreen
 import io.github.johnjanthony.switchboard.ui.PullRequestsScreen
 import io.github.johnjanthony.switchboard.ui.ResumeSessionSheet
@@ -208,6 +211,7 @@ private fun SwitchboardNavHost(
 	val registrySessions by viewModel.registrySessions.collectAsState()
 	val sessionAcks by viewModel.sessionAcks.collectAsState()
 	val listenState by (listenControl?.state ?: remember { MutableStateFlow(null) }).collectAsState()
+	var homeTab by rememberSaveable { mutableStateOf(HomeTab.CHATS) }
 	var showHidden by remember { mutableStateOf(false) }
 	var showSpawnDialog by remember { mutableStateOf(false) }
 	// T-027 dialogs
@@ -266,7 +270,8 @@ private fun SwitchboardNavHost(
 		val target = deepLinkPrTarget.value ?: return@LaunchedEffect
 		deepLinkPrTarget.value = null
 		// The lists under the round, so going back from it lands on them.
-		navController.navigate("pull_requests") { popUpTo("list"); launchSingleTop = true }
+		homeTab = HomeTab.PRS
+		navController.popBackStack("list", inclusive = false)
 		prTargetRound(target)?.let { navController.navigate("pr_round/$it") { launchSingleTop = true } }
 	}
 
@@ -278,76 +283,88 @@ private fun SwitchboardNavHost(
 
 	NavHost(navController = navController, startDestination = "list") {
 		composable("list") {
-			val visibleRows = conversationRows.values
-				.filter { it.id != "_admin" && !it.hidden }
-				.sortedByDescending { it.lastActivityAt }
-			val hiddenRows = conversationRows.values
-				.filter { it.id != "_admin" && it.hidden }
-				.sortedByDescending { it.lastActivityAt }
-			val adminRow = conversationRows["_admin"]
-			// Registry-backed resume enablement (Task 11 - replaces the deleted member
-			// archaeology): a conversation is resumable if any member's session has a
-			// terminal registry record.
-			val resumableByConvId = conversationRows.values.associate {
-				it.id to conversationResumable(it.members, registrySessions)
-			}
-
-			ConversationListScreen(
-				rows = visibleRows,
-				hiddenRows = hiddenRows,
-				adminRow = adminRow,
-				showHidden = showHidden,
+			HomeScreen(
+				tab = homeTab,
+				onTab = { homeTab = it },
+				chatsWaiting = chatsBadgeCount(conversationRows.values),
+				sessionsWaiting = sessionBadgeCount(registrySessions, sessionAcks),
+				prWaiting = prInbox.waiting,
 				globalAway = globalAway,
-				onSessionClick = { row -> navController.navigate("session/${row.id}") },
-				onAdminClick = { _ -> navController.navigate("admin") { launchSingleTop = true } },
-				onToggleShowHidden = { showHidden = !showHidden },
 				onEnterGlobalAway = { viewModel.requestAwayModeToggle(null, true) },
 				onExitGlobalAway = { viewModel.requestAwayModeToggle(null, false) },
-				onHideConversation = { viewModel.hideConversation(it.id) },
-				onUnhideConversation = { viewModel.unhideConversation(it.id) },
-				onSpawnClick = { showSpawnDialog = true },
-				sessionsWaiting = sessionBadgeCount(registrySessions, sessionAcks),
-				onSessionsClick = { navController.navigate("sessions") { launchSingleTop = true } },
-				prWaiting = prInbox.waiting,
-				onPullRequestsClick = { navController.navigate("pull_requests") { launchSingleTop = true } },
-				resumableByConvId = resumableByConvId,
-				onResumeClick = { convId -> resumeConversationId = convId },
-				onEndClick = { convId -> viewModel.endConversation(convId) },
-				rings = widgetRings,
 				quota = widgetQuota,
-				onUsageClick = { navController.navigate("usage") { launchSingleTop = true } },
 				claudeStatus = widgetStatus,
 				serverSeenAt = serverSeenAt,
 				onCheckStatus = { viewModel.requestStatusCheckAll() },
 				onStopStatus = { viewModel.stopAllStatusWatches() },
-				authState = authState,
-				onRetrySignIn = { retryTick++ },
-			)
-		}
-		composable("sessions") {
-			val onSessionDetails: (io.github.johnjanthony.switchboard.network.RegistrySession) -> Unit = { rec ->
-				viewModel.ackSession(rec.cliSessionId)
-				detailSession = rec
-			}
-			SessionsBoardScreen(
-				sessions = registrySessions,
-				acks = sessionAcks,
-				activeConversations = activeConversations,
-				globalAway = globalAway,
-				onBack = { navController.popBackStack() },
-				onRowClick = { rec ->
-					viewModel.ackSession(rec.cliSessionId)
-					val convId = rec.conversationId
-					if (convId != null) {
-						navController.navigate("session/$convId")
-					} else {
-						onSessionDetails(rec)
+				onSpawnClick = { showSpawnDialog = true },
+				onUsageClick = { navController.navigate("usage") { launchSingleTop = true } },
+				chats = {
+					val visibleRows = conversationRows.values
+						.filter { it.id != "_admin" && !it.hidden }
+						.sortedByDescending { it.lastActivityAt }
+					val hiddenRows = conversationRows.values
+						.filter { it.id != "_admin" && it.hidden }
+						.sortedByDescending { it.lastActivityAt }
+					val adminRow = conversationRows["_admin"]
+					// Registry-backed resume enablement: a conversation is resumable if any
+					// member's session has a terminal registry record.
+					val resumableByConvId = conversationRows.values.associate {
+						it.id to conversationResumable(it.members, registrySessions)
 					}
+
+					ConversationListScreen(
+						rows = visibleRows,
+						hiddenRows = hiddenRows,
+						adminRow = adminRow,
+						showHidden = showHidden,
+						onSessionClick = { row -> navController.navigate("session/${row.id}") },
+						onAdminClick = { _ -> navController.navigate("admin") { launchSingleTop = true } },
+						onToggleShowHidden = { showHidden = !showHidden },
+						onHideConversation = { viewModel.hideConversation(it.id) },
+						onUnhideConversation = { viewModel.unhideConversation(it.id) },
+						onSpawnClick = { showSpawnDialog = true },
+						resumableByConvId = resumableByConvId,
+						onResumeClick = { convId -> resumeConversationId = convId },
+						onEndClick = { convId -> viewModel.endConversation(convId) },
+						rings = widgetRings,
+						authState = authState,
+						onRetrySignIn = { retryTick++ },
+					)
 				},
-				onDetails = onSessionDetails,
-				onResume = { rec -> resumeSheetSession = rec },
-				onEnterGlobalAway = { viewModel.requestAwayModeToggle(null, true) },
-				onExitGlobalAway = { viewModel.requestAwayModeToggle(null, false) },
+				sessions = {
+					val onSessionDetails: (io.github.johnjanthony.switchboard.network.RegistrySession) -> Unit = { rec ->
+						viewModel.ackSession(rec.cliSessionId)
+						detailSession = rec
+					}
+					SessionsBoardScreen(
+						sessions = registrySessions,
+						acks = sessionAcks,
+						activeConversations = activeConversations,
+						onRowClick = { rec ->
+							viewModel.ackSession(rec.cliSessionId)
+							val convId = rec.conversationId
+							if (convId != null) {
+								navController.navigate("session/$convId")
+							} else {
+								onSessionDetails(rec)
+							}
+						},
+						onDetails = onSessionDetails,
+						onResume = { rec -> resumeSheetSession = rec },
+					)
+				},
+				pullRequests = {
+					PullRequestsScreen(
+						state = prInbox,
+						serverSeenAt = serverSeenAt,
+						sent = prSent,
+						onRefresh = { viewModel.requestPrRefresh() },
+						onOpenRound = { navController.navigate("pr_round/$it") { launchSingleTop = true } },
+						onAsk = viewModel::sendPrCommand,
+						onForget = viewModel::clearPrSent,
+					)
+				},
 			)
 		}
 		composable(
@@ -437,19 +454,6 @@ private fun SwitchboardNavHost(
 					onHandOff = { handOffDialogSession = it },
 				)
 			}
-		}
-		composable("pull_requests") {
-			PullRequestsScreen(
-				state = prInbox,
-				serverSeenAt = serverSeenAt,
-				sent = prSent,
-				onRefresh = { viewModel.requestPrRefresh() },
-				onOpenRound = { navController.navigate("pr_round/$it") { launchSingleTop = true } },
-				onUsage = { navController.navigate("usage") { launchSingleTop = true } },
-				onAsk = viewModel::sendPrCommand,
-				onForget = viewModel::clearPrSent,
-				onBack = { navController.popBackStack() },
-			)
 		}
 		composable("usage") { entry ->
 			DisposableEffect(entry) {

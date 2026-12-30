@@ -36,7 +36,7 @@ private val CtxAmber = Color(0xFFE0A800)
 private val CtxRed = Color(0xFFE05555)
 
 /**
- * Compact global header for the session list: 5h / 7d graphical quota indicators mirroring
+ * Compact global header for the home page: 5h / 7d graphical quota indicators mirroring
  * Watchtower. A tap opens the usage page.
  */
 @Composable

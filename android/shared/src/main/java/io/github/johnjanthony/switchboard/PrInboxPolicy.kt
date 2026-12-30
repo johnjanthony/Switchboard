@@ -139,5 +139,3 @@ fun prAge(atMs: Long?, nowMs: Long): String {
 		else -> "${minutes / (24L * 60L)}d"
 	}
 }
-
-fun prMenuLabel(waiting: Int): String = if (waiting > 0) "Pull requests ($waiting)" else "Pull requests"

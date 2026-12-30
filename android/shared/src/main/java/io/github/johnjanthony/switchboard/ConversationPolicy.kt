@@ -146,3 +146,10 @@ fun listRowContextRing(members: List<ConversationMember>, ringsBySessionId: Map<
  */
 fun pickerTargets(all: List<ConversationSummary>): List<ConversationSummary> =
 	all.filter { it.state == "active" }
+
+/**
+ * The number on the Chats tab: conversations with something waiting, however many messages each holds. Hidden ones are
+ * left out, since the list does not show them until asked.
+ */
+fun chatsBadgeCount(rows: Collection<ConversationRow>): Int =
+	rows.count { !it.hidden && it.displayCount > 0 }

@@ -178,7 +178,7 @@ data class WidgetStatus(
 	@get:PropertyName("fetched_at") @set:PropertyName("fetched_at") var fetchedAt: String = "",
 )
 
-// --- Session registry board (convening chunk 4): mirrors server SessionRecord from sessions/*.
+// --- Session registry board: mirrors server SessionRecord from sessions/*.
 // pending_notices is deliberately omitted - the board never renders queued notices, and
 // @IgnoreExtraProperties absorbs it along with any other field we do not yet render.
 

@@ -31,7 +31,7 @@ import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.network.ConversationSummary
 import io.github.johnjanthony.switchboard.network.RegistrySession
 
-// Target modes for resuming a dormant registry session (convening chunk 4, Task 11):
+// Target modes for resuming a dormant registry session:
 // a fresh standalone conversation, back into the conversation it last belonged to, or
 // any other Active conversation - mirrors SpawnSessionDialog's conversation-choice idiom.
 private enum class ResumeTargetMode { STANDALONE, BACK_INTO_OLD, EXISTING }

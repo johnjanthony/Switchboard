@@ -5,8 +5,8 @@ import io.github.johnjanthony.switchboard.network.RegistrySession
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
-// --- Session registry board: pure derivations backing the phone Sessions board. Mirrors the
-// state buckets Operator's derive.js uses (needsAttention).
+// --- Session registry board: pure derivations backing the phone Sessions board. Mirrors
+// Operator's derive.js: its terminal states and its needsAttention rule.
 
 private val TERMINAL_STATES = setOf("ended", "lost")
 

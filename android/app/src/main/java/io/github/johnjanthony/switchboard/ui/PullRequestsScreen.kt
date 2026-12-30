@@ -11,19 +11,15 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -66,7 +62,7 @@ private const val REFRESH_GIVES_UP_MS = 30_000L
 @Composable
 fun PullRequestsScreen(
 	state: PrInboxState, serverSeenAt: String?, sent: Map<String, PrSent>, onRefresh: () -> Unit, onOpenRound: (key: String) -> Unit,
-	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onUsage: () -> Unit, onBack: () -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit,
 ) {
 	// Ages and the "these lists are old" line move with the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -103,46 +99,32 @@ fun PullRequestsScreen(
 		},
 	)
 
-	Scaffold(
-		topBar = {
-			TopAppBar(
-				title = { Text("Pull requests") },
-				navigationIcon = {
-					IconButton(onClick = onBack) {
-						Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
-					}
-				},
-				actions = { TextButton(onClick = onUsage) { Text("Usage") } },
-			)
+	PullToRefreshBox(
+		isRefreshing = askedAt == readAt,
+		onRefresh = {
+			askedAt = readAt
+			onRefresh()
 		},
-	) { padding ->
-		PullToRefreshBox(
-			isRefreshing = askedAt == readAt,
-			onRefresh = {
-				askedAt = readAt
-				onRefresh()
-			},
-			modifier = Modifier.fillMaxSize().padding(padding),
-		) {
-			LazyColumn(modifier = Modifier.fillMaxSize()) {
-				prInboxNotice(inbox, state.bridgeAlive, widgetStale(nowMs, serverSeenAt), nowMs)?.let { notice ->
-					item(key = "notice") {
-						Text(
-							text = notice,
-							style = MaterialTheme.typography.bodyMedium,
-							color = if (inbox == null) MaterialTheme.colorScheme.onSurfaceVariant else Amber,
-							modifier = Modifier.fillMaxWidth().padding(16.dp),
-						)
-					}
-				}
-				if (inbox != null) {
-					section("Your pull requests", inbox.mine, nowMs, mineWhole, onShowHidden = { mineWhole = it }, actions = rows)
-					section("Asked of you", inbox.asked, nowMs, askedWhole, onShowHidden = { askedWhole = it })
-					section(
-						"Review bot", inbox.bot, nowMs, botWhole, onShowHidden = { botWhole = it },
-						open = botOpen, onToggle = { botOpen = !botOpen },
+		modifier = Modifier.fillMaxSize(),
+	) {
+		LazyColumn(modifier = Modifier.fillMaxSize()) {
+			prInboxNotice(inbox, state.bridgeAlive, widgetStale(nowMs, serverSeenAt), nowMs)?.let { notice ->
+				item(key = "notice") {
+					Text(
+						text = notice,
+						style = MaterialTheme.typography.bodyMedium,
+						color = if (inbox == null) MaterialTheme.colorScheme.onSurfaceVariant else Amber,
+						modifier = Modifier.fillMaxWidth().padding(16.dp),
 					)
 				}
+			}
+			if (inbox != null) {
+				section("Your pull requests", inbox.mine, nowMs, mineWhole, onShowHidden = { mineWhole = it }, actions = rows)
+				section("Asked of you", inbox.asked, nowMs, askedWhole, onShowHidden = { askedWhole = it })
+				section(
+					"Review bot", inbox.bot, nowMs, botWhole, onShowHidden = { botWhole = it },
+					open = botOpen, onToggle = { botOpen = !botOpen },
+				)
 			}
 		}
 	}

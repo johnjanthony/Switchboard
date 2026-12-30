@@ -20,14 +20,19 @@ class ConversationPolicyTest {
 		lastActivityAt: String = "",
 		pending: Map<String, Pending> = emptyMap(),
 		members: List<ConversationMember> = emptyList(),
+		unread: Int = 0,
+		pendingResponses: Int = 0,
+		state: String = "active",
 	) = ConversationRow(
 		summary = ConversationSummary(
 			id = id,
 			title = title,
-			state = "active",
+			state = state,
 			members = members,
 			lastActivityAt = lastActivityAt,
 			hidden = hidden,
+			unreadCount = unread,
+			pendingResponses = pendingResponses,
 		),
 		pendingQuestions = pending,
 	)
@@ -190,5 +195,22 @@ class ConversationPolicyTest {
 	@Test fun `an opened question that has ended does not hold the selection`() {
 		assertEquals("a", questionToAnswer(selected = null, opened = "gone", open = setOf("a")))
 		assertEquals(null, questionToAnswer(selected = "a", opened = "a", open = emptySet()))
+	}
+
+	@Test fun `the chats count is of conversations, not of messages`() {
+		assertEquals(2, chatsBadgeCount(listOf(row("a", unread = 5), row("b", pendingResponses = 1), row("c"))))
+	}
+
+	@Test fun `a hidden conversation is not counted`() {
+		assertEquals(0, chatsBadgeCount(listOf(row("a", hidden = true, unread = 3))))
+	}
+
+	@Test fun `an ended conversation with unread messages is counted`() {
+		assertEquals(1, chatsBadgeCount(listOf(row("a", state = "ended", unread = 1))))
+	}
+
+	@Test fun `nothing waiting counts as none`() {
+		assertEquals(0, chatsBadgeCount(listOf(row("a"), row("b"))))
+		assertEquals(0, chatsBadgeCount(emptyList()))
 	}
 }
