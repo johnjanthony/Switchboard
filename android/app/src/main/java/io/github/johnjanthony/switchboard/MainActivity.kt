@@ -84,6 +84,7 @@ import io.github.johnjanthony.switchboard.ui.SpawnResumeDialog
 import io.github.johnjanthony.switchboard.ui.SpawnSessionDialog
 import io.github.johnjanthony.switchboard.ui.TabInfoPopover
 import io.github.johnjanthony.switchboard.ui.leafName
+import io.github.johnjanthony.switchboard.ui.rememberStartTriage
 import io.github.johnjanthony.switchboard.ui.theme.SwitchboardTheme
 
 class MainActivity : ComponentActivity() {
@@ -219,6 +220,10 @@ private fun SwitchboardNavHost(
 	var detailSession by remember {
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
+	val showSessionDetails: (io.github.johnjanthony.switchboard.network.RegistrySession) -> Unit = { rec ->
+		viewModel.ackSession(rec.cliSessionId)
+		detailSession = rec
+	}
 	// Task 11: the resume-target sheet, shared by the board's long-press menu and the
 	// detail sheet's Resume button.
 	var controlSheetSession by remember {
@@ -333,10 +338,6 @@ private fun SwitchboardNavHost(
 					)
 				},
 				sessions = {
-					val onSessionDetails: (io.github.johnjanthony.switchboard.network.RegistrySession) -> Unit = { rec ->
-						viewModel.ackSession(rec.cliSessionId)
-						detailSession = rec
-					}
 					SessionsBoardScreen(
 						sessions = registrySessions,
 						acks = sessionAcks,
@@ -347,10 +348,10 @@ private fun SwitchboardNavHost(
 							if (convId != null) {
 								navController.navigate("session/$convId")
 							} else {
-								onSessionDetails(rec)
+								showSessionDetails(rec)
 							}
 						},
-						onDetails = onSessionDetails,
+						onDetails = showSessionDetails,
 						onResume = { rec -> resumeSheetSession = rec },
 					)
 				},
@@ -481,14 +482,25 @@ private fun SwitchboardNavHost(
 				viewModel.watchPrRound(entry, key)
 				onDispose { viewModel.releasePrRound(entry) }
 			}
+			val state = if (prRound.key == key) prRound else PrRoundState(key)
+			val round = state.round
+			val workSession = registrySessions[round?.session?.id]
 			PrRoundScreen(
-				state = if (prRound.key == key) prRound else PrRoundState(key),
+				state = state,
 				summaryHidden = prSummaryHidden,
 				onToggleSummary = viewModel::togglePrSummary,
 				sent = prSent,
 				notice = prInboxNotice(prInbox.inbox, prInbox.bridgeAlive, widgetStale(System.currentTimeMillis(), serverSeenAt), System.currentTimeMillis()),
 				onAsk = viewModel::sendPrCommand,
 				onForget = viewModel::clearPrSent,
+				onGoToSession = if (workSession == null) null else {
+					{
+						// A conversation whose row has not arrived yet has no page to open.
+						val convId = workSession.conversationId?.takeIf(conversationRows::containsKey)
+						if (convId != null) navController.navigate("session/$convId") { launchSingleTop = true } else showSessionDetails(workSession)
+					}
+				},
+				onStartTriage = rememberStartTriage { _, args -> viewModel.sendPrCommand(prPlace(key, round?.round, "triage"), "triage", args, round?.phase) },
 				onBack = { navController.popBackStack() },
 			)
 		}

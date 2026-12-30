@@ -109,8 +109,8 @@ data class PrRound(
 
 	/** The round with nothing left to press, for one that went while its screen was open. */
 	fun toReadOnly(): PrRound = copy(
-		phase = GONE, phaseWords = GONE, title = listOf(GONE), press = null, way = null, next = null, relay = relay?.copy(yes = null, no = false),
-		rows = rows.map { it.copy(rulable = false) },
+		phase = GONE, phaseWords = GONE, title = listOf(GONE), lines = emptyList(), press = null, way = null, next = null,
+		relay = relay?.copy(yes = null, no = false), rows = rows.map { it.copy(rulable = false) },
 	)
 }
 

@@ -20,6 +20,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -37,9 +38,12 @@ import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundPr
 import io.github.johnjanthony.switchboard.PrRow
 import io.github.johnjanthony.switchboard.PrSent
+import io.github.johnjanthony.switchboard.PrTriage
 import io.github.johnjanthony.switchboard.prPlace
 import io.github.johnjanthony.switchboard.prPressState
 import io.github.johnjanthony.switchboard.prShortName
+import io.github.johnjanthony.switchboard.prTriageArgs
+import io.github.johnjanthony.switchboard.prTriageConfirm
 import io.github.johnjanthony.switchboard.prVerdictWords
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import kotlinx.coroutines.delay
@@ -101,6 +105,51 @@ fun PrConfirmDialog(confirm: PrConfirm, onConfirm: () -> Unit, onDismiss: () -> 
 		confirmButton = { TextButton(onClick = onConfirm) { Text(confirm.button) } },
 		dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
 	)
+}
+
+/**
+ * What a Triage button calls: it asks first where a new session should start, for a ticket no session has worked, then for
+ * the yes. [onStart] gets the triage as it was drawn when the button was tapped, and the arguments of its command.
+ */
+@Composable
+fun rememberStartTriage(onStart: (PrTriage, JSONObject) -> Unit): (PrTriage) -> Unit {
+	var starting by remember { mutableStateOf<PrTriage?>(null) }
+	// Where, once that is chosen.
+	var startIn by remember { mutableStateOf<String?>(null) }
+	starting?.let { triage ->
+		StartTriage(
+			triage, startIn, onEnv = { startIn = it }, onDismiss = { starting = null },
+			onStart = { args ->
+				starting = null
+				onStart(triage, args)
+			},
+		)
+	}
+	return {
+		starting = it
+		startIn = it.offer.singleOrNull()
+	}
+}
+
+@Composable
+private fun StartTriage(triage: PrTriage, env: String?, onEnv: (String) -> Unit, onStart: (JSONObject) -> Unit, onDismiss: () -> Unit) {
+	if (triage.target == null && env == null) {
+		AlertDialog(
+			onDismissRequest = onDismiss,
+			title = { Text("Where should a session for ${triage.key} start?") },
+			text = {
+				Column {
+					for (offered in triage.offer) TextButton(onClick = { onEnv(offered) }) { Text(if (offered == "WIN") "On Windows" else "In WSL") }
+				}
+			},
+			confirmButton = {},
+			dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+		)
+		return
+	}
+	val chosen = env.takeIf { triage.target == null }
+	val confirm = prTriageConfirm(triage, chosen)
+	PrConfirmDialog(confirm, onConfirm = { onStart(prTriageArgs(triage, chosen, confirm.mayResume)) }, onDismiss = onDismiss)
 }
 
 @Composable

@@ -13,7 +13,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -45,8 +44,6 @@ import io.github.johnjanthony.switchboard.prAge
 import io.github.johnjanthony.switchboard.prHiddenLabel
 import io.github.johnjanthony.switchboard.prInboxNotice
 import io.github.johnjanthony.switchboard.prSectionNotes
-import io.github.johnjanthony.switchboard.prTriageArgs
-import io.github.johnjanthony.switchboard.prTriageConfirm
 import io.github.johnjanthony.switchboard.refreshWaitLeft
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import io.github.johnjanthony.switchboard.widgetStale
@@ -91,16 +88,8 @@ fun PullRequestsScreen(
 	var mineWhole by rememberSaveable { mutableStateOf(false) }
 	var askedWhole by rememberSaveable { mutableStateOf(false) }
 	var botWhole by rememberSaveable { mutableStateOf(false) }
-	// The triage about to be started, as it was drawn, and where, once that is chosen.
-	var starting by remember { mutableStateOf<PrTriage?>(null) }
-	var startIn by remember { mutableStateOf<String?>(null) }
-	val rows = PrRowActions(
-		ask = { key -> PrAsk(key, null, null, sent, nowMs, onAsk, onForget) }, open = onOpenRound,
-		start = {
-			starting = it
-			startIn = it.offer.singleOrNull()
-		},
-	)
+	val askOf = { key: String -> PrAsk(key, null, null, sent, nowMs, onAsk, onForget) }
+	val rows = PrRowActions(ask = askOf, open = onOpenRound, start = rememberStartTriage { triage, args -> askOf(triage.key).ask("triage", "triage", args) })
 
 	PullToRefreshBox(
 		isRefreshing = askedAt == readAt,
@@ -132,38 +121,6 @@ fun PullRequestsScreen(
 			}
 		}
 	}
-
-	starting?.let { triage ->
-		StartTriage(
-			triage, startIn, onEnv = { startIn = it }, onDismiss = { starting = null },
-			onStart = { args ->
-				starting = null
-				rows.ask(triage.key).ask("triage", "triage", args)
-			},
-		)
-	}
-}
-
-/** Starting a triage: for a ticket no session has worked, first where a new one should start; then the yes. */
-@Composable
-private fun StartTriage(triage: PrTriage, env: String?, onEnv: (String) -> Unit, onStart: (JSONObject) -> Unit, onDismiss: () -> Unit) {
-	if (triage.target == null && env == null) {
-		AlertDialog(
-			onDismissRequest = onDismiss,
-			title = { Text("Where should a session for ${triage.key} start?") },
-			text = {
-				Column {
-					for (offered in triage.offer) TextButton(onClick = { onEnv(offered) }) { Text(if (offered == "WIN") "On Windows" else "In WSL") }
-				}
-			},
-			confirmButton = {},
-			dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
-		)
-		return
-	}
-	val chosen = env.takeIf { triage.target == null }
-	val confirm = prTriageConfirm(triage, chosen)
-	PrConfirmDialog(confirm, onConfirm = { onStart(prTriageArgs(triage, chosen, confirm.mayResume)) }, onDismiss = onDismiss)
 }
 
 /** One list: its title and count, the button for its hidden rows, its small lines, then its rows unless it is collapsed. */

@@ -3,6 +3,8 @@ package io.github.johnjanthony.switchboard.ui
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -21,6 +23,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -33,15 +36,22 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.PrAction
 import io.github.johnjanthony.switchboard.PrPress
 import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundState
+import io.github.johnjanthony.switchboard.PrSaid
 import io.github.johnjanthony.switchboard.PrSent
+import io.github.johnjanthony.switchboard.PrTriage
+import io.github.johnjanthony.switchboard.isAllowedLinkScheme
 import io.github.johnjanthony.switchboard.prConfirm
 import io.github.johnjanthony.switchboard.prPressAction
 import io.github.johnjanthony.switchboard.prPressCommand
@@ -51,17 +61,34 @@ import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 
+// Where on the screen something is asked, and so where its outcome shows.
 private const val PRESS = "press"
+private const val STATE = "state"
+private const val RELAY = "relay"
+private const val TRIAGE = "triage"
+
+// How much of a long failure shows until it is opened.
+private const val CUT_LINES = 4
+
+private fun placeOf(action: PrAction): String = when (action) {
+	PrAction.APPROVE, PrAction.SEND, PrAction.RESOLVE -> PRESS
+	PrAction.RETRY, PrAction.DROP, PrAction.END_HANDOFF -> STATE
+	PrAction.DECLINE -> RELAY
+}
+
+/** The next triage, while it can be started from here: nobody else is at work on it, and nothing on the PC stands in its way. */
+private fun startable(round: PrRound?): PrTriage? = round?.next?.takeIf { it.busy == null }?.triage?.takeIf { it.why == null }
 
 /**
  * One respond round, as the findings pane's triage screen shows it, with the one press it waits for at the bottom. [notice]
- * is why the round may not be current, null when it is.
+ * is why the round may not be current, null when it is. [onGoToSession] is null when the phone knows no such session.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrRoundScreen(
 	state: PrRoundState, summaryHidden: Boolean, onToggleSummary: () -> Unit, sent: Map<String, PrSent>, notice: String?,
-	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit, onBack: () -> Unit,
+	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit,
+	onGoToSession: (() -> Unit)?, onStartTriage: (PrTriage) -> Unit, onBack: () -> Unit,
 ) {
 	// An answer that never comes is said by the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -84,8 +111,14 @@ fun PrRoundScreen(
 			TopAppBar(
 				title = {
 					Column {
-						Text(state.key.orEmpty(), maxLines = 1)
-						if (round != null) Text(round.phaseWords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						KeyTitle(state.key.orEmpty(), round?.ticketUrl)
+						if (round != null) {
+							// A round that could not be read has no title of its own.
+							Text(
+								round.title.joinToString(" · ").ifEmpty { round.phaseWords }, style = MaterialTheme.typography.bodySmall,
+								color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis,
+							)
+						}
 					}
 				},
 				navigationIcon = {
@@ -93,7 +126,7 @@ fun PrRoundScreen(
 				},
 			)
 		},
-		bottomBar = { PressBar(round, ask) { r, action -> asking = r to action } },
+		bottomBar = { PressBar(round, ask, onStartTriage) { r, action -> asking = r to action } },
 	) { padding ->
 		Column(
 			modifier = Modifier.fillMaxSize().padding(padding).imePadding().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
@@ -103,7 +136,10 @@ fun PrRoundScreen(
 				state.gone -> Text("This round is no longer listed.", color = Amber, style = MaterialTheme.typography.bodyMedium)
 				round == null -> Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant)
 			}
-			if (round != null) RoundBody(round, ask, summary = { Summary(round, summaryHidden, onToggleSummary) }) { action -> asking = round to action }
+			if (round != null) {
+				RoundStatus(round, listed = state.round != null, ask, onGoToSession) { action -> asking = round to action }
+				RoundBody(round, ask, summary = { Summary(round, summaryHidden, onToggleSummary) })
+			}
 		}
 	}
 
@@ -112,33 +148,102 @@ fun PrRoundScreen(
 		PrConfirmDialog(confirm, onDismiss = { asking = null }, onConfirm = {
 			asking = null
 			val (name, args) = prPressCommand(drawn, action, confirm.mayResume)
-			ask.ask(if (action == PrAction.RETRY || action == PrAction.DROP) "state" else PRESS, name, args)
+			ask.ask(placeOf(action), name, args)
 		})
 	}
 }
 
 /** The press the round waits for, off with cerebro's reason while it cannot be made; nothing when it waits for none. */
 @Composable
-private fun PressBar(round: PrRound?, ask: PrAsk, onPress: (PrRound, PrAction) -> Unit) {
+private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (PrTriage) -> Unit, onPress: (PrRound, PrAction) -> Unit) {
 	val press = round?.press
-	if (press == null && ask.state(PRESS) == PrPress.Idle) return
+	val triage = startable(round)
+	if (press == null && triage == null && ask.state(PRESS) == PrPress.Idle && ask.state(TRIAGE) == PrPress.Idle) return
 	Surface(tonalElevation = 2.dp) {
 		Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
 			PrOutcome(ask, PRESS, Modifier.padding(vertical = 4.dp))
-			if (press == null) return@Column
-			val action = prPressAction(press)
-			Button(
-				onClick = { if (action != null) onPress(round, action) }, enabled = press.ok && action != null && !ask.busy(PRESS), modifier = Modifier.fillMaxWidth(),
-			) { Text(prPressName(press)) }
-			// What it grants is under the button and in its colour, so the button itself holds the press's name alone.
-			for (line in press.under) {
-				Text(
-					line.text, color = if (line.warn) Amber else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
-					modifier = Modifier.padding(top = 4.dp),
-				)
+			if (press != null) {
+				val action = prPressAction(press)
+				val onClick = { if (action != null) onPress(round, action) }
+				val enabled = press.ok && action != null && !ask.busy(PRESS)
+				// One filled button at most: beside a next triage the press is the lesser of the two.
+				if (triage == null) Button(onClick, Modifier.fillMaxWidth(), enabled) { Text(prPressName(press)) }
+				else OutlinedButton(onClick, Modifier.fillMaxWidth(), enabled) { Text(prPressName(press)) }
+				// What it grants is under the button and in its colour, so the button itself holds the press's name alone.
+				for (line in press.under) {
+					Text(
+						line.text, color = if (line.warn) Amber else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+						modifier = Modifier.padding(top = 4.dp),
+					)
+				}
+			}
+			PrOutcome(ask, TRIAGE, Modifier.padding(vertical = 4.dp))
+			if (triage != null) Button({ onStartTriage(triage) }, Modifier.fillMaxWidth(), enabled = !ask.busy(TRIAGE)) { Text("Triage") }
+		}
+	}
+}
+
+/** The round's key, which opens its ticket when it has one. */
+@Composable
+private fun KeyTitle(key: String, ticketUrl: String?) {
+	val browser = LocalUriHandler.current
+	val url = ticketUrl?.takeIf(::isAllowedLinkScheme)
+	if (url == null) Text(key, maxLines = 1)
+	else Text(key, maxLines = 1, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable(onClickLabel = "Open the ticket") { browser.openUri(url) })
+}
+
+/** One line of the round's state; a long one that may be cut shows its first lines until it is opened. */
+@Composable
+private fun StateLine(line: PrSaid) {
+	var open by rememberSaveable { mutableStateOf(false) }
+	var long by remember { mutableStateOf(false) }
+	val color = if (line.warn) Amber else if (line.dim) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface
+	Text(
+		line.text, style = MaterialTheme.typography.bodyMedium, color = color, maxLines = if (line.cut && !open) CUT_LINES else Int.MAX_VALUE,
+		overflow = TextOverflow.Ellipsis, onTextLayout = { long = it.hasVisualOverflow || it.lineCount > CUT_LINES },
+	)
+	if (line.cut && long) TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show") }
+}
+
+/**
+ * How the round stands and the ways out of it, with what a press that has not reached its session asks. [listed]: whether
+ * the round is still there; for one that went, nothing is said that asks for an answer.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoundStatus(round: PrRound, listed: Boolean, ask: PrAsk, onGoToSession: (() -> Unit)?, onAction: (PrAction) -> Unit) {
+	if (round.problem != null) {
+		// What was read before it stays, and with it anything half typed; a press on it is still held to what it was drawn from.
+		val shown = round.rows.isNotEmpty() || round.prs.isNotEmpty()
+		Text("This round could not be read${if (shown) ", so it is shown as it was" else ""}: ${round.problem}", color = Amber, style = MaterialTheme.typography.bodyMedium)
+	}
+	// Known by its text, not its place, so an opened line stays open when one comes before it.
+	for (line in round.lines) key(line.text) { StateLine(line) }
+
+	val way = round.way
+	FlowRow {
+		if (way?.retry == true) TextButton(onClick = { onAction(PrAction.RETRY) }, enabled = !ask.busy(STATE)) { Text("Retry") }
+		if (way?.drop == true) TextButton(onClick = { onAction(PrAction.DROP) }, enabled = !ask.busy(STATE)) { Text("Drop") }
+		if (way?.endHandoff == true) TextButton(onClick = { onAction(PrAction.END_HANDOFF) }, enabled = !ask.busy(STATE)) { Text("End handoff") }
+		if (onGoToSession != null) TextButton(onClick = onGoToSession) { Text("Go to session") }
+	}
+	PrOutcome(ask, STATE)
+
+	val relay = round.relay?.takeIf { listed }
+	if (relay != null) {
+		// The state lines hold it already, unless they could not be made.
+		if (round.lines.none { it.text == relay.line }) StateLine(PrSaid(relay.line, relay.warn, dim = !relay.warn))
+		val yes = relay.yes
+		if (relay.id != null) {
+			FlowRow {
+				if (yes != null) {
+					TextButton(onClick = { ask.ask(RELAY, "yes", JSONObject().put("request_id", relay.id)) }, enabled = !ask.busy(RELAY)) { Text(yes) }
+				}
+				if (relay.no) TextButton(onClick = { onAction(PrAction.DECLINE) }, enabled = !ask.busy(RELAY)) { Text("Don't send") }
 			}
 		}
 	}
+	PrOutcome(ask, RELAY)
 }
 
 /** What the session says of the round, under a title that shows and hides it; nothing for a round without one. */
@@ -156,34 +261,10 @@ private fun Summary(round: PrRound, hidden: Boolean, onToggle: () -> Unit) {
 }
 
 @Composable
-private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Unit, onAction: (PrAction) -> Unit) {
+private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Unit) {
 	val dim = MaterialTheme.colorScheme.onSurfaceVariant
 	val small = MaterialTheme.typography.bodySmall
-	if (round.problem != null) {
-		// What was read before it stays, and with it anything half typed; a press on it is still held to what it was drawn from.
-		val shown = round.rows.isNotEmpty() || round.prs.isNotEmpty()
-		Text("This round could not be read${if (shown) ", so it is shown as it was" else ""}: ${round.problem}", color = Amber, style = MaterialTheme.typography.bodyMedium)
-	}
 	round.presses?.let { Text(it, style = small, color = dim) }
-	for (line in round.lines) {
-		Text(line.text, style = MaterialTheme.typography.bodyMedium, color = if (line.warn) Amber else if (line.dim) dim else MaterialTheme.colorScheme.onSurface)
-	}
-	round.relay?.let { relay ->
-		// The state lines hold it already, unless they could not be made.
-		if (round.lines.none { it.text == relay.line }) Text(relay.line, style = MaterialTheme.typography.bodyMedium, color = if (relay.warn) Amber else dim)
-		val yes = relay.yes
-		if (yes != null && relay.id != null) {
-			TextButton(onClick = { ask.ask("relay", "yes", JSONObject().put("request_id", relay.id)) }, enabled = !ask.busy("relay")) { Text(yes) }
-		}
-	}
-	PrOutcome(ask, "relay")
-	round.way?.let { way ->
-		Row {
-			if (way.retry) TextButton(onClick = { onAction(PrAction.RETRY) }, enabled = !ask.busy("state")) { Text("Retry") }
-			if (way.drop) TextButton(onClick = { onAction(PrAction.DROP) }, enabled = !ask.busy("state")) { Text("Drop") }
-		}
-	}
-	PrOutcome(ask, "state")
 
 	// Each part is known by its id, not its place: an answer reorders the questions, and typed text must stay with its own.
 	for (pr in round.prs) key(pr.pr) { PrPrPart(round, pr, ask) }

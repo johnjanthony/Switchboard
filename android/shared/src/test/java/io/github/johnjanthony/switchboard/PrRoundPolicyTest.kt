@@ -300,6 +300,8 @@ class PrRoundPolicyTest {
 		assertFalse(gone.takesAnswers)
 		assertFalse(gone.editable)
 		assertEquals("it no longer says what it waits for", "over" to listOf("over"), gone.phaseWords to gone.title)
+		assertTrue(r.lines.isNotEmpty())
+		assertEquals("nor whose move it is", emptyList<PrSaid>(), gone.lines)
 		assertEquals(r.rows.single().comment, gone.rows.single().comment)
 		assertFalse(round { put("phase", "sent") }.takesAnswers)
 		assertTrue(round { put("phase", "failed") }.takesAnswers)
