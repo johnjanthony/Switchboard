@@ -14,6 +14,9 @@ export function phaseWords(roundRules, phase) {
 	return phase.replaceAll('-', ' ')
 }
 
+/** Whether round `r` is an offer to resolve that waits: it holds no triage, only the offer. */
+export const isOffer = r => r.mode === 'offer' && r.phase === 'sent'
+
 /**
  * Where round `r` stands, as the title says it after the key: what its line in the list leads with (`move`, null for
  * nothing), else its phase, then its rows and its open questions. A move that is the question gives its place to their count.
@@ -23,8 +26,7 @@ export function titleParts(roundRules, r, move) {
 	const rows = r.rows.length > 0 ? [counted(r.rows.length, 'row')] : []
 	const asks = open > 0 ? [counted(open, 'question')] : []
 	if (open > 0 && move?.startsWith('question')) return [...asks, ...rows]
-	const isOffer = r.mode === 'offer' && r.phase === 'sent'
-	return [move ?? (isOffer ? 'resolve' : phaseWords(roundRules, r.phase)), ...rows, ...asks]
+	return [move ?? (isOffer(r) ? 'resolve' : phaseWords(roundRules, r.phase)), ...rows, ...asks]
 }
 
 /**

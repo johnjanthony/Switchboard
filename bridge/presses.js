@@ -2,8 +2,8 @@
 // cerebro's store tool from what the phone had drawn, then the work session told through a relay request.
 
 import { mergeable } from './reads.js'
-import { TOP_COMMENT } from './round-words.js'
-import { judgeRound, untoldOf, wayOf } from './rounds.js'
+import { TOP_COMMENT, isOffer } from './round-words.js'
+import { judgeRound, untoldOf, wayOf, withoutPaths } from './rounds.js'
 
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
 const TICKET = 'ticket-tool/ticket_tool.py'
@@ -67,6 +67,13 @@ export function ageProblem(issuedAt, press, nowMs) {
 	return `It was pressed ${Number.isNaN(age) ? 'at an unknown time' : `${Math.round(age)} s ago`}, so nothing was done. Press again.`
 }
 
+/** `text` as it may be posted: without where on this machine a file is, which the log keeps. */
+function posted(text, d) {
+	const said = withoutPaths(text)
+	if (said !== text) d.log(`said in full: ${text}`)
+	return said
+}
+
 /**
  * Carries out `command` (`{ id, action, args, issued_at }`) and answers `{ state, text }`: `done`, `refused` (nothing was
  * written, and why) or `failed`; `made`, the relay request it left, for the bridge to follow; `covered`, the round whose replies an
@@ -83,9 +90,10 @@ export async function carryOut(command, d) {
 		if (WANTS[action] === undefined || !isKey(args?.key) || !WANTS[action](args)) return { state: 'failed', text: 'Your PC could not read what the phone asked for, so nothing was done.' }
 		const late = ageProblem(command.issued_at, PRESSES.has(action), d.now())
 		if (late !== null) return { state: 'refused', text: late }
-		return { state: 'done', ...await ACTIONS[action](args, helpers(d)) }
+		const result = await ACTIONS[action](args, helpers(d))
+		return { state: 'done', ...result, text: posted(result.text, d) }
 	} catch (err) {
-		return { state: err instanceof Stop ? err.state : 'failed', text: err.message, ...(err.covered === undefined ? {} : { covered: err.covered }), ...(err.untold === undefined ? {} : { untold: err.untold }) }
+		return { state: err instanceof Stop ? err.state : 'failed', text: posted(err.message, d), ...(err.covered === undefined ? {} : { covered: err.covered }), ...(err.untold === undefined ? {} : { untold: err.untold }) }
 	}
 }
 
@@ -98,9 +106,10 @@ export async function sendCovered(key, round, pins, d) {
 	try {
 		await h.atRound(key, round)
 		if (!(await h.press(key, round, 'send', pins, ['--by', 'auto']))) return { text: 'already sent' }
-		return await h.wake(key, 'send pressed', 'Sent.', { manual: false, n: round, phase: 'sending' })
+		const told = await h.wake(key, 'send pressed', 'Sent.', { manual: false, n: round, phase: 'sending' })
+		return { ...told, text: posted(told.text, d) }
 	} catch (err) {
-		return { text: err.message, ...(err.untold === undefined ? {} : { untold: err.untold }) }
+		return { text: posted(err.message, d), ...(err.untold === undefined ? {} : { untold: err.untold }) }
 	}
 }
 
@@ -159,6 +168,8 @@ export function helpers(d) {
 		const found = judgeRound(rules, round, c)
 		return { ...found, way: d.roundRules == null ? null : wayOf(d.roundRules, round, c, found) }
 	}
+	/** The relay listing to judge `round` by, read now; the one before this press on a failed round, of which no relayed press says anything. */
+	const relayNow = async round => (round.phase === 'failed' ? d.relay : store(['relay-list']))
 	/** The session recorded for a key, null with none. */
 	async function recordOf(key) {
 		const answer = await tool(TICKET, ['session', key])
@@ -218,7 +229,7 @@ export function helpers(d) {
 	}
 	/** What a press the round was already past says. */
 	const already = (round, text) => ({ text: untoldOn(round) === null ? `${text}.` : `${text}, but its session was not told. Retry tells it.` })
-	return { ...d, tool, store, write, show, atRound, untoldOn, listedOf, judged, recordOf, put, wake, press, already, notTold }
+	return { ...d, tool, store, write, show, atRound, untoldOn, listedOf, judged, relayNow, recordOf, put, wake, press, already, notTold }
 }
 
 const resume = args => ({ mayResume: args.may_resume === true })
@@ -335,12 +346,12 @@ const ACTIONS = {
 	async rule({ key, round: n, row, rev, verdict }, h) {
 		const round = await h.atRound(key, n)
 		const drawn = round.rows.find(r => r.id === row)
-		// Taking a ruling back is not pinned by the store, so the row is held to what was drawn here.
+		// Taking a ruling back is pinned to its round alone, so the row is held to what was drawn here.
 		if (drawn === undefined || drawn.rev !== rev) refuse(`${row} changed since you saw it. It is shown as it now stands.`)
 		const clears = round.phase !== 'replies-ready' && verdict === drawn.verdict
 		// A clear counts as a change to the plan even with nothing to clear, and would refuse an Approve drawn before it.
 		if (clears && round.rulings?.[row] === undefined) return { text: 'That is the verdict already.' }
-		await h.write(['rule', key, row, ...(clears ? ['--clear'] : ['--verdict', verdict, '--expect-rev', String(rev)])])
+		await h.write(['rule', key, row, '--expect-round', String(n), ...(clears ? ['--clear'] : ['--verdict', verdict, '--expect-rev', String(rev)])])
 		return { text: 'Recorded.' }
 	},
 
@@ -386,7 +397,7 @@ const ACTIONS = {
 		const covered = covers ? { covered: { key, round } } : {}
 		try {
 			const told = await h.wake(key, 'triage approved', 'Approved.', { ...resume(args), n: round })
-			return { ...told, ...covered, text: args.covers_send === true && !covers ? `${told.text} The replies will wait for your Send.` : told.text }
+			return { ...told, ...covered, text: args.covers_send === true && !covers ? `${told.text} The replies will wait for you to press Respond.` : told.text }
 		} catch (err) {
 			throw Object.assign(err, covered)
 		}
@@ -396,7 +407,7 @@ const ACTIONS = {
 		const { key, round, pins } = args
 		const now = await h.atRound(key, round)
 		if (!(await h.press(key, round, 'send', pins))) return h.already(now, 'The replies were already sent')
-		return h.wake(key, 'send pressed', 'Send pressed.', { ...resume(args), n: round })
+		return h.wake(key, 'send pressed', 'Respond pressed.', { ...resume(args), n: round })
 	},
 
 	async resolve(args, h) {
@@ -404,21 +415,20 @@ const ACTIONS = {
 		const now = await h.atRound(key, round)
 		// Looked at before the merge check, which the pull requests a first press merged would fail.
 		if (['resolving', 'resolved'].includes(now.phase)) return h.already(now, 'It was already being resolved')
+		if (isOffer(now)) refuse(`${key} is an offer to resolve with no triage behind it. Resolve it at your desk.`)
 		const offered = now.report?.resolve
 		if (offered?.offered !== true) refuse('Resolve waits: the report does not offer it.')
 		const check = await mergeable(h.run, h.rules, offered.prs)
 		if (!check.ok) refuse(`Resolve waits: ${check.why}`)
 		if (!(await h.press(key, round, 'resolve', pins))) return h.already(now, 'It was already being resolved')
-		return h.wake(key, 'resolve pressed', 'Resolve pressed.', { ...resume(args), n: round })
+		return h.wake(key, 'resolve pressed', 'Merge & Resolve pressed.', { ...resume(args), n: round })
 	},
 
 	async retry(args, h) {
 		const { key, rev } = args
 		const round = await h.atRound(key, args.round, rev)
 		const wakes = { ...resume(args), n: round.round }
-		// No relayed press says anything of a failed round.
-		const relay = round.phase === 'failed' ? h.relay : await h.store(['relay-list'])
-		const judged = h.judged(round, relay)
+		const judged = h.judged(round, await h.relayNow(round))
 		const what = retryWake(round, judged, h)
 		if (round.phase === 'failed') {
 			await h.write(['retry', key, '--expect-round', String(round.round), '--expect-rev', String(rev)], { landed: r => r.phase !== 'failed' })
@@ -436,6 +446,10 @@ const ACTIONS = {
 	},
 
 	async drop({ key, round, rev }, h) {
+		const now = await h.atRound(key, round, rev)
+		// Its session may have come back without writing anything, which its revision does not tell.
+		const { way } = h.judged(now, await h.relayNow(now))
+		if (way !== null && !way.drop) refuse(`${key}'s round changed since you saw it, so it was not dropped. Look again.`)
 		await h.write(['drop', key, '--expect-round', String(round), '--expect-rev', String(rev)], { landed: r => r.phase === 'dropped' })
 		return { text: 'The round was dropped.' }
 	},

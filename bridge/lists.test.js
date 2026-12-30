@@ -268,3 +268,9 @@ test('a round whose session was not told of a press says so on its line, in the 
 	assert.doesNotMatch(at('fixing', untold)[0], /not reached/)
 	assert.doesNotMatch(at('approved', {})[0], /not reached/)
 })
+
+test('why a line\'s session could not be read is said without where on this machine it was', opts, () => {
+	const records = { 'DM-7': { error: 'could not read /home/jo/store/a.json: denied' } }
+	const [item] = build({ live: answer({ my_work: [workPr(7)] }), records }).lists.mine
+	assert.equal(item.triage.why, 'Its session could not be read: could not read a.json: denied')
+})

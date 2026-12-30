@@ -1,5 +1,7 @@
 // What the rounds newly need of the person, each said once.
 
+import { withoutPaths } from './rounds.js'
+
 // The environment the bridge runs in, as cerebro names it.
 const HERE = 'WIN'
 
@@ -38,7 +40,7 @@ export function roundEvents(rules, c, heard) {
 		if (r.phase === 'replies-ready') {
 			const batch = r.batch_at ?? ''
 			const goes = c.approved[at] !== undefined && c.approved[at].left !== batch
-			if (!goes) waits(`send:${at}#${batch}`, 'the replies wait for your Send')
+			if (!goes) waits(`send:${at}#${batch}`, 'the replies wait for you to respond')
 		}
 		if (d.press?.which === 'resolve') say(`resolve:${at}#${r.report_rev}`, 'ready to resolve')
 		if (r.phase === 'failed') say(`failed:${at}#${r.failure?.at ?? ''}`, `the round failed: ${r.failure?.step ?? 'unknown'}`)
@@ -51,7 +53,7 @@ export function roundEvents(rules, c, heard) {
 		const outcome = req.result?.outcome
 		if (outcome === undefined || outcome === 'delivered') continue
 		const fresh = rules.beatFresh(c.relay.beats, req.env, c.nowMs, c.seen)
-		found.push({ id: `relay:${id}#${outcome}`, key, text: `${key}: ${rules.relayLine(req, fresh, req.env)}` })
+		found.push({ id: `relay:${id}#${outcome}`, key, text: `${key}: ${withoutPaths(rules.relayLine(req, fresh, req.env))}` })
 	}
 	const there = id => {
 		const [, kind, about] = /^(\w+):(.*)$/.exec(id) ?? []

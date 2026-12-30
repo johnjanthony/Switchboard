@@ -1191,3 +1191,15 @@ test('the earlier rounds of one key are held at a time', opts, async () => {
 	await w.step()
 	assert.deepEqual(shown(), [null, 1])
 })
+
+test('why a read failed is posted without where on this machine it was', opts, async () => {
+	const why = 'could not read C:\\Users\\Jo Doe\\store\\a.json: denied'
+	const w = world({ raw: raw({ errors: { mine: why, bot: why, jira: why } }), rounds: { rounds: null, relay: null, error: why } })
+	await w.step()
+	const { mine, bot, jira, rounds, ...rest } = w.last().errors
+	assert.deepEqual([mine, bot, jira, rounds], Array(4).fill('could not read a.json: denied'))
+	assert.deepEqual(Object.values(rest), [null], 'none stays none')
+	w.loaded = new Error('it was not found: C:\\Users\\Jo Doe\\plugins\\known.json names none')
+	await w.step(READ_EVERY_MS)
+	assert.ok(Object.values(w.last().errors).includes('it was not found: known.json names none'))
+})

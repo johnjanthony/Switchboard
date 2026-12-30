@@ -129,3 +129,9 @@ test('it says when it changed a round, so the round is read again before it is s
 	assert.equal((await go({ rounds: [ready()], approved: waiting, answers: { 'respond-switch': { json: { on: false } } } })).wrote, false)
 	assert.equal((await go({ requests: [request('DM-7', { result: result('delivered') })], made: [mine()] })).wrote, false)
 })
+
+test('why a triage was refused is kept without where on this machine it was', opts, async () => {
+	const requests = [request('DM-7', { what: 'triage requested', phase: 'requested', result: result('refused', 'No checkout at /home/jo/work/next.') })]
+	const { refused } = await go({ requests, made: [mine({ what: 'triage requested' })], rounds: [whole('DM-7', 'triaging')] })
+	assert.equal(refused['DM-7'].text, 'No checkout at next.')
+})

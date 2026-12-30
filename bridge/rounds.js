@@ -2,7 +2,7 @@
 // press grants, whether it can be made, and what is said of a round's state are cerebro's answers, passed on.
 
 import {
-	TOP_COMMENT, pastLabel, phaseWords, postedAs, prDetails, pressUnder, prStop, reasoningTitle, resetLine, rowLocation, rowSaid, threadFacts, ticketLine, titleParts,
+	TOP_COMMENT, isOffer, pastLabel, phaseWords, postedAs, prDetails, pressUnder, prStop, reasoningTitle, resetLine, rowLocation, rowSaid, threadFacts, ticketLine, titleParts,
 } from './round-words.js'
 
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
@@ -140,10 +140,10 @@ function drawTopComment(r) {
 }
 
 /**
- * A tool's error without where on this machine a file is: each path cut to its file name. A folder's name may hold a space,
+ * What a tool or the relay said, without where on this machine a file is: each path cut to its file name. A folder's name may hold a space,
  * but one that reads as a file's (`a.json is ...`) ends the path.
  */
-const withoutPaths = text => text.replace(/(?:\b[A-Za-z]:[\\/]+|\\{2,}|(?<![\w.:/\\-])~?\/)(?:(?![^\\/]*\.\w+\s)[^\\/:*?"'<>|\r\n]+[\\/]+)+/g, '')
+export const withoutPaths = text => text.replace(/(?:\b[A-Za-z]:[\\/]+|\\{2,}|(?<![\w.:/\\-])~?\/)(?:(?![^\\/]*\.\w+\s)[^\\/:*?"'<>|\r\n]+[\\/]+)+/g, '')
 
 const drawSummary = r => (r.summary?.trim() ? r.summary : null)
 const drawReport = r => (r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] })
@@ -227,10 +227,18 @@ function drawEarlier(rules, r, c) {
 	return [...c.earlier.rounds].sort((a, b) => b.round - a.round).map(x => drawPast(rules, c.roundRules, x, c))
 }
 
-/** The one press the round's phase waits for, as the store words and pins it; a resolve only once its merge check passed. */
+// The page asks more of an offer than is checked here: an approval of each latest commit, no comment unanswered, and the same
+// pull requests as were offered. A merge cannot be undone, so an offer has no press on the phone, and says so.
+const OFFER_LINE = { text: 'This is an offer to resolve with no triage behind it: resolve it at your desk.', warn: false, dim: false, cut: false }
+
+/**
+ * The one press the round's phase waits for, as the store words and pins it; a resolve only once its merge check passed, and
+ * none on an offer.
+ */
 function drawPress(rules, r, merges, respondOn) {
 	const which = PRESS_OF[r.phase]
 	if (which === undefined) return null
+	if (which === 'resolve' && isOffer(r)) return null
 	if (which === 'resolve' && (r.view.labels.resolve == null || merges[rules.resolveKey(r.key, r.round, r.report_rev)]?.ok !== true)) return null
 	const { ok, why } = r.view.can_press[which]
 	return { which, label: r.view.labels[which] ?? null, ok, why: why ?? null, pins: r.view.pins[which], covers_send: which === 'approve' && respondOn, under: pressUnder(r, which, respondOn) }
@@ -263,7 +271,7 @@ export const wayOf = (page, r, c, s) => page.wayOut({
 })
 
 /** A state line for what went wrong here. */
-const trouble = text => ({ text, warn: true, dim: false, cut: false })
+const trouble = text => ({ text: withoutPaths(text), warn: true, dim: false, cut: false })
 
 /**
  * What the round shown holds (drawHeld) and what stands around it (drawAround), guarded apart from its state (drawState),
@@ -344,7 +352,10 @@ export function drawRound(rules, answer, c) {
 	const { target, session, receiver, req } = judged
 	const fresh = req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen)
 	// It leaves the words that point at a Retry out of the line while none is offered, as none is with the ways out unknown.
-	const relayed = way => rules.relayShown(req, fresh, r, way ?? { retry: null })
+	const relayed = way => {
+		const said = rules.relayShown(req, fresh, r, way ?? { retry: null })
+		return said === null ? null : { ...said, line: withoutPaths(said.line) }
+	}
 	// The list goes by the listing, read before the round was: its line says nothing of a round that has moved on since.
 	const line = c.line != null && listed.round === r.round && listed.phase === r.phase ? c.line : null
 	const { way, approve, shown, next, lines } = drawState(rules, r, c, { ...judged, relayed, line })
@@ -352,8 +363,9 @@ export function drawRound(rules, answer, c) {
 	// Nothing on a round that is over takes the yes a press waits on.
 	const yes = shown === null || rules.isOver(r.phase) ? null : shown.yes
 	const press = drawPress(rules, r, c.merges, c.respondOn)
+	const offer = isOffer(r) && r.report?.resolve?.offered === true ? [OFFER_LINE] : []
 	return {
-		...head, title: titleParts(c.roundRules, r, line?.row?.move ?? null), lines: [...lines, ...problems], way, next,
+		...head, title: titleParts(c.roundRules, r, line?.row?.move ?? null), lines: [...lines, ...offer, ...problems], way, next,
 		earlier_count: Array.isArray(r.view.earlier) ? r.view.earlier.length : 0, earlier: drawEarlier(rules, r, c), summary: drawSummary(r),
 		pushes: r.pushes.map(p => p.branch),
 		questions: r.questions.map(q => ({ id: q.id, row: q.row ?? null, text: q.text, recommendation: q.recommendation ?? null, answer: q.answer ?? null })),

@@ -664,10 +664,41 @@ test('the error of a round that cannot be read names a file, never where it is',
 		'\\\\host\\share\\a.json is gone, see fix/refuted': 'a.json is gone, see fix/refuted',
 		"[Errno 2] No such file: 'C:\\\\x\\\\y\\\\a.json'": "[Errno 2] No such file: 'a.json'",
 		'locked': 'locked', 'DM/x/7 is on https://example.com/a/b': 'DM/x/7 is on https://example.com/a/b',
+		'Start one with /tool:hand-over take DM-7, on DM/x #7 at src/main/a.txt:4': 'Start one with /tool:hand-over take DM-7, on DM/x #7 at src/main/a.txt:4',
 	}
 	for (const [error, shown] of Object.entries(said)) {
 		const c = { listed: round('DM-7', 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {} }
 		assert.equal(drawRound(rules, { error }, c).problem, shown)
 		assert.equal(drawPast(rules, roundRules, { round: 2, error }, {}).problem, `It could not be read: ${shown}`)
 	}
+})
+
+test('a relayed press says nothing of where its folder is, on its line and in the state', opts, () => {
+	const text = 'next in WSL (/home/jo/work/next) would refuse the fixes in a background session.'
+	const asks = { outcome: 'needs-yes', text, at: 'x', by: 's', asks: ['edits'], edits_cwd: '/home/jo/work/next' }
+	for (const by of [roundRules, null]) {
+		const drawn = draw(whole('DM-7', 'approved'), { roundRules: by, relay: listing([request('DM-7', { result: asks })]) })
+		assert.match(drawn.relay.line, /^next in WSL \(next\) would refuse/)
+		assert.equal(JSON.stringify(drawn).includes('/home/jo'), false)
+		if (by !== null) assert.equal(drawn.lines[0].text, drawn.relay.line)
+	}
+	const failed = draw(whole('DM-7'), { roundRules: null, roundError: 'could not read C:\\work\\tools\\page.ts' })
+	assert.equal(failed.lines[0].text, "The round's state could not be read: could not read page.ts")
+})
+
+test('an offer to resolve with no triage behind it has no press, and says where to resolve it', opts, () => {
+	const LINE = { text: 'This is an offer to resolve with no triage behind it: resolve it at your desk.', warn: false, dim: false, cut: false }
+	const at = (over = {}, offered = true) => {
+		const r = whole('DM-7', 'sent', { mode: 'offer', rows: [], report: { text: 'x', resolve: { offered, label: 'x', prs: [], why_not: [] } }, report_rev: 2, ...over })
+		r.view = view(r, { labels: { ...r.view.labels, resolve: 'RESOLVE: x' }, can_press: { ...r.view.can_press, resolve: { ok: true } } })
+		return r
+	}
+	const ok = { merges: { 'DM-7#1#2': { ok: true } } }
+	const drawn = draw(at(), { ...ok, line: line() })
+	assert.deepEqual([drawn.press, drawn.title[0], drawn.lines.at(-1)], [null, 'resolve', LINE])
+	assert.ok(drawn.lines.length > 1 && /^New feedback/.test(drawn.lines.at(-2).text), 'after the page\'s own')
+	assert.deepEqual(draw(at(), { ...ok, roundRules: null }).lines.at(-1), LINE)
+	const says = r => draw(r, ok).lines.some(l => l.text === LINE.text)
+	assert.deepEqual([says(at({}, false)), says(at({ mode: 'pane' })), says(at({ phase: 'resolved' }))], [false, false, false])
+	assert.equal(draw(at({ mode: 'pane' }), ok).press.which, 'resolve')
 })

@@ -33,10 +33,10 @@ test('each open question, once, and not the triage again when Approve is there a
 	assert.deepEqual(look([whole('DM-7')], first.heard).events, [])
 })
 
-test('replies that wait for a Send, again when the session writes others', opts, () => {
+test('replies that wait for a press, again when the session writes others', opts, () => {
 	const ready = at => whole('DM-7', 'replies-ready', { batch, batch_at: at })
 	const first = look([ready('t1')])
-	assert.deepEqual(first.events, [{ id: 'send:DM-7#1#t1', key: 'DM-7', text: 'DM-7: the replies wait for your Send' }])
+	assert.deepEqual(first.events, [{ id: 'send:DM-7#1#t1', key: 'DM-7', text: 'DM-7: the replies wait for you to respond' }])
 	assert.deepEqual(look([ready('t2')], first.heard).events.map(e => e.id), ['send:DM-7#1#t2'])
 })
 
@@ -98,4 +98,15 @@ test('a triage whose answers the session still had to apply is ready once it has
 	const ready = look([whole('DM-7')], applying.heard)
 	assert.deepEqual(ready.events.map(e => e.id), ['triage:DM-7#1'])
 	assert.deepEqual(look([whole('DM-7')], ready.heard).events, [])
+})
+
+test('an offer to resolve is not announced as one to resolve here', opts, () => {
+	const ok = { 'DM-7#1#2': { ok: true } }
+	assert.deepEqual(look([{ ...offers, mode: 'offer' }], [], { merges: ok }).events, [])
+})
+
+test('what became of a press is announced without where on this machine it was', opts, () => {
+	const req = request('DM-7', { result: { outcome: 'refused', text: 'next in WSL (/home/jo/work/next) would refuse the fixes.', at: 'x', by: 's' } })
+	const [event] = look([whole('DM-7', 'approved')], [], { requests: [req], made: [{ key: 'DM-7', id: 'req-1' }] }).events
+	assert.equal(event.text, 'DM-7: next in WSL (next) would refuse the fixes.')
 })

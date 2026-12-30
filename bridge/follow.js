@@ -2,6 +2,7 @@
 // could take is dropped, and replies an approval on the phone covered are sent, as the pane does for its own presses.
 
 import { dropUnsent, helpers, sendCovered } from './presses.js'
+import { withoutPaths } from './rounds.js'
 
 // The environment the bridge runs in, as cerebro names it.
 const HERE = 'WIN'
@@ -32,7 +33,7 @@ export async function follow({ read, relay, made, approved }, d) {
 			continue
 		}
 		if (outcome === 'refused' && req.what === 'triage requested' && m.settled !== true) {
-			refused[m.key] = { text: req.result.text, round: req.round }
+			refused[m.key] = { text: withoutPaths(req.result.text), round: req.round }
 			wrote = true
 			kept.push({ ...m, settled: await dropUnsent(req, h) !== 'kept' })
 			continue

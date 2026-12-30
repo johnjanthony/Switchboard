@@ -1,7 +1,7 @@
 // The three lists as the findings pane draws them, from one cycle's reads. Which rows show, their order, their words and
 // whose move it is are all cerebro's functions (`rules`); this only arranges their answers for the phone.
 
-import { sessionShown, untoldOf, wantedRounds } from './rounds.js'
+import { sessionShown, untoldOf, wantedRounds, withoutPaths } from './rounds.js'
 
 // The round glyphs that mean the round waits on the person.
 const YOURS = new Set(['triage', 'yours', 'send', 'retry', 'resolve'])
@@ -77,7 +77,7 @@ function triageOf(rules, key, drawn, work, record, relay, seen, nowMs) {
 	const unread = record === undefined
 	const offer = known === null && !failed && !unread && byTicket && relay !== null ? ENVS.filter(env => rules.beatFresh(relay.beats, env, nowMs, seen)) : []
 	const why = unread ? 'Its session has not been read yet. Refresh the list.'
-		: failed ? `Its session could not be read: ${record.error}`
+		: failed ? `Its session could not be read: ${withoutPaths(record.error)}`
 		: known !== null || offer.length > 0 ? null
 		: byTicket ? 'No session has worked this ticket, and no cerebro session is open on your PC to start one.'
 		: 'No session has worked this pull request. Start its triage at your desk.'

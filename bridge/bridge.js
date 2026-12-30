@@ -9,7 +9,7 @@ import { AUTO_ACTIONS } from './auto-write.js'
 import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
 import { offeredRounds } from './reads.js'
-import { drawRound, heldSessions, untoldOf, wantedRounds } from './rounds.js'
+import { drawRound, heldSessions, untoldOf, wantedRounds, withoutPaths } from './rounds.js'
 
 export const READ_EVERY_MS = 5 * 60_000
 // How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
@@ -24,6 +24,9 @@ const REFRESHES = new Set(['refresh', 'auto_refresh'])
 
 // The phases whose round says whether an approval sends the replies too: on its press, or in what comes next.
 const SAYS_RESPOND = new Set(['triage-ready', 'approved', 'fixing', 'replies-ready'])
+
+/** Each error of `errors` as it is posted: without where on this machine a file is. */
+const withoutWhere = errors => Object.fromEntries(Object.entries(errors).map(([of, why]) => [of, why === null ? null : withoutPaths(why)]))
 
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key))
 
@@ -328,7 +331,7 @@ export function createBridge(d) {
 		const snapshot = {
 			v: 1, cerebro: { commit: code?.commit ?? null, fingerprint: code?.fingerprint ?? null },
 			read_at: built.readAt,
-			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
+			errors: withoutWhere({ cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error }),
 			lists: { ...built.lists, mine }, all: { ...built.all, mine: allMine },
 			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events, held_sessions: now.held,
 			auto: drawPage(),
