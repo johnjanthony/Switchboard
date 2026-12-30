@@ -129,6 +129,14 @@ class PrInboxPolicyTest {
 		assertNull(lines[1].triage)
 	}
 
+	@Test fun `a triage that cannot be named is not offered, and its line stays`() {
+		val target = """{"env":"WSL","name":"x","running":null}"""
+		for (triage in listOf("""{"prs":["DM/rpdmx/7"],"target":$target,"offer":[]}""", """{"key":"DM-7","prs":["DM/rpdmx/7"],"target":{"name":"x"},"offer":[]}""")) {
+			val lines = parsePrInbox(body(mine = "[${item.replace("\"round_key\"", "\"triage\":$triage,\"round_key\"")}]"))!!.mine.items!!
+			assertNull(triage, lines.single().triage)
+		}
+	}
+
 	@Test fun `a refresh is waited for only until its time is up`() {
 		assertEquals(30_000L, refreshWaitLeft(nowMs = 1_000L, askedMs = 1_000L, givesUpMs = 30_000L))
 		assertEquals(25_000L, refreshWaitLeft(nowMs = 6_000L, askedMs = 1_000L, givesUpMs = 30_000L))

@@ -76,9 +76,6 @@ private fun placeOf(action: PrAction): String = when (action) {
 	PrAction.DECLINE -> RELAY
 }
 
-/** The next triage, while it can be started from here: nobody else is at work on it, and nothing on the PC stands in its way. */
-private fun startable(round: PrRound?): PrTriage? = round?.next?.takeIf { it.busy == null }?.triage?.takeIf { it.why == null }
-
 /**
  * One respond round, as the findings pane's triage screen shows it, with the one press it waits for at the bottom. [notice]
  * is why the round may not be current, null when it is. [onGoToSession] is null when the phone knows no such session.
@@ -137,7 +134,7 @@ fun PrRoundScreen(
 				round == null -> Text("Loading...", color = MaterialTheme.colorScheme.onSurfaceVariant)
 			}
 			if (round != null) {
-				RoundStatus(round, listed = state.round != null, ask, onGoToSession) { action -> asking = round to action }
+				RoundStatus(round, ask, onGoToSession) { action -> asking = round to action }
 				RoundBody(round, ask, summary = { Summary(round, summaryHidden, onToggleSummary) })
 			}
 		}
@@ -157,8 +154,10 @@ fun PrRoundScreen(
 @Composable
 private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (PrTriage) -> Unit, onPress: (PrRound, PrAction) -> Unit) {
 	val press = round?.press
-	val triage = startable(round)
-	if (press == null && triage == null && ask.state(PRESS) == PrPress.Idle && ask.state(TRIAGE) == PrPress.Idle) return
+	// One that waits for a teammate is told of in the round's lines; one the phone cannot start says why here, as on the list.
+	val next = round?.next?.takeIf { it.busy == null }?.triage
+	val triage = next?.takeIf { it.why == null }
+	if (press == null && next == null && ask.state(PRESS) == PrPress.Idle && ask.state(TRIAGE) == PrPress.Idle) return
 	Surface(tonalElevation = 2.dp) {
 		Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
 			PrOutcome(ask, PRESS, Modifier.padding(vertical = 4.dp))
@@ -178,6 +177,8 @@ private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (PrTriage) -> U
 				}
 			}
 			PrOutcome(ask, TRIAGE, Modifier.padding(vertical = 4.dp))
+			next?.last?.let { Text("The last triage was not started: $it", color = Amber, style = MaterialTheme.typography.bodySmall) }
+			next?.why?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
 			if (triage != null) Button({ onStartTriage(triage) }, Modifier.fillMaxWidth(), enabled = !ask.busy(TRIAGE)) { Text("Triage") }
 		}
 	}
@@ -205,13 +206,10 @@ private fun StateLine(line: PrSaid) {
 	if (line.cut && long) TextButton(onClick = { open = !open }) { Text(if (open) "Hide" else "Show") }
 }
 
-/**
- * How the round stands and the ways out of it, with what a press that has not reached its session asks. [listed]: whether
- * the round is still there; for one that went, nothing is said that asks for an answer.
- */
+/** How the round stands and the ways out of it, with what a press that has not reached its session asks. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun RoundStatus(round: PrRound, listed: Boolean, ask: PrAsk, onGoToSession: (() -> Unit)?, onAction: (PrAction) -> Unit) {
+private fun RoundStatus(round: PrRound, ask: PrAsk, onGoToSession: (() -> Unit)?, onAction: (PrAction) -> Unit) {
 	if (round.problem != null) {
 		// What was read before it stays, and with it anything half typed; a press on it is still held to what it was drawn from.
 		val shown = round.rows.isNotEmpty() || round.prs.isNotEmpty()
@@ -229,7 +227,7 @@ private fun RoundStatus(round: PrRound, listed: Boolean, ask: PrAsk, onGoToSessi
 	}
 	PrOutcome(ask, STATE)
 
-	val relay = round.relay?.takeIf { listed }
+	val relay = round.relay
 	if (relay != null) {
 		// The state lines hold it already, unless they could not be made.
 		if (round.lines.none { it.text == relay.line }) StateLine(PrSaid(relay.line, relay.warn, dim = !relay.warn))

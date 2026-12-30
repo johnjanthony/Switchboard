@@ -67,7 +67,7 @@ data class PrReset(val id: String, val pr: String, val reviewer: String, val rea
 
 /** The press the round waits for, as cerebro words it. [pins] go back exactly as they came: they say what was on screen. */
 data class PrRoundPress(
-	val which: String, val label: String?, val ok: Boolean, val why: String?, val pins: Map<String, Int>, val coversSend: Boolean,
+	val which: String, val label: String?, val ok: Boolean, val pins: Map<String, Int>, val coversSend: Boolean,
 	/** The lines under its button: what it grants, then why it waits. */
 	val under: List<PrSaid>,
 )
@@ -109,8 +109,8 @@ data class PrRound(
 
 	/** The round with nothing left to press, for one that went while its screen was open. */
 	fun toReadOnly(): PrRound = copy(
-		phase = GONE, phaseWords = GONE, title = listOf(GONE), lines = emptyList(), press = null, way = null, next = null,
-		relay = relay?.copy(yes = null, no = false), rows = rows.map { it.copy(rulable = false) },
+		phase = GONE, phaseWords = GONE, title = listOf(GONE), lines = emptyList(), press = null, way = null, next = null, relay = null,
+		rows = rows.map { it.copy(rulable = false) }, earlierCount = earlier?.size ?: 0,
 	)
 }
 
@@ -220,8 +220,8 @@ private fun round(o: JSONObject): PrRound {
 private fun past(o: JSONObject): PrPast {
 	val round = o.getInt("round")
 	return PrPast(
-		round, o.text("label") ?: "Round $round", o.text("presses"), o.text("summary"), o.text("problem"), o.each("prs", ::pull), o.each("rows", ::row),
-		o.each("replies", ::reply), o.each("resets", ::reset), ticketLines(o), topComment(o), o.optJSONObject("report")?.text("text"),
+		round, o.text("label") ?: "Round $round", o.text("presses"), o.text("summary"), o.text("problem"), o.each("prs", ::pull),
+		o.each("rows", ::row).map { it.copy(rulable = false) }, o.each("replies", ::reply), o.each("resets", ::reset), ticketLines(o), topComment(o), o.optJSONObject("report")?.text("text"),
 	)
 }
 
@@ -272,17 +272,23 @@ private fun press(o: JSONObject): PrRoundPress? {
 	val which = o.text("which") ?: return null
 	val pins = o.optJSONObject("pins") ?: return null
 	return PrRoundPress(
-		which, o.text("label"), o.optBoolean("ok"), o.text("why"), pins.keys().asSequence().associateWith(pins::getInt), o.optBoolean("covers_send"),
+		which, o.text("label"), o.optBoolean("ok"), pins.keys().asSequence().associateWith(pins::getInt), o.optBoolean("covers_send"),
 		o.each("under", ::said),
 	)
 }
 
-internal fun prSession(o: JSONObject) =
-	PrSession(o.getString("env"), o.optString("name"), if (o.isNull("running")) null else o.getBoolean("running"), o.text("id"))
+/** Null without the environment it runs in: nothing can be sent to it then. */
+internal fun prSession(o: JSONObject): PrSession? =
+	o.text("env")?.let { env -> PrSession(env, o.optString("name"), if (o.isNull("running")) null else o.getBoolean("running"), o.text("id")) }
 
-internal fun prTriage(o: JSONObject) = PrTriage(
-	o.getString("key"), o.strings("prs"), o.optJSONObject("target")?.let(::prSession), o.optBoolean("receiver", true), o.strings("offer"), o.text("why"), o.text("last"),
-)
+/** Null without its key, or with a session that cannot be read: it would else be offered as one no session has worked. */
+internal fun prTriage(o: JSONObject): PrTriage? {
+	val key = o.text("key") ?: return null
+	val session = o.optJSONObject("target")
+	val target = session?.let(::prSession)
+	if (session != null && target == null) return null
+	return PrTriage(key, o.strings("prs"), target, o.optBoolean("receiver", true), o.strings("offer"), o.text("why"), o.text("last"))
+}
 
 private fun <T> JSONObject.each(name: String, make: (JSONObject) -> T): List<T> = optJSONArray(name)?.objects().orEmpty().map(make)
 

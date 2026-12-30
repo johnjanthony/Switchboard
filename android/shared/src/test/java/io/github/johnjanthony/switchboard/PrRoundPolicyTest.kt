@@ -21,7 +21,7 @@ class PrRoundPolicyTest {
 		"pushes":["bugfix/DM-7"],
 		"questions":[{"id":"Q1","row":null,"text":"Also 10.1.3?","recommendation":"Yes.","answer":null},{"id":"Q2","row":"T1","text":"Which?","recommendation":null,"answer":"This."}],
 		"rows":[{"id":"T1","rev":3,"pr":"DM/rpdmx/7","ask":"null check","reviewer":"alee","comment":null,"reasoning":"It can.","plan":"Check.","verdict":"fix","effective":"push-back",
-			"overruled":true,"ruling_stale":true,"needs_verdict":false,"rulable":true,"gone":false,"defer":{"ticket":null,"project":"DM"},"queries":[{"id":"A1","text":"Why?","note":null}],"notes":["Seen."],
+			"overruled":true,"ruling_stale":true,"needs_verdict":false,"rulable":true,"gone":false,"defer":{"ticket":null,"project":"DM"},"queries":[{"id":"A1","text":"Why?","note":null},{"id":"A2","text":"Sure?","note":"Yes."}],"notes":["Seen."],
 			"said":["your ruling","also T3"],"kind":"task","location":{"text":"Reader.java:12","url":"https://pulls.example/7/overview?commentId=20215"},"reasoning_title":"Why it is right"}],
 		"replies":[{"id":"B1","rev":4,"pr":"DM/rpdmx/7","rows":["T1"],"reply":"Fixed.","edit":"Fixed, thanks.","edit_stale":true,"whose":"stale","facts":["resolves a task","tests: 12 pass"],"led":true}],
 		"resets":[{"id":"R1","pr":"DM/rpdmx/7","reviewer":"alee","reason":null,"struck":true,"line":"alee on rpdmx #7 (kept)"}],
@@ -35,13 +35,13 @@ class PrRoundPolicyTest {
 
 	private fun round(over: JSONObject.() -> Unit = {}): PrRound = parsePrRound(json(over))!!
 	private val past = """{"round":1,"label":"Round 1 · responded","presses":"approved in chat","summary":"Two points.","problem":null,"prs":[{"pr":"DM/rpdmx/7","details":["held"]}],
-		"rows":[{"id":"T9","rev":1,"pr":"DM/rpdmx/7","ask":"rename","verdict":"fix","effective":"fix","rulable":false,"said":["reply"],"kind":"comment"}],
+		"rows":[{"id":"T9","rev":1,"pr":"DM/rpdmx/7","ask":"rename","verdict":"fix","effective":"fix","rulable":true,"said":["reply"],"kind":"comment"}],
 		"replies":[{"id":"B9","rev":1,"pr":"DM/rpdmx/7","rows":["T9"],"reply":"Renamed.","whose":"none","facts":["commit a1"],"led":true}],"resets":[{"id":"R9","pr":"DM/rpdmx/7","reviewer":"alee","struck":false,"line":"alee on rpdmx #7"}],
 		"tickets":[{"id":"K9","line":"labels DM-8"}],"top_comment":{"id":"@top-comment","rev":0,"pr":"DM/rpdmx/7","text":"Hi.","own":"Hi.","whose":"none"},"report":{"text":"Posted.","why_not":[]}}"""
 	private fun session(running: Any?) = JSONObject().put("env", "WSL").put("name", "next-gen").put("running", running ?: JSONObject.NULL)
 
 	@Test fun `a full round is read`() {
-		val r = round { getJSONArray("rows").getJSONObject(0).put("comment", comment) }
+		val r = round { getJSONArray("rows").getJSONObject(0).put("comment", comment).put("needs_verdict", true).put("gone", true) }
 		assertEquals(listOf("DM-7", 2, 7, "triage-ready"), listOf(r.key, r.round, r.rev, r.phase))
 		assertEquals(PrRoundPr("DM/rpdmx/7", "Fix the reader", "bugfix/DM-7", "next-gen", hold = true, holdStruck = false, stop = "stopped: conflicts", stopWarn = true, details = listOf("pushes bugfix/DM-7"), ahead = listOf("earlier")), r.prs.single())
 		assertEquals("triage ready", r.phaseWords)
@@ -50,25 +50,34 @@ class PrRoundPolicyTest {
 		assertEquals(PrWay(retry = true, drop = true, endHandoff = false), r.way)
 		assertTrue(r.ticketUrl, r.ticketUrl!!.endsWith("/browse/DM-7"))
 		assertEquals(listOf(listOf("client #9"), 1, null), listOf(r.also, r.earlierCount, r.earlier))
-		assertEquals(listOf("Yes.", null), r.questions.map { it.recommendation })
+		assertEquals(listOf(PrQuestion("Q1", null, "Also 10.1.3?", "Yes.", null), PrQuestion("Q2", "T1", "Which?", null, "This.")), r.questions)
 		assertEquals(listOf("Q1"), r.openQuestions.map { it.id })
-		val row = r.rows.single()
-		assertEquals(comment, row.comment)
-		assertEquals(listOf("fix", "push-back", true, true, "new in DM"), listOf(row.verdict, row.effective, row.overruled, row.rulable, row.defer))
-		assertEquals(listOf(PrQuery("Why?", null)), row.queries)
-		assertTrue(row.rulingStale)
-		assertEquals(listOf(listOf("your ruling", "also T3"), "task", "Reader.java:12", "Why it is right"), listOf(row.said, row.kind, row.location?.text, row.reasoningTitle))
-		assertTrue(row.location!!.url!!.endsWith("/overview?commentId=20215"))
-		val reply = r.replies.single()
-		assertEquals(listOf("Fixed.", "Fixed, thanks.", true, 4), listOf(reply.reply, reply.edit, reply.editStale, reply.rev))
-		assertEquals(listOf("stale", listOf("resolves a task", "tests: 12 pass"), true), listOf(reply.whose, reply.facts, reply.led))
+		val link = r.rows.single().location!!.url!!
+		assertTrue(link, link.endsWith("/overview?commentId=20215"))
+		assertEquals(
+			PrRow(
+				"T1", 3, "DM/rpdmx/7", "null check", "alee", comment, "It can.", "Check.", "fix", "push-back", overruled = true, rulingStale = true, needsVerdict = true, rulable = true,
+				gone = true, defer = "new in DM", queries = listOf(PrQuery("Why?", null), PrQuery("Sure?", "Yes.")), notes = listOf("Seen."), said = listOf("your ruling", "also T3"), kind = "task",
+				location = PrLocation("Reader.java:12", link), reasoningTitle = "Why it is right",
+			),
+			r.rows.single(),
+		)
+		assertEquals(
+			PrReply("B1", 4, "DM/rpdmx/7", listOf("T1"), "Fixed.", "Fixed, thanks.", editStale = true, whose = "stale", facts = listOf("resolves a task", "tests: 12 pass"), led = true),
+			r.replies.single(),
+		)
 		assertEquals(PrReset("R1", "DM/rpdmx/7", "alee", null, struck = true, line = "alee on rpdmx #7 (kept)"), r.resets.single())
 		assertEquals("files a ticket in DM: Later", r.tickets.single())
 		assertEquals(PrTopComment("@top-comment", 5, "DM/rpdmx/7", "All answered, thanks.", "All answered.", "current"), r.topComment)
 		assertEquals("Done." to listOf("a task is open"), r.report to r.whyNot)
 		assertEquals(PrRelay("r1", "Not running.", "Run it in the background", no = true, warn = true), r.relay)
-		assertEquals(mapOf("T1" to 3, "@plan" to 12), r.press!!.pins)
-		assertEquals(listOf(PrSaid("1 fix, pushes 1 branch", warn = false), PrSaid("answer 1 question first", warn = true)), r.press.under)
+		assertEquals(
+			PrRoundPress(
+				"approve", "APPROVED: 1 fix, pushes 1 branch", ok = true, pins = mapOf("T1" to 3, "@plan" to 12), coversSend = true,
+				under = listOf(PrSaid("1 fix, pushes 1 branch", warn = false), PrSaid("answer 1 question first", warn = true)),
+			),
+			r.press,
+		)
 		assertEquals(PrSession("WSL", "next-gen", true, "owner-1"), r.session)
 	}
 
@@ -127,6 +136,13 @@ class PrRoundPolicyTest {
 		assertEquals("Round 1", r.earlier!!.single().label)
 	}
 
+	@Test fun `a session or a triage that cannot be named is left out, and the round stays`() {
+		assertNull(round { getJSONObject("session").remove("env") }.session)
+		val unnamed = round { getJSONObject("next").getJSONObject("triage").remove("key") }.next!!
+		assertEquals(PrNext(starting = false, busy = null, triage = null), unnamed)
+		assertNull("its session is there, so it is not one to start anew", round { getJSONObject("next").getJSONObject("triage").getJSONObject("target").remove("env") }.next!!.triage)
+	}
+
 	@Test fun `the next triage is read in its three states`() {
 		assertEquals(PrNext(starting = true, busy = null, triage = null), round { put("next", "starting") }.next)
 		val offered = round().next!!
@@ -149,10 +165,12 @@ class PrRoundPolicyTest {
 	@Test fun `a round that could not be drawn says why and offers nothing`() {
 		val r = round {
 			put("problem", "locked"); put("press", JSONObject.NULL); put("session", JSONObject.NULL); put("relay", JSONObject.NULL); put("report", JSONObject.NULL); put("top_comment", JSONObject.NULL)
-			for (list in listOf("prs", "rows", "questions", "replies", "resets", "tickets")) put(list, org.json.JSONArray())
+			put("way", JSONObject.NULL); put("next", JSONObject.NULL)
+			for (list in listOf("title", "lines", "prs", "rows", "questions", "replies", "resets", "tickets")) put(list, org.json.JSONArray())
 		}
 		assertEquals("locked", r.problem)
-		assertNull(r.press)
+		assertEquals(listOf(null, null, null), listOf(r.press, r.way, r.next))
+		assertEquals("no line of its own either", 0, r.title.size + r.lines.size)
 	}
 
 	@Test fun `the presses are named as the pane names them`() {
@@ -290,12 +308,14 @@ class PrRoundPolicyTest {
 
 	@Test fun `a round that is gone offers nothing`() {
 		val r = round { put("phase", "replies-ready"); put("way", JSONObject().put("retry", true).put("drop", true).put("end_handoff", true)) }
+		assertEquals(PrWay(retry = true, drop = true, endHandoff = true), r.way)
 		assertTrue(r.takesAnswers)
 		assertTrue(r.editable)
 		assertTrue(r.rows.single().rulable)
 		val gone = r.toReadOnly()
-		assertEquals(listOf(null, null, null, null), listOf(gone.press, gone.way, gone.next, gone.relay!!.yes))
-		assertFalse(gone.relay.no)
+		assertEquals(listOf(null, null, null, null), listOf(gone.press, gone.way, gone.next, gone.relay))
+		assertEquals("earlier rounds that were not read cannot be asked for", 0, gone.earlierCount)
+		assertEquals("those that were read stay", 1, round { put("earlier_count", 3); put("earlier", org.json.JSONArray("[$past]")) }.toReadOnly().earlierCount)
 		assertFalse(gone.rows.any { it.rulable })
 		assertFalse(gone.takesAnswers)
 		assertFalse(gone.editable)
