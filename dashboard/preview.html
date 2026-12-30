@@ -49,7 +49,7 @@
 			"Resolved at startup:",
 			"",
 			"```js",
-			"const vault = \"rpdmdev.vault.azure.net\";",
+			"const vault = \"dev-kv.vault.azure.net\";",
 			"const cred = await keyvault.get(vault, \"AZURE_CLIENT_SECRET\");",
 			"```",
 			"",
@@ -77,7 +77,7 @@
 						"m3": { sender: "claude", timestamp: "2026-06-17T14:21:55", format: "markdown", text: "Understood. Asking before I run it." }
 					},
 					pending: {
-						"req-1": { sender: "claude", questionText: "Which vault should the telemetry client read credentials from?", suggestions: ["rpdmdev (dev)", "prod-kv", "skip live check"], msgId: "m3" }
+						"req-1": { sender: "claude", questionText: "Which vault should the telemetry client read credentials from?", suggestions: ["dev-kv (dev)", "prod-kv", "skip live check"], msgId: "m3" }
 					}
 				},
 				"refactor-store": {
@@ -100,7 +100,7 @@
 				"n1": { text: "claude (wsl) joined dmx-build", timestamp: "14:22:09" }
 			},
 			pendingsFlat: [
-				{ convId: "ir2-telemetry", requestId: "req-1", sender: "claude", questionText: "Which vault should the telemetry client read credentials from?", suggestions: ["rpdmdev (dev)", "prod-kv", "skip live check"], msgId: "m3", firstObservedMs: now - 240000 }
+				{ convId: "ir2-telemetry", requestId: "req-1", sender: "claude", questionText: "Which vault should the telemetry client read credentials from?", suggestions: ["dev-kv (dev)", "prod-kv", "skip live check"], msgId: "m3", firstObservedMs: now - 240000 }
 			],
 			health: { reachable: true, healthy: true, totalAnswered: 128 },
 			ui: { leftCollapsed: false, leftWidth: 300, awayOffDialogOpen: false },
