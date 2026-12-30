@@ -1138,6 +1138,7 @@ def build_tool_handlers(
 		"""Flip the away_mode flag. Persisted to Firebase under /global_settings/away_mode."""
 		if not isinstance(value, bool):
 			return "ERROR: value must be a boolean"
+		from server.gateway.bulk_respond import BACK_AT_DESK_REPLY, _apply_bulk_respond_decision, clear_unread_after_exit
 		# Flip the in-memory flag FIRST (synchronous, before any await). The
 		# bulk-resolve below has await points; if the flag were still True across
 		# them, a concurrently-arriving ask_human would pass the at-desk gate and
@@ -1156,12 +1157,11 @@ def build_tool_handlers(
 				# canonical at-desk surface, consistent with R1) instead of
 				# blocking until the 24h timeout. Same bulk entry point as the
 				# phone's exit modal.
-				from server.gateway.bulk_respond import _apply_bulk_respond_decision
 				try:
 					await _apply_bulk_respond_decision(
 						registry, backend, logger,
 						decision="send_default",
-						default_text="John is back at his desk; your question was not answered remotely. Re-ask in the terminal.",
+						default_text=BACK_AT_DESK_REPLY,
 						session_registry=session_registry,
 					)
 					resolved = before - registry.pending_count
@@ -1177,6 +1177,8 @@ def build_tool_handlers(
 			# 2026-06-13).
 			await logger.surface_error(f"set_away_mode_persist_failed: {exc}")
 			return f"ERROR: away_mode set in memory but Firebase persist failed: {exc}"
+		if value is False:
+			_spawn_bg(clear_unread_after_exit(backend, logger), label="fb_clear_unread_counts")
 		await logger.info(f"set_away_mode: value={value} resolved={resolved}")
 		if value is False and resolved:
 			return f"ok. away_mode=False ({resolved} pending question(s) resolved with the at-desk notice)"

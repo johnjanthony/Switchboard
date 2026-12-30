@@ -112,7 +112,7 @@ function AwayOffDialog({ store, onClose }) {
 				<textarea value=${defaultText} onInput=${(e) => setDefaultText(e.target.value)}></textarea></label>
 			<div class="dialog-actions">
 				<button onClick=${sendDefault} disabled=${!defaultText.trim()}>Send default to all</button>
-				<button class="ghost" onClick=${skip}>Skip (leave unanswered)</button>
+				<button class="ghost" onClick=${skip}>Close them (re-ask at the desk)</button>
 				<button class="ghost" onClick=${onClose}>Cancel</button>
 			</div>
 		</div>

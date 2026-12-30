@@ -329,6 +329,14 @@ class FirebaseBackend(
 			db.reference().update(updates)
 		await asyncio.to_thread(_reset)
 
+	async def clear_unread_counts(self) -> None:
+		def _clear():
+			conversations = db.reference('conversations').get(shallow=True) or {}
+			if not isinstance(conversations, dict) or not conversations:
+				return
+			db.reference().update({f'conversations/{conv_id}/unread_count': 0 for conv_id in conversations})
+		await asyncio.to_thread(_clear)
+
 	async def list_conversation_ids(self) -> list[str]:
 		def _get():
 			snapshot = db.reference('conversations').get(shallow=True) or {}
@@ -1164,9 +1172,14 @@ class FirebaseBackend(
 				label=f"fcm_dismiss_answered:{conv_id}:{attached_to_msg_id}",
 			)
 
-		# Atomically increment unread_count for every non-human message so the
-		# Android badge reflects unread activity on all device surfaces.
-		if message_type != "human":
+		# At-desk gate: only allowlist types buzz when away mode is off
+		provider = getattr(self, "_away_mode_provider", None)
+		held_at_desk = provider is not None and not provider() and message_type not in ("question", "notify", "document")
+
+		# Atomically increment unread_count for every non-human message the
+		# at-desk gate lets through: John reads the rest at his terminal, and
+		# only the phone clears the count, so a mark for them would stay.
+		if message_type != "human" and not held_at_desk:
 			try:
 				def _bump_unread():
 					db.reference(f"conversations/{conv_id}/unread_count").set(_increment(1))
@@ -1189,16 +1202,7 @@ class FirebaseBackend(
 		# FCM notification.
 		# suppress_push (REV-109): a rate-limited agent_msg still writes and
 		# bumps unread, but must not buzz the phone.
-		if message_type != "human" and not suppress_push:
-			# At-desk gate: only allowlist types buzz when away mode is off
-			provider = getattr(self, "_away_mode_provider", None)
-			if provider is not None:
-				is_away = provider()
-				is_allowlisted = message_type in ("question", "notify", "document")
-				if not is_away and not is_allowlisted:
-					suppress_push = True
-
-		if message_type != "human" and not suppress_push:
+		if message_type != "human" and not suppress_push and not held_at_desk:
 			fcm_data: dict = {
 				"conv_id": conv_id,
 				"sb_message_type": message_type,

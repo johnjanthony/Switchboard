@@ -11,6 +11,8 @@ import pytest
 
 from server.clock import now_iso as _now_iso
 
+from server.gateway.bg_tasks import drain_bg_tasks
+from server.gateway.bulk_respond import BACK_AT_DESK_REPLY, _apply_bulk_respond_decision
 from server.gateway.dispatch import dispatch_away_mode_commands
 from server.logging_jsonl import JsonlLogger
 from server.registry import Registry
@@ -28,6 +30,7 @@ def _make_backend(commands):
 	raises CancelledError so the dispatcher exits cleanly."""
 	backend = MagicMock()
 	backend.set_global_away_mode = AsyncMock()
+	backend.clear_unread_counts = AsyncMock()
 	backend.write_conversation_message = AsyncMock(return_value="key-1")
 	backend.set_conversation_last_activity = AsyncMock()
 	backend.send_text = AsyncMock()
@@ -135,7 +138,7 @@ async def test_unknown_command_type_logs_error_and_continues(tmp_path):
 @pytest.mark.asyncio
 async def test_exit_global_decision_cancel_does_not_flip(tmp_path):
 	"""M07: the phone's decision field is authoritative. 'cancel' means leave
-	away mode ON and leave pendings alone."""
+	away mode ON and every question open."""
 	registry = Registry()
 	registry.global_away_mode = True
 	future = registry.add("conv-1", "s-1", "Claude", request_id="req-1", msg_id="msg-1")
@@ -150,7 +153,7 @@ async def test_exit_global_decision_cancel_does_not_flip(tmp_path):
 		await dispatch_away_mode_commands(registry, backend, logger, supervisor)
 
 	assert registry.global_away_mode is True, "cancel must not commit the flip"
-	assert not future.done(), "cancel must leave pendings alone"
+	assert not future.done(), "cancel must not resolve a question"
 
 
 @pytest.mark.asyncio
@@ -175,7 +178,7 @@ async def test_exit_global_send_default_blank_text_is_rejected(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_exit_global_decision_skip_flips_but_leaves_pendings(tmp_path):
+async def test_exit_global_decision_skip_flips_and_closes_every_question(tmp_path):
 	registry = Registry()
 	registry.global_away_mode = True
 	future = registry.add("conv-1", "s-1", "Claude", request_id="req-1", msg_id="msg-1")
@@ -190,7 +193,21 @@ async def test_exit_global_decision_skip_flips_but_leaves_pendings(tmp_path):
 		await dispatch_away_mode_commands(registry, backend, logger, supervisor)
 
 	assert registry.global_away_mode is False
-	assert not future.done(), "skip leaves pendings in place"
+	assert future.done() and future.result() == BACK_AT_DESK_REPLY
+
+
+@pytest.mark.asyncio
+async def test_a_missing_decision_with_a_question_open_resolves_nothing(tmp_path):
+	registry = Registry()
+	future = registry.add("conv-1", "s-1", "Claude", request_id="req-1", msg_id="msg-1")
+	backend = _make_backend([])
+	logger = JsonlLogger(str(tmp_path / "log.jsonl"))
+
+	assert await _apply_bulk_respond_decision(registry, backend, logger, None, "") is False
+
+	assert not future.done()
+	assert registry.pending_count == 1
+	backend.write_conversation_message.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -221,7 +238,8 @@ async def test_stale_away_command_is_dropped_with_notice(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_exit_global_flips_flag_before_drain_awaits(tmp_path):
+@pytest.mark.parametrize("decision", ["send_default", "skip"])
+async def test_exit_global_flips_flag_before_drain_awaits(tmp_path, decision):
 	# REV-002: the drain suspends on Firebase writes; the flag must already be
 	# False by then, so a concurrently-arriving ask_human takes the at-desk
 	# redirect instead of registering a pending the drain's snapshot missed.
@@ -231,7 +249,7 @@ async def test_exit_global_flips_flag_before_drain_awaits(tmp_path):
 
 	flag_at_drain_write = []
 	backend = _make_backend([
-		{"type": "exit_global", "issued_at": _now_iso(), "decision": "send_default", "default_text": "Back"},
+		{"type": "exit_global", "issued_at": _now_iso(), "decision": decision, "default_text": "Back"},
 	])
 
 	async def _spy_write(*args, **kwargs):
@@ -270,3 +288,78 @@ async def test_exit_global_cancel_restores_prior_flag_value(tmp_path):
 		await dispatch_away_mode_commands(registry, backend, logger, supervisor)
 
 	assert registry.global_away_mode is False, "restore must not re-enable away mode on a double-exit"
+
+
+async def _run(tmp_path, command, *, question_open, backend_setup=None):
+	"""Dispatch one command from away mode and let its background work finish."""
+	registry = Registry()
+	registry.global_away_mode = True
+	if question_open:
+		registry.add("conv-1", "s-1", "Claude", request_id="req-1", msg_id="msg-1")
+	backend = _make_backend([{"issued_at": _now_iso(), **command}])
+	if backend_setup is not None:
+		backend_setup(backend)
+	with pytest.raises(asyncio.CancelledError):
+		await dispatch_away_mode_commands(
+			registry, backend, JsonlLogger(str(tmp_path / "log.jsonl")), _make_supervisor()
+		)
+	await drain_bg_tasks()
+	return registry, backend
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command, question_open", [
+	({"decision": "skip"}, True),
+	({"decision": "send_default", "default_text": "Back"}, True),
+	({}, False),
+])
+async def test_a_committed_exit_clears_the_unread_counts_once_the_flag_is_persisted(tmp_path, command, question_open):
+	registry, backend = await _run(tmp_path, {"type": "exit_global", **command}, question_open=question_open)
+
+	assert registry.global_away_mode is False
+	backend.clear_unread_counts.assert_awaited_once_with()
+	names = [c[0] for c in backend.mock_calls]
+	assert names.index("set_global_away_mode") < names.index("clear_unread_counts")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("command", [
+	{"type": "exit_global"},
+	{"type": "exit_global", "decision": "send_default", "default_text": "  "},
+	{"type": "exit_global", "decision": "cancel"},
+	{"type": "exit_global", "decision": "bogus"},
+	{"type": "enter_global"},
+])
+async def test_a_refused_exit_and_an_entry_leave_the_unread_counts(tmp_path, command):
+	registry, backend = await _run(tmp_path, command, question_open=True)
+
+	assert registry.global_away_mode is True
+	assert registry.pending_count == 1
+	backend.clear_unread_counts.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_an_exit_commits_when_clearing_the_unread_counts_fails(tmp_path):
+	def broken(backend):
+		backend.clear_unread_counts.side_effect = RuntimeError("firebase down")
+
+	registry, backend = await _run(
+		tmp_path, {"type": "exit_global", "decision": "skip"}, question_open=True, backend_setup=broken,
+	)
+
+	assert registry.global_away_mode is False
+	backend.set_global_away_mode.assert_awaited_once_with(False)
+	assert "unread_sweep_failed: firebase down" in (tmp_path / "log.jsonl").read_text(encoding="utf-8")
+
+
+@pytest.mark.asyncio
+async def test_an_exit_that_was_not_persisted_leaves_the_unread_counts(tmp_path):
+	"""The phone still shows away mode on, as it does after the tool's failed persist."""
+	def broken(backend):
+		backend.set_global_away_mode.side_effect = RuntimeError("firebase down")
+
+	_, backend = await _run(
+		tmp_path, {"type": "exit_global", "decision": "skip"}, question_open=True, backend_setup=broken,
+	)
+
+	backend.clear_unread_counts.assert_not_called()

@@ -152,3 +152,50 @@ async def test_question_increments_conversation_unread_count(backend):
 
 	path_calls = [str(c) for c in mock_db.reference.call_args_list]
 	assert any("conversations/conv-q/unread_count" in c for c in path_calls)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("away, message_type, suppress_push, counts", [
+	(False, "system", False, False),
+	(False, "agent_msg", False, False),
+	(False, "parting", False, False),
+	(False, "notify", False, True),
+	(False, "question", False, True),
+	(False, "document", False, True),
+	(True, "system", False, True),
+	(True, "agent_msg", False, True),
+	(False, "human", False, False),
+	(True, "human", False, False),
+	(None, "system", False, True),
+	(True, "agent_msg", True, True),
+])
+async def test_the_unread_count_rises_only_for_what_may_reach_the_phone(backend, away, message_type, suppress_push, counts):
+	"""At the desk only the types that buzz the phone count. A push held back by the
+	rate limit alone still counts, and so does everything where no provider is set (None)."""
+	be, mock_db = backend
+	if away is not None:
+		be._away_mode_provider = lambda: away
+	mock_db.reference.return_value.push.return_value.key = "pushed-key-7"
+
+	await be.write_conversation_message("conv-u", "Claude", message_type, "text", suppress_push=suppress_push)
+
+	paths = [c.args[0] for c in mock_db.reference.call_args_list if c.args]
+	assert "messages/conv-u" in paths
+	assert ("conversations/conv-u/unread_count" in paths) is counts
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored, updates", [
+	({"conv-a": True, "conv-b": True}, [{"conversations/conv-a/unread_count": 0, "conversations/conv-b/unread_count": 0}]),
+	(None, []),
+])
+async def test_clearing_the_unread_counts_is_one_update_at_the_root(backend, stored, updates):
+	be, mock_db = backend
+	root, conversations = MagicMock(), MagicMock()
+	conversations.get.return_value = stored
+	mock_db.reference.side_effect = lambda path="/": {"/": root, "conversations": conversations}[path]
+
+	await be.clear_unread_counts()
+
+	conversations.get.assert_called_once_with(shallow=True)
+	assert [c.args[0] for c in root.update.call_args_list] == updates

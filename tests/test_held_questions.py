@@ -12,6 +12,7 @@ from starlette.requests import Request
 
 from server.config import Config
 from server.gateway import build_tool_handlers
+from server.gateway.bulk_respond import BACK_AT_DESK_REPLY, _apply_bulk_respond_decision
 from server.gateway.dispatch import resolve_open_question
 from server.gateway.pending_lifecycle import park_pending
 from server.held_questions import KEPT_SECONDS, HeldQuestions, held_request_id
@@ -1051,10 +1052,9 @@ async def test_a_question_parked_by_the_sweep_answers_503_and_the_next_request_a
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("decision, reply", [("send_default", "I am back"), ("skip", "Yes")])
+@pytest.mark.parametrize("decision, reply", [("send_default", "I am back"), ("skip", BACK_AT_DESK_REPLY)])
 async def test_away_mode_going_off_during_a_held_question(tmp_path, decision, reply):
-	"""send_default answers it, skip leaves it on the phone for John to answer."""
-	from server.gateway.bulk_respond import _apply_bulk_respond_decision
+	"""Either decision ends it: send_default with John's text, skip with the at-desk notice."""
 	service = _Service(tmp_path)
 	request = service.ask()
 	await service.open()
@@ -1062,10 +1062,6 @@ async def test_away_mode_going_off_during_a_held_question(tmp_path, decision, re
 		service.registry, service.backend, service.logger, decision, "I am back", session_registry=service.sessions,
 	) is True
 	service.registry.global_away_mode = False
-	if decision == "skip":
-		await asyncio.sleep(0.02)
-		assert not request.done()
-		await service.answer("Yes")
 	assert await _answered(request) == (200, {"reply": reply})
 
 

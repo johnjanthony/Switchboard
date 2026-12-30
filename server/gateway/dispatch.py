@@ -650,7 +650,7 @@ async def dispatch_away_mode_commands(registry, backend, logger, supervisor, ses
 	enter_global flips global_away_mode True.
 	exit_global applies the decision via _apply_bulk_respond_decision and flips False only when the decision commits (send_default with non-blank text, skip, or no-decision with no pendings).
 	"""
-	from server.gateway.bulk_respond import _apply_bulk_respond_decision
+	from server.gateway.bulk_respond import _apply_bulk_respond_decision, clear_unread_after_exit
 
 	while True:
 		try:
@@ -720,6 +720,8 @@ async def dispatch_away_mode_commands(registry, backend, logger, supervisor, ses
 								await backend.set_global_away_mode(False)
 							except Exception as exc:
 								await logger.surface_error(f"away_mode_exit_persist_failed: {exc}")
+							else:
+								_spawn_bg(clear_unread_after_exit(backend, logger), label="fb_clear_unread_counts")
 						else:
 							registry.global_away_mode = was_away
 						await logger.info(

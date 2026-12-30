@@ -107,7 +107,8 @@ class TestMessageWriterContract:
 
 class TestResponsePollerContract:
 	"""Contract tests for ResponsePoller (poll_responses,
-	poll_away_mode_commands, delete_response_slot, reset_all_pending_responses)."""
+	poll_away_mode_commands, delete_response_slot, reset_all_pending_responses,
+	clear_unread_counts)."""
 
 	def test_required_abstracts_declared(self):
 		expected = {"poll_responses"}
@@ -124,6 +125,7 @@ class TestResponsePollerContract:
 			"poll_status_request_commands",
 			"delete_response_slot",
 			"reset_all_pending_responses",
+			"clear_unread_counts",
 		):
 			assert hasattr(ResponsePoller, method_name), f"Missing: {method_name}"
 

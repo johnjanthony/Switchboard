@@ -168,6 +168,10 @@ class ResponsePoller(ABC):
 		at server startup to match the post-restart in-memory Registry state. No-op default."""
 		pass
 
+	async def clear_unread_counts(self) -> None:
+		"""Zero out conversations/*/unread_count, once John is back at his desk. No-op default."""
+		pass
+
 
 class AwayModeMirror(ABC):
 	"""Away-mode state mirror, listeners, startup resets."""

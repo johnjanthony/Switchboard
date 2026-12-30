@@ -9,6 +9,7 @@ import pytest
 
 import server.firebase as fb_module
 from server.firebase import FirebaseBackend
+from server.gateway.bulk_respond import BACK_AT_DESK_REPLY, _apply_bulk_respond_decision
 from server.logging_jsonl import JsonlLogger
 from server.messenger import IncomingResponse
 from server.registry import Conversation, ConversationMember, Registry
@@ -157,9 +158,8 @@ async def test_replay_after_parked_resolve_is_quiet(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_bulk_respond_send_default_resolves_parked_records(tmp_path):
-	from server.gateway.bulk_respond import _apply_bulk_respond_decision
-
+@pytest.mark.parametrize("decision, reply", [("send_default", "handled at desk"), ("skip", BACK_AT_DESK_REPLY)])
+async def test_bulk_respond_resolves_parked_records(tmp_path, decision, reply):
 	registry = Registry()
 	session_registry = SessionRegistry()
 	session_registry.record_session_start("sess-A", cwd="C:/Work/X")
@@ -169,22 +169,20 @@ async def test_bulk_respond_send_default_resolves_parked_records(tmp_path):
 	logger = JsonlLogger(str(tmp_path / "log.jsonl"))
 
 	commit = await _apply_bulk_respond_decision(
-		registry, backend, logger, decision="send_default", default_text="handled at desk",
+		registry, backend, logger, decision=decision, default_text="handled at desk",
 		session_registry=session_registry,
 	)
 	assert commit is True
 	assert registry.pending_count == 0
 	assert (_CONV, "req-1") in backend.pending_removed
-	assert (_CONV, "John", "human", "handled at desk", "m-q") in backend.history
+	assert (_CONV, "John", "human", reply, "m-q") in backend.history
 	assert session_registry.pop_notices("sess-A") == [
-		"John answered your earlier question 'Deploy?': handled at desk",
+		f"John answered your earlier question 'Deploy?': {reply}",
 	]
 
 
 @pytest.mark.asyncio
 async def test_bulk_respond_send_default_resolves_background_records(tmp_path):
-	from server.gateway.bulk_respond import _apply_bulk_respond_decision
-
 	registry = Registry()
 	session_registry = SessionRegistry()
 	session_registry.record_session_start("sess-A", cwd="C:/Work/X")

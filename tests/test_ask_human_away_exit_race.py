@@ -90,9 +90,9 @@ def _make_supervisor():
 async def test_phone_exit_racing_in_flight_ask_does_not_strand(tmp_path):
 	# REV-002 mainline repro: agent calls ask_human in away mode; while the
 	# question write is in flight, John taps Exit on the phone (skip). The
-	# ask registers after the drain snapshot; without the post-add re-check
-	# it would wait the full timeout. It must return the at-desk sentinel
-	# promptly, withdraw the pending, and cancel the question in Firebase.
+	# ask registered before its write, so the drain's snapshot holds it and
+	# closes it with the at-desk notice, and the asker returns promptly
+	# instead of waiting the full timeout.
 	registry, backend, handlers = _setup(tmp_path, "conv-r1", "s-r1")
 
 	ask_task = asyncio.create_task(
@@ -110,6 +110,30 @@ async def test_phone_exit_racing_in_flight_ask_does_not_strand(tmp_path):
 			registry, backend, JsonlLogger(str(tmp_path / "d.jsonl")), _make_supervisor()
 		)
 	assert registry.global_away_mode is False
+
+	backend.question_write_gate.set()
+	result = await asyncio.wait_for(ask_task, timeout=2.0)
+	assert result == AT_DESK_NOTICE
+	assert registry.pending_count == 0
+	assert len(backend.cancelled_questions) == 0
+
+
+@pytest.mark.asyncio
+async def test_an_in_flight_ask_that_the_drain_failed_to_close_does_not_strand(tmp_path, monkeypatch):
+	# The post-add re-check: the flag is off and nothing resolved the question,
+	# so the ask must return the at-desk sentinel, withdraw its pending and
+	# cancel the question in Firebase.
+	import server.gateway.bulk_respond as bulk_mod
+	registry, backend, handlers = _setup(tmp_path, "conv-r4", "s-r4")
+
+	ask_task = asyncio.create_task(
+		handlers.ask_human("Deploy?", "Claude", cli_session_id="s-r4", cwd="C:/Work/X")
+	)
+	await asyncio.wait_for(backend.question_write_entered.wait(), timeout=2.0)
+
+	monkeypatch.setattr(bulk_mod, "_apply_bulk_respond_decision", AsyncMock(side_effect=RuntimeError("drain broke")))
+	await handlers.set_away_mode(False, cli_session_id="s-r4", cwd="C:/Work/X")
+	assert registry.pending_count == 1
 
 	backend.question_write_gate.set()
 	result = await asyncio.wait_for(ask_task, timeout=2.0)

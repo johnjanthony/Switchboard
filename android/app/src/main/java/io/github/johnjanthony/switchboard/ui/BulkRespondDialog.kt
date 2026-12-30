@@ -90,7 +90,7 @@ fun BulkRespondDialog(
 			Row {
 				TextButton(onClick = { onSendToAll(defaultText) }) { Text("Send to all") }
 				Spacer(Modifier.width(4.dp))
-				TextButton(onClick = onSkip) { Text("Skip") }
+				TextButton(onClick = onSkip) { Text("Close them") }
 			}
 		},
 		dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } },
