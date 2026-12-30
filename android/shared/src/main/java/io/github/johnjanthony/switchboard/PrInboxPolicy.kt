@@ -139,3 +139,7 @@ fun prAge(atMs: Long?, nowMs: Long): String {
 		else -> "${minutes / (24L * 60L)}d"
 	}
 }
+
+/** How much longer to wait for a refresh asked for at [askedMs], so that leaving the screen does not start the wait anew. */
+fun refreshWaitLeft(nowMs: Long, askedMs: Long, givesUpMs: Long): Long =
+	(givesUpMs - (nowMs - askedMs)).coerceIn(0L, givesUpMs)

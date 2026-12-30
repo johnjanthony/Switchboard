@@ -47,6 +47,7 @@ import io.github.johnjanthony.switchboard.prInboxNotice
 import io.github.johnjanthony.switchboard.prSectionNotes
 import io.github.johnjanthony.switchboard.prTriageArgs
 import io.github.johnjanthony.switchboard.prTriageConfirm
+import io.github.johnjanthony.switchboard.refreshWaitLeft
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import io.github.johnjanthony.switchboard.widgetStale
 import kotlinx.coroutines.delay
@@ -77,9 +78,11 @@ fun PullRequestsScreen(
 	val readAt = "${inbox?.mine?.readAt} ${inbox?.bot?.readAt}"
 	// What the lists' read times were when John pulled; the spinner turns until they move or the wait is given up.
 	var askedAt by rememberSaveable { mutableStateOf<String?>(null) }
+	// When that was: the wait goes on while another tab is shown.
+	var pulledAtMs by rememberSaveable { mutableLongStateOf(0L) }
 	LaunchedEffect(askedAt) {
 		if (askedAt != null) {
-			delay(REFRESH_GIVES_UP_MS)
+			delay(refreshWaitLeft(System.currentTimeMillis(), pulledAtMs, REFRESH_GIVES_UP_MS))
 			askedAt = null
 		}
 	}
@@ -102,6 +105,7 @@ fun PullRequestsScreen(
 	PullToRefreshBox(
 		isRefreshing = askedAt == readAt,
 		onRefresh = {
+			pulledAtMs = System.currentTimeMillis()
 			askedAt = readAt
 			onRefresh()
 		},

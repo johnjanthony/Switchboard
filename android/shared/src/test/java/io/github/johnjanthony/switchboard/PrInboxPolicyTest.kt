@@ -128,4 +128,15 @@ class PrInboxPolicyTest {
 		assertEquals(false, lines[1].roundOpen)
 		assertNull(lines[1].triage)
 	}
+
+	@Test fun `a refresh is waited for only until its time is up`() {
+		assertEquals(30_000L, refreshWaitLeft(nowMs = 1_000L, askedMs = 1_000L, givesUpMs = 30_000L))
+		assertEquals(25_000L, refreshWaitLeft(nowMs = 6_000L, askedMs = 1_000L, givesUpMs = 30_000L))
+		assertEquals(0L, refreshWaitLeft(nowMs = 31_000L, askedMs = 1_000L, givesUpMs = 30_000L))
+		assertEquals(0L, refreshWaitLeft(nowMs = 3_600_000L, askedMs = 1_000L, givesUpMs = 30_000L))
+	}
+
+	@Test fun `a clock set back does not lengthen the wait`() {
+		assertEquals(30_000L, refreshWaitLeft(nowMs = 500L, askedMs = 1_000L, givesUpMs = 30_000L))
+	}
 }
