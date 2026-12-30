@@ -1,6 +1,6 @@
 # Switchboard — Agent Orientation
 
-Switchboard is the mission-control hub for a multi-agent workstation: it tracks Claude Code sessions and conversations, routes questions and notifications to a phone, mirrors telemetry to ambient surfaces (Operator, Watchtower), and dispatches phone-issued commands (spawn, combine, away mode). Its founding feature - and still the core protocol - is away mode: agents pause mid-task and request human input, answered from the phone.
+Switchboard is the mission-control hub for a multi-agent workstation: it tracks Claude Code sessions and conversations, routes questions and notifications to a phone, mirrors telemetry to ambient surfaces (Operator, Watchtower), and dispatches phone-issued commands (spawn, away mode). Its founding feature - and still the core protocol - is away mode: agents pause mid-task and request human input, answered from the phone.
 
 This file orients any agent (Claude Code, etc.) working **on Switchboard itself** or **consuming** its tools. Switchboard ships as a Claude Code plugin; see [Setup](#setup) below.
 
@@ -274,7 +274,7 @@ The moment the operator says they are stepping away (or any similar phrasing), s
 
 If the Switchboard MCP tools disconnect from a session while the away-mode flag is on, the agent cannot ask him anything. The mod brings a failed connection back by itself, usually within a poll or two of the server's return (see Connection watch above; after a long outage the poll itself has backed off to up to 30 s), and holds the turn-end note back meanwhile. If the tools stay away for 60 s after a turn's end, the session is idle and John gets one notice on his phone, which goes over HTTP and names the reason; his reply starts the next turn. The mod cannot bring back a server that is turned off (`/mcp enable switchboard` does), needs a sign-in or is not set up in the session. A session on a mod from before 2026-12-28 gets up to two redirects its agent cannot follow, then a notice that the reminder has stopped. To get the tools back, or out of away mode, in order of preference:
 
-1. **Turn away mode off from the phone or Operator.** On the phone, long-press the AWAY pill in the header and choose Exit; in Operator, use its away-mode control. Either writes `global_settings/away_mode = false`, and turns end as at the desk again.
+1. **Turn away mode off from the phone or Operator.** On the phone, long-press the AWAY pill in the header (with questions open it first asks what to answer them); in Operator, use its away-mode control. Either writes `global_settings/away_mode = false`, and turns end as at the desk again.
 2. **Restart the service** (`.\scripts\restart-service.ps1 -SkipTests`) if the tools are genuinely wedged; Claude Code re-establishes its MCP session afterwards, and if a session does not recover, `/exit` and relaunch restores the tools. A restart does not turn away mode off (it persists across restarts), so it is not a way out of away mode.
 3. **Inspect `/healthz`.** It reports per-listener state (`live` / `reconnecting` / `starting` / `stopped`), per-loop crash counts, and pending-question state. A `reconnecting` listener means the supervisor detected its SDK thread died and is rebuilding with exponential backoff; wait about 5 s and retry.
 
@@ -312,7 +312,7 @@ The Android client opens on a **home page** with three tabs under one header (`u
 - **Chats** (Page A): the conversation list, ordered by last activity. Each row shows the title with its members, a line of the pending question, the agent's status or the latest message, the relative time, a count and a status lamp. Swipe right to end; swipe left to hide. Long-press for a context menu: Resume, Hide/Unhide, End conversation. The Resume item is enabled when any of the conversation's member sessions has a terminal (ended/lost) registry record. Hidden conversations are a section at the end of the list, which a tap opens.
 - **Sessions**: the board of live and recently ended sessions. A tap opens the session's conversation, or its details when it has none; a tap on its last words opens them with a reply box. Long-press for Details and Resume.
 - **PRs**: the pull request lists (see Pull requests on the phone).
-- **Page B**: per-conversation message view with the tab info popover and a reply input (visible only when there's a pending question).
+- **Page B**: per-conversation message view with the tab info popover, and a message box while the conversation is active.
 
 The Chats count is of conversations that are not hidden and have unread messages or an open question (`chatsBadgeCount`). The phone neither convenes sessions nor combines conversations; Operator and the server still do.
 

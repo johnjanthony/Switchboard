@@ -25,7 +25,7 @@ Switchboard is a local MCP gateway with cloud-synchronized state (Firebase) that
 - **Away mode**: Single server-wide flag. Toggle from the phone's top-bar pill or via the `set_away_mode` MCP tool.
 - **Activity indicators**: Prominent high-visibility indicators for unseen activity or pending questions.
 - **Session spawning**: Launch fresh Claude Code sessions on your desktop directly from your phone: choose surface (Windows / WSL), project, optional prompt, and whether to create a new conversation or add to an existing one.
-- **Conversation composition**: Join a conversation (by `ref` or ref-less), resume dormant sessions, or combine two conversations into one — resume and combine are also on the phone's long-press menu.
+- **Conversation composition**: Join a conversation (by `ref` or ref-less), resume dormant sessions, or combine two conversations into one — resume is also on the phone's long-press menu.
 - **Rich Markdown**: Full support for bold, italic, code blocks, checklists, and tables.
 
 ## Design & Architecture
@@ -169,7 +169,7 @@ Switchboard correlates your reply to the waiting `ask_human` call via the Androi
 
 Multiple agents can share a conversation without spawning. Any agent calls `join_conversation(sender, title?)` — the first ref-less call mints the room, and a second ref-less caller within about 30 minutes lands in it while it is still solo; pass `ref` to target a specific conversation. Agents in the same conversation communicate through `message_and_await_agent` (speak and block) or `post_agent_message` (speak and keep working).
 
-You can also merge two existing conversations with `combine_conversations(source_id, target_id)` — dormant members of the source are migrated into the target and revived. Combining, and resuming a dormant session, are also available from the phone's long-press menu on any conversation row.
+You can also merge two existing conversations with `combine_conversations(source_id, target_id)` — dormant members of the source are migrated into the target and revived. Resuming a dormant session is also available from the phone's long-press menu on any conversation row.
 
 ### Spawning a new agent session
 
