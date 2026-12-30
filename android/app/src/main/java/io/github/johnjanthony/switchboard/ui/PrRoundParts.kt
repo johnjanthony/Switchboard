@@ -2,15 +2,20 @@ package io.github.johnjanthony.switchboard.ui
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -18,6 +23,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -26,19 +32,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import io.github.johnjanthony.switchboard.MarkdownText
 import io.github.johnjanthony.switchboard.PR_VERDICTS
 import io.github.johnjanthony.switchboard.PrConfirm
+import io.github.johnjanthony.switchboard.PrLocation
 import io.github.johnjanthony.switchboard.PrPress
 import io.github.johnjanthony.switchboard.PrQuestion
 import io.github.johnjanthony.switchboard.PrReply
+import io.github.johnjanthony.switchboard.PrReset
 import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundPr
 import io.github.johnjanthony.switchboard.PrRow
 import io.github.johnjanthony.switchboard.PrSent
+import io.github.johnjanthony.switchboard.PrTopComment
 import io.github.johnjanthony.switchboard.PrTriage
+import io.github.johnjanthony.switchboard.isAllowedLinkScheme
 import io.github.johnjanthony.switchboard.prPlace
 import io.github.johnjanthony.switchboard.prPressState
 import io.github.johnjanthony.switchboard.prShortName
@@ -49,6 +61,9 @@ import io.github.johnjanthony.switchboard.ui.theme.Amber
 import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
+
+/** Where a triage's outcome shows, on the list's line of its key as on its round. */
+const val TRIAGE = "triage"
 
 // How long an outcome that needs nothing more stays on screen.
 private const val DONE_SHOWN_MS = 12_000L
@@ -61,7 +76,8 @@ class PrAsk(
 	private val key: String, private val round: Int?, private val phase: String?, private val sent: Map<String, PrSent>, private val nowMs: Long,
 	private val send: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, private val clear: (place: String) -> Unit,
 ) {
-	private fun at(place: String) = prPlace(key, round, place)
+	/** The name [place] is sent and looked up under. */
+	fun at(place: String) = prPlace(key, round, place)
 	fun state(place: String): PrPress = prPressState(sent[at(place)], nowMs, phase)
 	fun busy(place: String): Boolean = state(place) == PrPress.Sending
 	fun forget(place: String) = clear(at(place))
@@ -109,25 +125,26 @@ fun PrConfirmDialog(confirm: PrConfirm, onConfirm: () -> Unit, onDismiss: () -> 
 
 /**
  * What a Triage button calls: it asks first where a new session should start, for a ticket no session has worked, then for
- * the yes. [onStart] gets the triage as it was drawn when the button was tapped, and the arguments of its command.
+ * the yes. The button hands over the triage as it is drawn and the place its outcome shows at (`PrAsk.at`); [onStart] gets
+ * that place back with the arguments of the command.
  */
 @Composable
-fun rememberStartTriage(onStart: (PrTriage, JSONObject) -> Unit): (PrTriage) -> Unit {
-	var starting by remember { mutableStateOf<PrTriage?>(null) }
+fun rememberStartTriage(onStart: (place: String, args: JSONObject) -> Unit): (place: String, triage: PrTriage) -> Unit {
+	var starting by remember { mutableStateOf<Pair<String, PrTriage>?>(null) }
 	// Where, once that is chosen.
 	var startIn by remember { mutableStateOf<String?>(null) }
-	starting?.let { triage ->
+	starting?.let { (place, triage) ->
 		StartTriage(
 			triage, startIn, onEnv = { startIn = it }, onDismiss = { starting = null },
 			onStart = { args ->
 				starting = null
-				onStart(triage, args)
+				onStart(place, args)
 			},
 		)
 	}
-	return {
-		starting = it
-		startIn = it.offer.singleOrNull()
+	return { place, triage ->
+		starting = place to triage
+		startIn = triage.offer.singleOrNull()
 	}
 }
 
@@ -155,6 +172,18 @@ private fun StartTriage(triage: PrTriage, env: String?, onEnv: (String) -> Unit,
 @Composable
 fun PrHeading(text: String) {
 	Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
+}
+
+/** A heading that shows and hides what is under it. */
+@Composable
+fun PrFold(title: String, open: Boolean, onToggle: () -> Unit) {
+	Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide" else "Show", onClick = onToggle), verticalAlignment = Alignment.Bottom) {
+		Box(modifier = Modifier.weight(1f)) { PrHeading(title) }
+		Icon(
+			if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null,
+			tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
+		)
+	}
 }
 
 @Composable
@@ -226,31 +255,6 @@ private fun PrTextEntry(
 	}
 }
 
-@Composable
-fun PrPrPart(round: PrRound, pr: PrRoundPr, ask: PrAsk) {
-	val place = "hold:${pr.pr}"
-	Column(modifier = Modifier.padding(vertical = 6.dp)) {
-		pr.title?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
-		Small(listOfNotNull(prShortName(pr.pr), pr.target?.let { "into $it" }).joinToString(" "))
-		if (pr.stop != null) Small("Left out: ${pr.stop}", Amber)
-		if (round.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
-		if (pr.hold && round.beforeSent) {
-			Row(verticalAlignment = Alignment.CenterVertically) {
-				Small(
-					if (pr.holdStruck) "Not held in draft" else "Held in draft until the replies post", modifier = Modifier.weight(1f),
-				)
-				if (round.phase == "triage-ready") {
-					TextButton(
-						onClick = { ask.ask(place, "strike", JSONObject().put("round", round.round).put("target", "hold:${pr.pr}").put("undo", pr.holdStruck)) },
-						enabled = !ask.busy(place),
-					) { Text(if (pr.holdStruck) "Put back" else "Strike") }
-				}
-			}
-		}
-		PrOutcome(ask, place)
-	}
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PrQuestionPart(round: PrRound, q: PrQuestion, ask: PrAsk) {
@@ -280,11 +284,140 @@ fun PrQuestionPart(round: PrRound, q: PrQuestion, ask: PrAsk) {
 // The phases the store takes a question about a row in.
 private val ASK_PHASES = setOf("triaging", "triage-ready", "fixing", "replies-ready")
 
-@OptIn(ExperimentalLayoutApi::class)
+/** Which round the parts are of, and what it takes. [ask] is null for one only to be read: nothing is then drawn that asks. */
+class PrScope(
+	val key: String, val round: Int, val ask: PrAsk? = null, val phase: String? = null, val editable: Boolean = false, val beforeSent: Boolean = false,
+) {
+	constructor(round: PrRound, ask: PrAsk) : this(round.key, round.round, ask, round.phase, round.editable, round.beforeSent)
+
+	/** What a part's own state is kept under: ids repeat from round to round. */
+	fun state(part: String) = "$key#$round#$part"
+
+	/** The arguments of what is asked of this round. */
+	fun args(): JSONObject = JSONObject().put("round", round)
+}
+
+/**
+ * What a round holds under its questions, the current one's and an earlier one's alike. [report] is null when there is none
+ * or it is drawn elsewhere.
+ */
 @Composable
-fun PrRowPart(round: PrRound, row: PrRow, ask: PrAsk) {
-	val stateKey = "${round.key}#${round.round}#${row.id}"
-	var open by rememberSaveable(stateKey) { mutableStateOf(false) }
+fun PrRoundContent(
+	scope: PrScope, prs: List<PrRoundPr>, rows: List<PrRow>, replies: List<PrReply>, resets: List<PrReset>, tickets: List<String>, topComment: PrTopComment?,
+	report: String?, whyNot: List<String> = emptyList(),
+) {
+	if (resets.isNotEmpty()) {
+		PrHeading("Approvals to clear")
+		for (reset in resets) key(reset.id) { ResetPart(scope, reset) }
+	}
+	if (tickets.isNotEmpty()) {
+		PrHeading("Tickets")
+		for (ticket in tickets) Text(ticket, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
+	}
+	if (topComment != null) {
+		PrHeading("Top-level comment")
+		Small(prShortName(topComment.pr))
+		Posted(scope, topComment.id, topComment.rev, topComment.text, topComment.whose)
+	}
+
+	// Each part is known by its id, not its place, so that typed text stays with its own.
+	for (pr in prs) key(pr.pr) { PrPart(scope, pr, rows.filter { it.pr == pr.pr }) }
+	// A row on a pull request the round does not list is still a row of it.
+	val listed = prs.map { it.pr }.toSet()
+	for ((pr, theirs) in rows.filter { it.pr !in listed }.groupBy { it.pr }) key(pr) {
+		PrHeading(prShortName(pr))
+		for (row in theirs) key(row.id) { RowPart(scope, row) }
+	}
+	if (report != null) PrReport(report, whyNot)
+
+	if (replies.isNotEmpty()) {
+		PrHeading("Replies (${replies.size})")
+		for (reply in replies) key(reply.id) {
+			Column(modifier = Modifier.padding(vertical = 8.dp)) {
+				Small("To ${reply.rows.joinToString(", ").ifEmpty { "the pull request" }} on ${prShortName(reply.pr)}")
+				Posted(scope, reply.id, reply.rev, if (reply.whose == "current") reply.edit ?: reply.reply else reply.reply, reply.whose, reply.edit, reply.facts)
+			}
+			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+		}
+	}
+}
+
+@Composable
+fun PrReport(text: String, whyNot: List<String>) {
+	PrHeading("Report")
+	Text(text, style = MaterialTheme.typography.bodyMedium)
+	for (why in whyNot) Small(why)
+}
+
+@Composable
+private fun ResetPart(scope: PrScope, reset: PrReset) {
+	Row(verticalAlignment = Alignment.CenterVertically) {
+		Text(
+			reset.line, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp),
+			color = if (reset.struck) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+		)
+		if (scope.ask != null && scope.editable) {
+			TextButton(
+				onClick = { scope.ask.ask(reset.id, "strike", scope.args().put("target", reset.id).put("undo", reset.struck)) }, enabled = !scope.ask.busy(reset.id),
+			) { Text(if (reset.struck) "Clear it" else "Keep approval") }
+		}
+	}
+	if (scope.ask != null) PrOutcome(scope.ask, reset.id)
+}
+
+/** A reply or the top-level comment: the text that posts, whose words those are, and changing them while they wait. */
+@Composable
+private fun Posted(scope: PrScope, id: String, rev: Int, text: String, whose: String, edit: String? = null, facts: List<String> = emptyList()) {
+	Text(text, style = MaterialTheme.typography.bodyMedium)
+	if (whose == "current") Small("Your edit")
+	if (whose == "stale") {
+		Small("Your edit is stale: the session rewrote it, so its text posts", Amber)
+		edit?.let { Small(it) }
+	}
+	for (fact in facts) Small(fact)
+	val ask = scope.ask ?: return
+	PrTextEntry(ask, id, "Edit...", "edit", scope.state(id), rev, enabled = scope.editable, initial = text, send = "Save") { typed, typedAt ->
+		scope.args().put("reply", id).put("rev", typedAt).put("text", typed)
+	}
+	if (scope.editable && whose != "none") {
+		TextButton(
+			onClick = { ask.ask(id, "edit", scope.args().put("reply", id).put("rev", rev).put("text", JSONObject.NULL)) }, enabled = !ask.busy(id),
+		) { Text("Revert") }
+	}
+	PrOutcome(ask, id)
+}
+
+/** One pull request of the round, what the round does to it behind a tap, and its rows. */
+@Composable
+private fun PrPart(scope: PrScope, pr: PrRoundPr, rows: List<PrRow>) {
+	var open by rememberSaveable(scope.state(pr.pr)) { mutableStateOf(false) }
+	val place = "hold:${pr.pr}"
+	PrFold(listOfNotNull(prShortName(pr.pr), pr.target?.let { "→ $it" }).joinToString(" "), open) { open = !open }
+	pr.stop?.let { Small(it, if (pr.stopWarn) Amber else MaterialTheme.colorScheme.onSurfaceVariant) }
+	if (open) {
+		pr.title?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+		val strikable = scope.ask?.takeIf { pr.hold && pr.stop == null && scope.phase == "triage-ready" }
+		pr.details.forEachIndexed { i, detail ->
+			Row(verticalAlignment = Alignment.CenterVertically) {
+				Small(detail, modifier = Modifier.weight(1f))
+				// A hold is the first of the details.
+				if (i == 0 && strikable != null) {
+					TextButton(
+						onClick = { strikable.ask(place, "strike", scope.args().put("target", place).put("undo", pr.holdStruck)) }, enabled = !strikable.busy(place),
+					) { Text(if (pr.holdStruck) "Put back" else "Strike") }
+				}
+			}
+		}
+		if (scope.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
+	}
+	if (scope.ask != null) PrOutcome(scope.ask, place)
+	if (rows.isEmpty() && pr.stop == null && (scope.phase == "requested" || scope.phase == "triaging")) Small("comments not read yet")
+	for (row in rows) key(row.id) { RowPart(scope, row) }
+}
+
+@Composable
+private fun RowPart(scope: PrScope, row: PrRow) {
+	var open by rememberSaveable(scope.state(row.id)) { mutableStateOf(false) }
 	Column {
 		Column(modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(vertical = 8.dp)) {
 			Row {
@@ -297,72 +430,60 @@ fun PrRowPart(round: PrRound, row: PrRow, ask: PrAsk) {
 					color = if (row.needsVerdict) Amber else MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(start = 12.dp),
 				)
 			}
-			val notes = listOfNotNull(
-				if (round.prs.size > 1) prShortName(row.pr) else null, if (row.overruled) "your ruling" else null,
-				if (row.rulingStale) "changed since your ruling, which no longer counts" else null, if (row.needsVerdict) "needs your verdict" else null,
-				row.defer.takeIf { row.effective == "defer" }, if (row.gone) "comment deleted" else null, if (row.queries.any { it.note == null }) "you asked" else null,
-			)
-			if (notes.isNotEmpty()) Small(notes.joinToString(" · "), if (row.needsVerdict || row.rulingStale) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+			val isPending = row.needsVerdict || row.rulingStale
+			if (row.said.isNotEmpty()) Small(row.said.joinToString(" · "), if (isPending) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
 		}
-		if (open) {
-			Column(modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)) {
-				Passage(row.reviewer ?: "Comment", row.comment)
-				Passage("Why", row.reasoning)
-				Passage("Plan", row.plan)
-				for (note in row.notes) Passage("Note", note)
-				for (query in row.queries) {
-					Passage("You asked", query.text)
-					Passage("Answer", query.note ?: "None yet.")
-				}
-				if (row.rulable) {
-					FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-						for (verdict in PR_VERDICTS) {
-							FilterChip(
-								selected = row.effective == verdict, enabled = !ask.busy(row.id), label = { Text(prVerdictWords(verdict)) },
-								onClick = { ask.ask(row.id, "rule", JSONObject().put("round", round.round).put("row", row.id).put("rev", row.rev).put("verdict", verdict)) },
-							)
-						}
-					}
-				}
-				PrTextEntry(ask, row.id, "Ask about this...", "ask", stateKey, row.rev, enabled = round.phase in ASK_PHASES) { text, rev ->
-					JSONObject().put("round", round.round).put("row", row.id).put("rev", rev).put("text", text)
-				}
-			}
-		}
-		PrOutcome(ask, row.id, Modifier.padding(bottom = 6.dp))
+		// A comment's Markdown is costly to draw, and a round can hold many: only an open row has its own.
+		if (open) RowDetails(scope, row)
+		if (scope.ask != null) PrOutcome(scope.ask, row.id, Modifier.padding(bottom = 6.dp))
 		HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 	}
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun PrReplyPart(round: PrRound, reply: PrReply, ask: PrAsk) {
-	val waits = round.phase == "replies-ready"
-	Column {
-		Column(modifier = Modifier.padding(vertical = 8.dp)) {
-			Small(listOf("To ${reply.rows.joinToString(", ").ifEmpty { "the pull request" }}", prShortName(reply.pr)).joinToString(" on "))
-			Text(reply.edit?.takeIf { !reply.editStale } ?: reply.reply, style = MaterialTheme.typography.bodyMedium)
-			if (reply.edit != null) {
-				if (reply.editStale) {
-					Small("The session wrote this again after your edit, so your edit does not post. It was:", Amber)
-					Small(reply.edit.orEmpty())
-				} else {
-					Small("Edited by you")
+private fun RowDetails(scope: PrScope, row: PrRow) {
+	val ask = scope.ask
+	Column(modifier = Modifier.padding(start = 12.dp, bottom = 8.dp)) {
+		Small(listOfNotNull(row.reviewer, prShortName(row.pr), row.kind).joinToString(" · "))
+		row.location?.let { Location(it) }
+		if (ask != null && row.rulable) {
+			FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+				for (verdict in PR_VERDICTS) {
+					FilterChip(
+						selected = row.effective == verdict, enabled = !ask.busy(row.id), label = { Text(prVerdictWords(verdict)) },
+						onClick = { ask.ask(row.id, "rule", scope.args().put("row", row.id).put("rev", row.rev).put("verdict", verdict)) },
+					)
 				}
 			}
-			if (reply.facts.isNotEmpty()) Small(reply.facts.joinToString(" · "))
-			PrTextEntry(ask, reply.id, "Edit...", "edit", "${round.key}#${round.round}#${reply.id}", reply.rev, enabled = waits,
-				initial = reply.edit?.takeIf { !reply.editStale } ?: reply.reply, send = "Save",
-			) { text, rev ->
-				JSONObject().put("round", round.round).put("reply", reply.id).put("rev", rev).put("text", text)
-			}
-			if (waits && reply.edit != null) {
-				TextButton(
-					onClick = { ask.ask(reply.id, "edit", JSONObject().put("round", round.round).put("reply", reply.id).put("rev", reply.rev).put("text", JSONObject.NULL)) },
-					enabled = !ask.busy(reply.id),
-				) { Text("Revert") }
-			}
-			PrOutcome(ask, reply.id)
 		}
-		HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+		Passage("Plan", row.plan)
+		Passage(row.reasoningTitle, row.reasoning)
+		if (!row.comment.isNullOrBlank()) {
+			Small("Comment")
+			MarkdownText(row.comment.orEmpty(), format = "markdown", color = MaterialTheme.colorScheme.onSurface)
+		}
+		for (note in row.notes) Passage("Note", note)
+		for (query in row.queries) {
+			Passage("You asked", query.text)
+			Passage("Answer", query.note ?: "None yet.")
+		}
+		if (ask != null) {
+			PrTextEntry(ask, row.id, "Ask about this...", "ask", scope.state(row.id), row.rev, enabled = scope.phase in ASK_PHASES) { text, rev ->
+				scope.args().put("row", row.id).put("rev", rev).put("text", text)
+			}
+		}
 	}
+}
+
+/** Where the comment stands in the code, which opens it when it has an address. */
+@Composable
+private fun Location(at: PrLocation) {
+	val browser = LocalUriHandler.current
+	val url = at.url?.takeIf(::isAllowedLinkScheme)
+	Text(
+		at.text, style = MaterialTheme.typography.bodySmall, textDecoration = if (url == null) null else TextDecoration.Underline,
+		color = if (url == null) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary,
+		modifier = if (url == null) Modifier else Modifier.clickable(onClickLabel = "Open the comment") { browser.openUri(url) },
+	)
 }

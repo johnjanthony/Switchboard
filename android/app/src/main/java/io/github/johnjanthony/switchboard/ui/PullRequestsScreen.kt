@@ -89,7 +89,8 @@ fun PullRequestsScreen(
 	var askedWhole by rememberSaveable { mutableStateOf(false) }
 	var botWhole by rememberSaveable { mutableStateOf(false) }
 	val askOf = { key: String -> PrAsk(key, null, null, sent, nowMs, onAsk, onForget) }
-	val rows = PrRowActions(ask = askOf, open = onOpenRound, start = rememberStartTriage { triage, args -> askOf(triage.key).ask("triage", "triage", args) })
+	val startTriage = rememberStartTriage { place, args -> onAsk(place, "triage", args, null) }
+	val rows = PrRowActions(ask = askOf, open = onOpenRound, start = { startTriage(askOf(it.key).at(TRIAGE), it) })
 
 	PullToRefreshBox(
 		isRefreshing = askedAt == readAt,
@@ -195,10 +196,10 @@ private fun PrItemRow(item: PrItem, nowMs: Long, actions: PrRowActions?) {
 			val ask = actions.ask(triage.key)
 			triage.last?.let { StatusText("The last triage was not started: $it", "warn", false) }
 			triage.why?.let { StatusText(it, null, false) }
-			if (triage.why == null) TextButton(onClick = { actions.start(triage) }, enabled = !ask.busy("triage")) { Text("Triage") }
+			if (triage.why == null) TextButton(onClick = { actions.start(triage) }, enabled = !ask.busy(TRIAGE)) { Text("Triage") }
 		}
 		// Once it is requested the line offers no other: how the triage goes on is then its round's to say.
-		item.roundKey?.let { if (actions != null) PrOutcome(actions.ask(it), "triage", failures = item.triage != null) }
+		item.roundKey?.let { if (actions != null) PrOutcome(actions.ask(it), TRIAGE, failures = item.triage != null) }
 	}
 }
 

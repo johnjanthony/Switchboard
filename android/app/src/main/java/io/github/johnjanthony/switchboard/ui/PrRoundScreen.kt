@@ -1,7 +1,6 @@
 package io.github.johnjanthony.switchboard.ui
 
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -16,8 +15,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -45,6 +42,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.PrAction
+import io.github.johnjanthony.switchboard.PrPast
 import io.github.johnjanthony.switchboard.PrPress
 import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundState
@@ -65,7 +63,7 @@ import org.json.JSONObject
 private const val PRESS = "press"
 private const val STATE = "state"
 private const val RELAY = "relay"
-private const val TRIAGE = "triage"
+private const val EARLIER = "earlier"
 
 // How much of a long failure shows until it is opened.
 private const val CUT_LINES = 4
@@ -77,15 +75,16 @@ private fun placeOf(action: PrAction): String = when (action) {
 }
 
 /**
- * One respond round, as the findings pane's triage screen shows it, with the one press it waits for at the bottom. [notice]
- * is why the round may not be current, null when it is. [onGoToSession] is null when the phone knows no such session.
+ * One respond round, as the findings pane's triage screen shows it, with the press it waits for and the next triage at the
+ * bottom. [notice] is why the round may not be current, null when it is. [onGoToSession] is null when the phone knows no such
+ * session. [onStartTriage] gets the place the triage's outcome shows at.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PrRoundScreen(
 	state: PrRoundState, summaryHidden: Boolean, onToggleSummary: () -> Unit, sent: Map<String, PrSent>, notice: String?,
 	onAsk: (place: String, action: String, args: JSONObject, phase: String?) -> Boolean, onForget: (place: String) -> Unit,
-	onGoToSession: (() -> Unit)?, onStartTriage: (PrTriage) -> Unit, onBack: () -> Unit,
+	onGoToSession: (() -> Unit)?, onStartTriage: (place: String, triage: PrTriage) -> Unit, onBack: () -> Unit,
 ) {
 	// An answer that never comes is said by the clock, though nothing arrives.
 	var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
@@ -102,6 +101,8 @@ fun PrRoundScreen(
 	val ask = PrAsk(state.key.orEmpty(), round?.round, round?.phase, sent, nowMs, onAsk, onForget)
 	// The round as it was drawn when the button was tapped: the press goes out for that one, whatever arrives meanwhile.
 	var asking by remember { mutableStateOf<Pair<PrRound, PrAction>?>(null) }
+	// One that went has nothing left to say yes to.
+	LaunchedEffect(state.round == null) { if (state.round == null) asking = null }
 
 	Scaffold(
 		topBar = {
@@ -150,9 +151,12 @@ fun PrRoundScreen(
 	}
 }
 
-/** The press the round waits for, off with cerebro's reason while it cannot be made; nothing when it waits for none. */
+/**
+ * The press the round waits for, off while it cannot be made, with the reason among the lines under it; then the next triage,
+ * or why it cannot be started. Nothing when the round has neither and neither was asked for.
+ */
 @Composable
-private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (PrTriage) -> Unit, onPress: (PrRound, PrAction) -> Unit) {
+private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (place: String, triage: PrTriage) -> Unit, onPress: (PrRound, PrAction) -> Unit) {
 	val press = round?.press
 	// One that waits for a teammate is told of in the round's lines; one the phone cannot start says why here, as on the list.
 	val next = round?.next?.takeIf { it.busy == null }?.triage
@@ -179,7 +183,7 @@ private fun PressBar(round: PrRound?, ask: PrAsk, onStartTriage: (PrTriage) -> U
 			PrOutcome(ask, TRIAGE, Modifier.padding(vertical = 4.dp))
 			next?.last?.let { Text("The last triage was not started: $it", color = Amber, style = MaterialTheme.typography.bodySmall) }
 			next?.why?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall) }
-			if (triage != null) Button({ onStartTriage(triage) }, Modifier.fillMaxWidth(), enabled = !ask.busy(TRIAGE)) { Text("Triage") }
+			if (triage != null) Button({ onStartTriage(ask.at(TRIAGE), triage) }, Modifier.fillMaxWidth(), enabled = !ask.busy(TRIAGE)) { Text("Triage") }
 		}
 	}
 }
@@ -190,7 +194,10 @@ private fun KeyTitle(key: String, ticketUrl: String?) {
 	val browser = LocalUriHandler.current
 	val url = ticketUrl?.takeIf(::isAllowedLinkScheme)
 	if (url == null) Text(key, maxLines = 1)
-	else Text(key, maxLines = 1, textDecoration = TextDecoration.Underline, modifier = Modifier.clickable(onClickLabel = "Open the ticket") { browser.openUri(url) })
+	else Text(
+		key, maxLines = 1, textDecoration = TextDecoration.Underline,
+		modifier = Modifier.clickable(onClickLabel = "Open the ticket") { browser.openUri(url) },
+	)
 }
 
 /** One line of the round's state; a long one that may be cut shows its first lines until it is opened. */
@@ -248,69 +255,84 @@ private fun RoundStatus(round: PrRound, ask: PrAsk, onGoToSession: (() -> Unit)?
 @Composable
 private fun Summary(round: PrRound, hidden: Boolean, onToggle: () -> Unit) {
 	val text = round.summary ?: return
-	Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (hidden) "Show" else "Hide", onClick = onToggle), verticalAlignment = Alignment.Bottom) {
-		Box(modifier = Modifier.weight(1f)) { PrHeading("Round ${round.round} summary") }
-		Icon(
-			if (hidden) Icons.Filled.KeyboardArrowDown else Icons.Filled.KeyboardArrowUp, contentDescription = null,
-			tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 4.dp),
-		)
-	}
+	PrFold("Round ${round.round} summary", open = !hidden, onToggle)
 	if (!hidden) SelectionContainer { Text(text, style = MaterialTheme.typography.bodyMedium) }
 }
 
 @Composable
 private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Unit) {
 	val dim = MaterialTheme.colorScheme.onSurfaceVariant
-	val small = MaterialTheme.typography.bodySmall
-	round.presses?.let { Text(it, style = small, color = dim) }
-
-	// Each part is known by its id, not its place: an answer reorders the questions, and typed text must stay with its own.
-	for (pr in round.prs) key(pr.pr) { PrPrPart(round, pr, ask) }
-	if (round.beforeSent) for (branch in round.pushes) Text("Pushes $branch", style = small, color = dim)
+	round.presses?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = dim) }
 	summary()
+	// What came of a round that is over leads.
+	if (round.over) round.report?.let { PrReport(it, round.whyNot) }
+	Questions(round, ask)
+	PrRoundContent(
+		PrScope(round, ask), round.prs, round.rows, round.replies, round.resets, round.tickets, round.topComment,
+		report = round.report.takeIf { !round.over }, whyNot = round.whyNot,
+	)
+	if (round.also.isNotEmpty()) {
+		Column(modifier = Modifier.padding(top = 20.dp)) {
+			for (pr in round.also) Text("Also on ${round.key}: $pr", style = MaterialTheme.typography.bodyMedium)
+		}
+	}
+	if (round.earlierCount > 0) EarlierRounds(round, ask)
+}
 
-	if (round.questions.isNotEmpty()) {
-		val open = round.openQuestions
-		PrHeading(if (open.isEmpty()) "Questions" else "Open questions (${open.size})")
+@Composable
+private fun Questions(round: PrRound, ask: PrAsk) {
+	val open = round.openQuestions
+	if (open.isNotEmpty()) {
+		PrHeading("Open questions (${open.size})")
 		val ready = open.filter { it.recommendation != null }
-		if (ready.size > 1) {
+		if (ready.size > 1 && round.takesAnswers) {
 			TextButton(
 				onClick = { ask.ask("all", "recommended", JSONObject().put("round", round.round).put("questions", JSONArray(ready.map { it.id }))) }, enabled = !ask.busy("all"),
 			) { Text("All ${ready.size} as recommended") }
-			PrOutcome(ask, "all")
 		}
-		for (q in open + (round.questions - open.toSet())) key(q.id) { PrQuestionPart(round, q, ask) }
+		PrOutcome(ask, "all")
+		// Each is known by its id, not its place: an answer takes one out, and typed text must stay with its own.
+		for (q in open) key(q.id) { PrQuestionPart(round, q, ask) }
 	}
-
-	if (round.rows.isNotEmpty()) {
-		PrHeading("Comments (${round.rows.size})")
-		for (row in round.rows) key(row.id) { PrRowPart(round, row, ask) }
+	val resolved = round.questions - open.toSet()
+	if (resolved.isNotEmpty()) {
+		// Null until it is tapped: folded while a question still asks for an answer.
+		var shown by rememberSaveable("${round.key}#${round.round}") { mutableStateOf<Boolean?>(null) }
+		val isShown = shown ?: open.isEmpty()
+		PrFold("Resolved questions (${resolved.size})", isShown) { shown = !isShown }
+		if (isShown) for (q in resolved) key(q.id) { PrQuestionPart(round, q, ask) }
 	}
+}
 
-	if (round.replies.isNotEmpty() || round.resets.isNotEmpty() || round.tickets.isNotEmpty()) {
-		PrHeading("Replies (${round.replies.size})")
-		for (reply in round.replies) key(reply.id) { PrReplyPart(round, reply, ask) }
-		for (reset in round.resets) {
-			Row(verticalAlignment = Alignment.CenterVertically) {
-				Text(
-					"${if (reset.struck) "Keeps" else "Resets"} ${reset.reviewer}'s approval${reset.reason?.let { ": $it" }.orEmpty()}",
-					style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f).padding(vertical = 8.dp),
-				)
-				if (round.phase == "replies-ready") {
-					TextButton(
-						onClick = { ask.ask(reset.id, "strike", JSONObject().put("round", round.round).put("target", reset.id).put("undo", reset.struck)) }, enabled = !ask.busy(reset.id),
-					) { Text(if (reset.struck) "Put back" else "Strike") }
-				}
-			}
-			PrOutcome(ask, reset.id)
+/** The key's earlier rounds, only to be read. They come with the round once they were asked for: from then on Show only unfolds. */
+@Composable
+private fun EarlierRounds(round: PrRound, ask: PrAsk) {
+	var shown by rememberSaveable("${round.key}#${round.round}") { mutableStateOf(false) }
+	val earlier = round.earlier
+	Row(modifier = Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
+		Text(
+			"${round.earlierCount} earlier round${if (round.earlierCount == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium,
+			color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f),
+		)
+		TextButton(
+			onClick = { shown = if (earlier == null) ask.ask(EARLIER, "earlier", JSONObject().put("round", round.round)) else !shown },
+			enabled = earlier != null || !ask.busy(EARLIER),
+		) { Text(if (earlier != null && shown) "Hide" else "Show") }
+	}
+	PrOutcome(ask, EARLIER)
+	if (earlier != null && shown) for (past in earlier) key(past.round) { PastRound(round.key, past) }
+}
+
+@Composable
+private fun PastRound(key: String, past: PrPast) {
+	Column(modifier = Modifier.padding(start = 12.dp)) {
+		PrHeading(past.label)
+		if (past.problem != null) {
+			Text(past.problem.orEmpty(), color = Amber, style = MaterialTheme.typography.bodyMedium)
+			return@Column
 		}
-		for (ticket in round.tickets) Text(ticket.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
-		round.topComment?.let { Text("Also posts: ${it.text}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp)) }
-	}
-
-	if (round.report != null) {
-		PrHeading("Report")
-		Text(round.report.orEmpty(), style = MaterialTheme.typography.bodyMedium)
-		for (why in round.whyNot) Text(why, style = small, color = dim)
+		past.presses?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+		past.summary?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyMedium) } }
+		PrRoundContent(PrScope(key, past.round), past.prs, past.rows, past.replies, past.resets, past.tickets, past.topComment, past.report)
 	}
 }

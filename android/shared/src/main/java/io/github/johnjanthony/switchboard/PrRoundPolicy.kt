@@ -40,13 +40,13 @@ data class PrQuery(val text: String, val note: String?)
 data class PrLocation(val text: String, val url: String?)
 
 /**
- * A reviewer's point as the session judged it. [effective] is John's ruling while one stands, else [verdict]; [rulingStale]
- * once the session wrote the row again after his ruling, which then counts no more. [said]: the short notes beside it;
- * [kind]: `task` or `comment`.
+ * A reviewer's point as the session judged it. [effective] is John's ruling while one stands, else the session's verdict;
+ * [rulingStale] once the session wrote the row again after his ruling, which then counts no more. [said]: the short notes
+ * beside it; [kind]: `task` or `comment`.
  */
 data class PrRow(
 	val id: String, val rev: Int, val pr: String, val ask: String, val reviewer: String?, val comment: String?, val reasoning: String?, val plan: String?,
-	val verdict: String, val effective: String, val overruled: Boolean, val rulingStale: Boolean, val needsVerdict: Boolean, val rulable: Boolean, val gone: Boolean, val defer: String?,
+	val effective: String, val rulingStale: Boolean, val needsVerdict: Boolean, val rulable: Boolean, val gone: Boolean,
 	val queries: List<PrQuery>, val notes: List<String>, val said: List<String>, val kind: String, val location: PrLocation?, val reasoningTitle: String,
 )
 
@@ -63,7 +63,7 @@ data class PrReply(
 data class PrTopComment(val id: String, val rev: Int, val pr: String, val text: String, val own: String, val whose: String)
 
 /** An approval the round clears, unless [struck]; [line] words the whole of it. */
-data class PrReset(val id: String, val pr: String, val reviewer: String, val reason: String?, val struck: Boolean, val line: String)
+data class PrReset(val id: String, val struck: Boolean, val line: String)
 
 /** The press the round waits for, as cerebro words it. [pins] go back exactly as they came: they say what was on screen. */
 data class PrRoundPress(
@@ -98,11 +98,14 @@ data class PrRound(
 ) {
 	val openQuestions: List<PrQuestion> get() = questions.filter { it.answer == null }
 
+	/** Whether it has ended, sent its replies or went: what came of it then matters more than what it was to do. */
+	val over: Boolean get() = phase in OVER
+
 	/** Whether its questions can still be answered: until it is over, a failed one included. */
-	val takesAnswers: Boolean get() = phase !in OVER
+	val takesAnswers: Boolean get() = !over
 
 	/** Whether the pushes and draft holds are still to come, or to be lifted: a round that has sent its replies is past both. */
-	val beforeSent: Boolean get() = phase !in OVER && phase != "resolving"
+	val beforeSent: Boolean get() = !over && phase != "resolving"
 
 	/** Whether the replies and the top-level comment can still be edited. */
 	val editable: Boolean get() = phase == "replies-ready"
@@ -238,26 +241,19 @@ private fun pull(o: JSONObject) = PrRoundPr(
 	o.optBoolean("stop_warn"), o.strings("details"), o.each("ahead") { it.text("subject").orEmpty() },
 )
 
-private fun row(o: JSONObject): PrRow {
-	val defer = o.optJSONObject("defer")
-	val verdict = o.text("verdict").orEmpty()
-	return PrRow(
-		o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.text("ask").orEmpty(), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
-		verdict, o.text("effective") ?: verdict, o.optBoolean("overruled"), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"),
-		o.optBoolean("rulable"), o.optBoolean("gone"),
-		defer?.let { it.text("ticket") ?: "new in ${it.text("project").orEmpty()}" }, o.each("queries") { PrQuery(it.text("text").orEmpty(), it.text("note")) }, o.strings("notes"),
-		o.strings("said"), o.text("kind") ?: "comment", o.optJSONObject("location")?.let { at -> at.text("text")?.let { PrLocation(it, at.text("url")) } },
-		o.text("reasoning_title") ?: "Reasoning",
-	)
-}
+private fun row(o: JSONObject) = PrRow(
+	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.text("ask").orEmpty(), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
+	o.text("effective") ?: o.text("verdict").orEmpty(), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"), o.optBoolean("rulable"), o.optBoolean("gone"),
+	o.each("queries") { PrQuery(it.text("text").orEmpty(), it.text("note")) }, o.strings("notes"), o.strings("said"), o.text("kind") ?: "comment",
+	o.optJSONObject("location")?.let { at -> at.text("text")?.let { PrLocation(it, at.text("url")) } }, o.text("reasoning_title") ?: "Reasoning",
+)
 
 private fun reply(o: JSONObject) = PrReply(
 	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.strings("rows"), o.text("reply").orEmpty(), o.text("edit"), o.optBoolean("edit_stale"),
 	o.text("whose") ?: "none", o.strings("facts"), o.optBoolean("led"),
 )
 
-private fun reset(o: JSONObject) =
-	PrReset(o.getString("id"), o.text("pr").orEmpty(), o.text("reviewer").orEmpty(), o.text("reason"), o.optBoolean("struck"), o.text("line").orEmpty())
+private fun reset(o: JSONObject) = PrReset(o.getString("id"), o.optBoolean("struck"), o.text("line").orEmpty())
 
 private fun ticketLines(o: JSONObject): List<String> = o.each("tickets") { it.text("line") }.filterNotNull()
 

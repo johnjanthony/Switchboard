@@ -56,8 +56,8 @@ class PrRoundPolicyTest {
 		assertTrue(link, link.endsWith("/overview?commentId=20215"))
 		assertEquals(
 			PrRow(
-				"T1", 3, "DM/rpdmx/7", "null check", "alee", comment, "It can.", "Check.", "fix", "push-back", overruled = true, rulingStale = true, needsVerdict = true, rulable = true,
-				gone = true, defer = "new in DM", queries = listOf(PrQuery("Why?", null), PrQuery("Sure?", "Yes.")), notes = listOf("Seen."), said = listOf("your ruling", "also T3"), kind = "task",
+				"T1", 3, "DM/rpdmx/7", "null check", "alee", comment, "It can.", "Check.", "push-back", rulingStale = true, needsVerdict = true, rulable = true,
+				gone = true, queries = listOf(PrQuery("Why?", null), PrQuery("Sure?", "Yes.")), notes = listOf("Seen."), said = listOf("your ruling", "also T3"), kind = "task",
 				location = PrLocation("Reader.java:12", link), reasoningTitle = "Why it is right",
 			),
 			r.rows.single(),
@@ -66,7 +66,7 @@ class PrRoundPolicyTest {
 			PrReply("B1", 4, "DM/rpdmx/7", listOf("T1"), "Fixed.", "Fixed, thanks.", editStale = true, whose = "stale", facts = listOf("resolves a task", "tests: 12 pass"), led = true),
 			r.replies.single(),
 		)
-		assertEquals(PrReset("R1", "DM/rpdmx/7", "alee", null, struck = true, line = "alee on rpdmx #7 (kept)"), r.resets.single())
+		assertEquals(PrReset("R1", struck = true, line = "alee on rpdmx #7 (kept)"), r.resets.single())
 		assertEquals("files a ticket in DM: Later", r.tickets.single())
 		assertEquals(PrTopComment("@top-comment", 5, "DM/rpdmx/7", "All answered, thanks.", "All answered.", "current"), r.topComment)
 		assertEquals("Done." to listOf("a task is open"), r.report to r.whyNot)
@@ -331,6 +331,15 @@ class PrRoundPolicyTest {
 		for (phase in listOf("triage-ready", "approved", "fixing", "sending", "sent", "failed", "over")) assertFalse(phase, round { put("phase", phase) }.editable)
 		assertTrue(round { put("phase", "replies-ready") }.editable)
 	}
+
+	@Test fun `a round is over once its replies are sent, it ended or it went`() {
+		for (phase in listOf("sent", "resolved", "done", "dropped")) assertTrue(phase, round { put("phase", phase) }.over)
+		for (phase in listOf("requested", "triaging", "triage-ready", "approved", "fixing", "replies-ready", "sending", "resolving", "failed")) assertFalse(phase, round { put("phase", phase) }.over)
+		assertTrue(round().toReadOnly().over)
+	}
+
+	@Test fun `a row without a ruling stands at the session's verdict`() =
+		assertEquals("fix", round { getJSONArray("rows").getJSONObject(0).remove("effective") }.rows.single().effective)
 
 	@Test fun `what a round still has to push or hold is said only until its replies are sent`() {
 		for (phase in listOf("triage-ready", "fixing", "replies-ready", "failed")) assertTrue(phase, round { put("phase", phase) }.beforeSent)

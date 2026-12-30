@@ -497,10 +497,11 @@ private fun SwitchboardNavHost(
 					{
 						// A conversation whose row has not arrived yet has no page to open.
 						val convId = workSession.conversationId?.takeIf(conversationRows::containsKey)
-						if (convId != null) navController.navigate("session/$convId") { launchSingleTop = true } else showSessionDetails(workSession)
+						if (convId != null) navController.navigate("session/$convId") { launchSingleTop = true }
+						else showSessionDetails(workSession)
 					}
 				},
-				onStartTriage = rememberStartTriage { _, args -> viewModel.sendPrCommand(prPlace(key, round?.round, "triage"), "triage", args, round?.phase) },
+				onStartTriage = rememberStartTriage { place, args -> viewModel.sendPrCommand(place, "triage", args, round?.phase) },
 				onBack = { navController.popBackStack() },
 			)
 		}
