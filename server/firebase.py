@@ -1177,8 +1177,9 @@ class FirebaseBackend(
 		held_at_desk = provider is not None and not provider() and message_type not in ("question", "notify", "document")
 
 		# Atomically increment unread_count for every non-human message the
-		# at-desk gate lets through: John reads the rest at his terminal, and
-		# only the phone clears the count, so a mark for them would stay.
+		# at-desk gate lets through: John reads the rest at his terminal, and a
+		# mark for them would stay until he opens the conversation on the phone
+		# or next leaves away mode.
 		if message_type != "human" and not held_at_desk:
 			try:
 				def _bump_unread():

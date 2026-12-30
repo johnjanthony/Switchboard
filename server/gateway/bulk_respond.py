@@ -88,8 +88,8 @@ async def _apply_bulk_respond_decision(
 
 async def clear_unread_after_exit(backend, logger) -> None:
 	"""Run once an exit from away mode is persisted, by the phone's command and the
-	tool alike: John reads at his terminal from then on, and only the phone clears
-	an unread count. A failure is logged and never undoes the exit."""
+	tool alike: John reads at his terminal from then on, and at the desk nothing
+	else clears an unread count. A failure is logged and never undoes the exit."""
 	try:
 		await backend.clear_unread_counts()
 	except Exception as exc:
