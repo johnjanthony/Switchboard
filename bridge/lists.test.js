@@ -239,3 +239,20 @@ test('a pull request whose round ended stays listed until a read made after that
 	assert.deepEqual([at(NOW - 5 * 60_000).lists.mine.length, at(NOW - 5 * 60_000).hidden.mine], [1, 0])
 	assert.deepEqual([at(NOW).lists.mine.length, at(NOW).hidden.mine], [0, 1])
 })
+
+test('each key\'s line is handed out with what it draws, its pull requests and who is at work on them', opts, () => {
+	const my_work = [workPr(7), workPr(8, { tickets: ['DM-7'] }), workPr(9)]
+	const { roundLines, lists } = build({ live: answer({ my_work }) })
+	const line = roundLines.get('DM-7')
+	assert.deepEqual([line.row.press, line.prs.map(p => p.id), line.atWork instanceof Map], ['triage', [7, 8], true])
+	assert.deepEqual(roundLines.get('DM-9').prs, [my_work[2]])
+	assert.equal(roundLines.has('DM-1'), false)
+	assert.deepEqual([...roundLines.keys()].sort(), lists.mine.map(i => i.round_key).sort())
+})
+
+test('a key\'s line holds the pull requests the list hides, and none is known while your queue is unread', opts, () => {
+	const my_work = [workPr(7), workPr(8, { tickets: ['DM-7'], draft: true }), workPr(9, { draft: true })]
+	const { roundLines } = build({ live: answer({ my_work }) })
+	assert.deepEqual([roundLines.get('DM-7').prs.map(p => p.id), roundLines.get('DM-9').prs.map(p => p.id)], [[7, 8], [9]])
+	assert.equal(build({ live: null }).roundLines.size, 0)
+})

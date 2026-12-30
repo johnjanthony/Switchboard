@@ -84,7 +84,10 @@ function triageOf(rules, key, drawn, work, record, relay, seen, nowMs) {
 	return { key, prs, target: session, receiver, offer, why }
 }
 
-/** Your own PRs' lines, each with where its round stands; `all`: with your drafts, parked PRs and those with no reviewers. */
+/**
+ * Your own PRs' lines, each with where its round stands; `all`: with your drafts, parked PRs and those with no reviewers.
+ * `roundLines`: what each round key's line was made from, hidden rows included, for the round drawn whole (drawRound).
+ */
 function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 	const work = raw.live.my_work ?? []
 	const { rounds, relay } = roundsRead
@@ -99,10 +102,12 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 	const sent = new Set(wantedRounds(rules, rounds, work, nowMs).map(r => r.key))
 	const itemsOf = rows => {
 		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges, woken })
-		return rules.groupMyWork(rows, open).map(item => {
+		const lines = new Map()
+		const items = rules.groupMyWork(rows, open).map(item => {
 			const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
 			const key = item.key ?? rules.roundKeyOf(item.row, rows, open)
 			const drawn = byKey.get(key) ?? null
+			lines.set(key, { row: byKey.get(key), prs: members.map(m => m.row), atWork })
 			const shown = members.map(m => move(m.row, item.kind === 'pr' ? drawn : null))
 			const own = item.kind === 'pr' ? shown[0] : rules.ticketMove(drawn, members.length)
 			return {
@@ -113,15 +118,18 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 				prs: members.map((m, i) => line(m.row, { title: m.title, verdict: verdictOf(m.row.approval_state), status: shown[i].text, tone: shown[i].tone, at: m.row.waiting_since })),
 			}
 		})
+		return { items, lines }
 	}
 	const rows = rules.myWorkRows(work, false, rules.roundKept(work, rounds, running, nowMs, HERE, there, raw.startedAt ?? null))
 	const hidden = work.length - rows.length
-	return { items: itemsOf(rows), all: hidden === 0 ? null : itemsOf(rules.myWorkRows(work, true)), hidden, open }
+	const shown = itemsOf(rows)
+	const all = hidden === 0 ? null : itemsOf(rules.myWorkRows(work, true))
+	return { items: shown.items, all: all?.items ?? null, hidden, open, roundLines: (all ?? shown).lines }
 }
 
 /**
  * The lists for the phone, how many rows each hides, each list with those rows in it (`all`, null when it hides none), how many things wait on the person, and what the pane would announce
- * (`moves`, null while your own queue could not be read). A list whose read failed is null. `seen`: the relay beats as
+ * (`moves`, null while your own queue could not be read), and `roundLines` (ownItems), which is not for the phone. A list whose read failed is null. `seen`: the relay beats as
  * this bridge first saw them, handed back for the next call. `raw.startedAt`: when the read of your queue began. `woken`: the session the bridge last woke for each round key.
  */
 export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
@@ -137,7 +145,7 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 		if (hidden[name] > 0) all[name] = reviewItems(rules, sections[name], nowMs, true)
 	}
 	if (raw.bot !== null) review('bot')
-	if (raw.live === null) return { lists, all, hidden, waiting: 0, moves: null, seen: beats }
+	if (raw.live === null) return { lists, all, hidden, waiting: 0, moves: null, seen: beats, roundLines: new Map() }
 	review('asked')
 	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs, woken)
 	lists.mine = own.items
@@ -149,5 +157,5 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 	// What the lists mark as yours, as the pane's own titles count it: a PR reviewed unasked is announced but not counted.
 	const asked = rules.queueRows(sections.asked, false, nowMs).filter(r => waitsOnYou(rules, r)).length
 	const waiting = asked + lists.mine.filter(i => i.yours).length
-	return { lists, all, hidden, waiting, moves, seen: beats }
+	return { lists, all, hidden, waiting, moves, seen: beats, roundLines: own.roundLines }
 }

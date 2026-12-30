@@ -20,11 +20,15 @@ const LOOK_EVERY_MS = 30_000
 // What the phone asks for that changes nothing.
 const REFRESHES = new Set(['refresh', 'auto_refresh'])
 
+// The phases whose round says whether an approval sends the replies too: on its press, or in what comes next.
+const SAYS_RESPOND = new Set(['triage-ready', 'approved', 'fixing', 'replies-ready'])
+
 const without = (map, key) => Object.fromEntries(Object.entries(map).filter(([k]) => k !== key))
 
 /**
  * `d`: `load()` cerebro's code as it is on disk now, the usage page's part of it (`auto`) null when it did not load, with why
- * (`autoError`); `readLocal(auto)` and `readShared(before)`, what that page shows (auto.js); `changeAuto(command, auto)`, a
+ * (`autoError`), and likewise its part for what a round's screen says (`round`, `roundError`); `readLocal(auto)` and
+ * `readShared(before)`, what the usage page shows (auto.js); `changeAuto(command, auto)`, a
  * change made on it (auto-write.js); `settingsTime()`, which changes
  * when the auto mode's settings do; `readAll(rules, rounds, now)` and `readRounds()`, one cycle's reads;
  * `readWhole(wanted)`, those rounds whole; `readMerges(rules, offered)`; `respondOn()`; `folderTimes()`, which changes when a
@@ -41,6 +45,7 @@ export function createBridge(d) {
 	let seen = {}
 	// The lists as last made, with the time of the read each came from.
 	let built = { lists: { mine: null, asked: null, bot: null }, all: { mine: null, asked: null, bot: null }, hidden: { mine: 0, asked: 0, bot: 0 }, waiting: 0, readAt }
+	let roundLines = null // what your own list holds of each round key, for its round (lists.js); null until it is made here
 	let keys = null // what was waiting when last announced; null on a first run
 	let keysAt = 0
 	let loaded = false
@@ -133,18 +138,32 @@ export function createBridge(d) {
 		}
 	}
 
-	/** The rounds as the phone draws them, and what they newly need of the person; null rounds until they were read once. */
-	function drawRounds() {
+	/** Every pull request the lists were made from, for the addresses of what a round names. */
+	const listedPrs = () => [...(raw?.live?.my_work ?? []), ...(raw?.live?.open ?? []), ...(raw?.bot?.open ?? [])]
+		.map(({ project, repo, id, url }) => ({ project, repo, id, url: url ?? null }))
+
+	/**
+	 * The rounds as the phone draws them, and what they newly need of the person; null rounds until they were read once.
+	 * `mine`: your own list as it is sent, hidden rows included, whose lines hold the triage each round's next one is.
+	 */
+	function drawRounds(mine) {
 		if (code === null || wanted === null) return { drawn: null, events: [], heard, held: null }
 		const { rules } = code
-		const c = { relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold }
+		const c = {
+			relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold,
+			roundRules: code.round ?? null, roundError: code.roundError ?? null, listedPrs: listedPrs(),
+		}
+		const lineOf = key => {
+			const held = roundLines?.get(key)
+			return held === undefined ? null : { ...held, triage: mine?.find(i => i.round_key === key)?.triage ?? null }
+		}
 		const drawn = Object.fromEntries(wanted.map(listed => {
 			const answer = whole[listed.key] ?? { error: 'it was not read' }
 			try {
-				return [listed.key, drawRound(rules, answer, { ...c, listed })]
+				return [listed.key, drawRound(rules, answer, { ...c, listed, line: lineOf(listed.key) })]
 			} catch (err) {
 				d.log(`${listed.key}'s round could not be drawn: ${err.stack ?? err.message}`)
-				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed })]
+				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed, line: null })]
 			}
 		}))
 		return { drawn, held: heldSessions(rules, whole), ...roundEvents(rules, { drawn, read: whole, relay: c.relay, seen, made, approved, nowMs: c.nowMs }, heard) }
@@ -170,7 +189,7 @@ export function createBridge(d) {
 			const want = [...wantedRounds(rules, read.rounds, work, d.now()), ...kept()]
 			whole = await d.readWhole(want)
 			wanted = want
-			if (want.some(r => r.phase === 'triage-ready')) respondOn = await d.respondOn()
+			if (want.some(r => SAYS_RESPOND.has(r.phase))) respondOn = await d.respondOn()
 			// A round sent since the last read of the lists has no merge check yet.
 			const unchecked = work === null ? [] : offeredRounds(read.rounds, work).filter(r => raw.merges[rules.resolveKey(r.key, r.round, r.resolve.report_rev)] === undefined)
 			if (unchecked.length > 0) {
@@ -234,8 +253,8 @@ export function createBridge(d) {
 	async function readSettings() {
 		settingsAt = await d.settingsTime().catch(() => null)
 		if (code?.auto != null) local = await d.readLocal(code.auto)
-		// Whether an Approve covers the send is one of these settings, and is said on its button.
-		if (wanted?.some(r => r.phase === 'triage-ready')) respondOn = await d.respondOn()
+		// Whether an Approve covers the send is one of these settings, and is said on the round.
+		if (wanted?.some(r => SAYS_RESPOND.has(r.phase))) respondOn = await d.respondOn()
 	}
 
 	/** Sends the page as it now stands. Before the first read of the lists nothing goes: the first snapshot carries it. */
@@ -270,6 +289,7 @@ export function createBridge(d) {
 				const { rules } = code
 				const made = buildLists(rules, raw, rounds, seen, d.now(), woken)
 				built = withLast(made)
+				roundLines = made.roundLines
 				seen = made.seen
 				if (fresh && made.moves !== null) {
 					const found = rules.entered(keys === null ? null : { keys }, made.moves, raw.live)
@@ -284,12 +304,14 @@ export function createBridge(d) {
 				d.log(`cerebro's code could not make the lists: ${err.stack ?? err.message}`)
 			}
 		}
-		const now = drawRounds()
+		const mine = withRefusals(built.lists.mine)
+		const allMine = withRefusals(built.all.mine)
+		const now = drawRounds(allMine ?? mine)
 		const snapshot = {
 			v: 1, cerebro: { commit: code?.commit ?? null, fingerprint: code?.fingerprint ?? null },
 			read_at: built.readAt,
 			errors: { cerebro: codeError, mine: raw?.errors.mine ?? null, bot: raw?.errors.bot ?? null, jira: raw?.errors.jira ?? null, rounds: rounds.error },
-			lists: { ...built.lists, mine: withRefusals(built.lists.mine) }, all: { ...built.all, mine: withRefusals(built.all.mine) },
+			lists: { ...built.lists, mine }, all: { ...built.all, mine: allMine },
 			hidden: built.hidden, waiting: built.waiting, announce, announce_id: announceId, rounds: now.drawn, events: now.events, held_sessions: now.held,
 			auto: drawPage(),
 		}

@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { AUTO_EXPORTS, EXPORTS, cerebroRoot, fingerprint, loadRules, runTool } from './cerebro.js'
+import { AUTO_EXPORTS, EXPORTS, ROUND_EXPORTS, cerebroRoot, fingerprint, loadRules, runTool } from './cerebro.js'
 
 const temp = () => mkdtemp(join(tmpdir(), 'pr-bridge-'))
 
@@ -171,4 +171,9 @@ test('a function only the usage page needs is no reason for the lists not to loa
 test('the real clone loads every export of the usage page', { skip: clone === null && 'no cerebro clone here' }, async () => {
 	const { rules } = await loadRules(clone, await temp(), { name: 'auto', exports: AUTO_EXPORTS })
 	for (const name of Object.values(AUTO_EXPORTS).flat()) assert.notEqual(rules[name], undefined, name)
+})
+
+test('the real clone loads every export of the round', { skip: clone === null && 'no clone here' }, async () => {
+	const { rules } = await loadRules(clone, await temp(), { name: 'round', exports: ROUND_EXPORTS })
+	for (const name of Object.values(ROUND_EXPORTS).flat()) assert.notEqual(rules[name], undefined, name)
 })

@@ -39,6 +39,18 @@ export const AUTO_EXPORTS = {
 	tickets: ['jiraFailures', 'ownTickets'],
 }
 
+/**
+ * The same for what the triage page says of a round's state and offers on it, in a bundle of its own: a change that breaks
+ * it leaves the rounds with their rows, replies and presses.
+ */
+export const ROUND_EXPORTS = {
+	'way-out': ['wayOut', 'ownerIs'],
+	'triage-view': ['stateLines', 'nextShown', 'phaseWords', 'threadFor', 'postedOf'],
+	dispatch: ['envName'],
+	links: ['ticketUrl', 'roundCommentUrl'],
+	resolvable: ['prName'],
+}
+
 /** cerebro's clone: the override, else where Claude Code's marketplace list says it is. `read` returns a file's text. */
 export function cerebroRoot(env, read) {
 	if (env.SWITCHBOARD_CEREBRO_ROOT) return env.SWITCHBOARD_CEREBRO_ROOT

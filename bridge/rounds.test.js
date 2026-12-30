@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { NOW, relay, request, round, whole, workPr } from './fixtures.js'
-import { rules, skip } from './real-rules.js'
+import { NOW, answer, relay, request, round, whole, workPr } from './fixtures.js'
+import { roundRules, rules, skip } from './real-rules.js'
+import { buildLists } from './lists.js'
 import { createRoundReader, drawRound, heldSessions, wantedRounds } from './rounds.js'
 
 const opts = { skip }
 const at = hoursAgo => new Date(NOW - hoursAgo * 3_600_000).toISOString()
 const listing = requests => ({ ...relay(), requests })
 const draw = (answer, over = {}, listed = round(answer.key, answer.phase, { at_work: answer.view.at_work, updated_at: answer.updated_at })) =>
-	drawRound(rules, { round: answer }, { listed, relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {}, ...over })
+	drawRound(rules, { round: answer }, { listed, relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {}, roundRules, roundError: null, line: null, listedPrs: [], ...over })
 const view = (answer, over) => ({ ...answer.view, ...over })
 
 test('rounds not over, recent sent ones and today\'s resolved ones are wanted', opts, () => {
@@ -73,6 +74,7 @@ test('a ready triage carries the store\'s label, pins and reason', opts, () => {
 	held.view = view(held, { can_press: { ...held.view.can_press, approve: { ok: false, why: 'question Q1 is open' } } })
 	assert.deepEqual(draw(held).press, {
 		which: 'approve', label: 'APPROVED: 1 fix, pushes 1 branch', ok: false, why: 'question Q1 is open', pins: { T1: 2, '@plan': 3 }, covers_send: false,
+		under: [{ text: '1 fix, pushes 1 branch', warn: false }, { text: 'answer 1 question first', warn: true }],
 	})
 	assert.equal(draw(whole('DM-7'), { respondOn: true }).press.covers_send, true)
 	assert.equal(draw(whole('DM-7', 'fixing')).press, null)
@@ -147,14 +149,13 @@ const working = ({ view: seen = {}, ...over } = {}) => {
 	return { ...r, view: view(r, { at_work: true, ...seen }) }
 }
 
-test('a stalled round is stuck, but not while a question is open or it is handed off', opts, () => {
-	assert.equal(draw(working()).stuck, 'stalled')
-	assert.equal(draw(working({ updated_at: '2026-12-22T17:59:30Z' })).stuck, null)
-	assert.equal(draw(working({ view: { open_questions: ['Q1'] } })).stuck, null)
+test('a stalled round offers a Retry, but not while a question is open or it is handed off', opts, () => {
+	assert.equal(draw(working()).way.retry, true)
+	assert.equal(draw(working({ updated_at: '2026-12-22T17:59:30Z' })).way.retry, false)
+	assert.equal(draw(working({ view: { open_questions: ['Q1'] } })).way.retry, false)
 	const off = draw(working({ handoff: { from: {}, round: 1, phase: 'fixing', at: old, token_sha256: 'secret' } }))
-	assert.deepEqual([off.stuck, off.handoff], [null, 'round'])
-	const failed = draw(whole('DM-7', 'failed', { failure: { step: 'push', why: 'rejected', phase: 'fixing', at: old } }))
-	assert.deepEqual([failed.stuck, failed.failure], ['failed', { step: 'push', why: 'rejected' }])
+	assert.deepEqual(off.way, { retry: false, drop: true, end_handoff: false })
+	assert.match(off.lines[0].text, /^DM-7 is being handed off to a new session/)
 })
 
 test('a requested round is judged by the session the bridge woke', opts, () => {
@@ -164,22 +165,23 @@ test('a requested round is judged by the session the bridge woke', opts, () => {
 	const busy = relay()
 	busy.live.WSL[0].status = 'busy'
 	const woken = { 'DM-7': { sessionId: 'owner-1', env: 'WSL' } }
-	assert.equal(draw(r, { relay: busy }, listed).stuck, 'stalled')
+	assert.equal(draw(r, { relay: busy }, listed).way.retry, true)
 	const drawn = draw(r, { relay: busy, woken }, listed)
-	assert.deepEqual([drawn.stuck, drawn.session], [null, { env: 'WSL', name: 'x', running: true }])
+	assert.deepEqual([drawn.way.retry, drawn.session], [false, { id: 'owner-1', env: 'WSL', name: 'x', running: true }])
 })
 
 test('a press on its way, one refused and one that needs a yes say so', opts, () => {
 	const r = working({ phase: 'approved', updated_at: '2026-12-22T17:59:30Z' })
 	const shown = over => draw(r, { relay: listing([request('DM-7', over)]) })
-	assert.deepEqual(shown({}).relay, { id: 'req-1', line: 'Sent to WSL: a cerebro session there will pick it up.', yes: null, warn: false })
+	const { line: sentTo, ...onItsWay } = shown({}).relay
+	assert.match(sentTo, /^Sent to WSL: .+ will pick it up\.$/)
+	assert.deepEqual(onItsWay, { id: 'req-1', yes: null, no: false, warn: false })
 	const result = (outcome, more = {}) => ({ outcome, text: `It was ${outcome}.`, at: 'x', by: 's', ...more })
 	assert.equal(shown({ result: result('delivered') }).relay, null)
 	const refused = shown({ result: result('refused') })
-	assert.deepEqual([refused.relay.line, refused.relay.warn, refused.stuck], ['It was refused.', true, 'stalled'])
+	assert.deepEqual([refused.relay.line, refused.relay.warn, refused.way.retry], ['It was refused.', true, true])
 	const asks = shown({ result: result('needs-yes', { asks: ['resume'] }) })
-	assert.equal(typeof asks.relay.yes, 'string')
-	assert.equal(asks.stuck, null)
+	assert.deepEqual([typeof asks.relay.yes, asks.relay.no, asks.way.retry], ['string', true, false])
 	assert.equal(draw(r, { relay: listing([request('DM-7', { round: 0, result: result('refused') })]) }).relay, null)
 })
 
@@ -187,36 +189,47 @@ test('a press on its way, one refused and one that needs a yes say so', opts, ()
 const takesWay = !skip && rules.relayShown.length >= 4
 test('a refused press points at Retry only while the round offers one', { skip: skip || (!takesWay && 'this cerebro\'s relayShown takes no round') }, () => {
 	const refusal = { outcome: 'refused', text: 'Nobody could take it. Press Retry to reach it.', at: 'x', by: 's' }
-	const shown = seen => draw(working({ phase: 'approved', updated_at: '2026-12-22T17:59:30Z', view: seen }), { relay: listing([request('DM-7', { result: refusal })]) })
-	const stuck = shown({})
-	assert.deepEqual([stuck.stuck, stuck.relay.line], ['stalled', 'Nobody could take it. Press Retry to reach it.'])
-	const asked = shown({ open_questions: ['Q1'] })
-	assert.deepEqual([asked.stuck, asked.relay.line], [null, 'Nobody could take it.'])
+	const shown = (status, over = {}) => {
+		const at = listing([request('DM-7', { result: refusal })])
+		at.live.WSL[0].status = status
+		return draw(working({ phase: 'approved', updated_at: '2026-12-22T17:59:30Z' }), { relay: at, ...over })
+	}
+	const idle = shown('idle')
+	assert.deepEqual([idle.way.retry, idle.relay.line, idle.lines[0]], [true, 'Nobody could take it. Press Retry to reach it.', { text: idle.relay.line, warn: true, dim: false, cut: false }])
+	const busy = shown('busy')
+	assert.deepEqual([busy.way.retry, busy.relay.line], [false, 'Nobody could take it.'])
+	const unknown = shown('idle', { roundRules: null, roundError: 'x' })
+	assert.deepEqual([unknown.way, unknown.relay.line], [null, 'Nobody could take it.'], 'with no ways out known none is pointed at')
 })
 
 test('the session says whether it runs, and unknown when nobody there can tell', opts, () => {
-	assert.deepEqual([draw(whole('DM-7')).session, draw(whole('DM-7')).receiver], [{ env: 'WSL', name: 'x', running: true }, true])
+	assert.deepEqual([draw(whole('DM-7')).session, draw(whole('DM-7')).receiver], [{ id: 'owner-1', env: 'WSL', name: 'x', running: true }, true])
 	const closed = relay()
 	closed.live.WSL = []
-	assert.deepEqual(draw(whole('DM-7'), { relay: closed }).session, { env: 'WSL', name: 'x', running: false })
+	assert.deepEqual(draw(whole('DM-7'), { relay: closed }).session, { id: 'owner-1', env: 'WSL', name: 'x', running: false })
 	const quiet = draw(whole('DM-7'), { seen: { WSL: { at: relay().beats.WSL, seenAt: NOW - 600_000 } } })
 	assert.deepEqual([quiet.session.running, quiet.receiver], [null, false])
 })
 
+const state = ({ v, phase_words, title, lines, way, next }) => ({ v, phase_words, title, lines, way, next })
 test('a round that cannot be drawn says why and offers nothing', opts, () => {
 	const bad = whole('DM-7')
 	bad.rows[0].ask = 7
 	const drawn = draw(bad)
 	assert.match(drawn.problem, /T1's ask is 7/)
 	assert.deepEqual([drawn.rows, drawn.press], [[], null])
+	assert.deepEqual(state(drawn), { v: 2, phase_words: 'triage ready', title: [], lines: [], way: null, next: null })
 	const unread = drawRound(rules, { error: 'locked' }, { listed: round('DM-7', 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {} })
 	assert.deepEqual([unread.key, unread.round, unread.phase, unread.problem, unread.press], ['DM-7', 1, 'fixing', 'locked', null])
+	assert.deepEqual(state(unread), { v: 2, phase_words: 'fixing', title: [], lines: [], way: null, next: null })
+	assert.deepEqual(Object.keys(unread).sort(), Object.keys(draw(whole('DM-7'))).sort(), 'both shapes hold the same fields')
 })
 
 test('nothing private is posted', opts, () => {
 	const r = whole('DM-7', 'fixing', { presses: { approve: { by: 'person', at: 'x', pins: { T1: 2 }, label: 'APPROVED', plan: { secret: 'frozen-plan' } } } })
 	const text = JSON.stringify(draw(r))
-	for (const word of ['example.com', '/home/jo', 'frozen-plan', 'owner-1']) assert.equal(text.includes(word), false, word)
+	for (const word of ['example.com', '/home/jo', 'frozen-plan']) assert.equal(text.includes(word), false, word)
+	assert.equal(draw(r).session.id, 'owner-1', 'which session a press goes to is said')
 	assert.equal(draw(r).presses, 'approved in the pane')
 })
 
@@ -227,10 +240,10 @@ test('a 20 KB comment with code, emoji and < is unchanged', opts, () => {
 	assert.equal(JSON.parse(JSON.stringify(draw(r))).rows[0].comment, comment)
 })
 
-test('a round whose session was not told of a press is stuck, whatever its phase', opts, () => {
+test('a round whose session was not told of a press offers a Retry, whatever its phase', opts, () => {
 	const untold = { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } }
-	assert.equal(draw(whole('DM-7'), { untold }).stuck, 'stalled')
-	assert.equal(draw(whole('DM-7', 'triage-ready', { round: 2 }), { untold }).stuck, null)
+	assert.equal(draw(whole('DM-7'), { untold }).way.retry, true)
+	assert.equal(draw(whole('DM-7', 'triage-ready', { round: 2 }), { untold }).way.retry, false)
 })
 
 test('the sessions whose next move is a press of the person\'s are named, and no others', opts, () => {
@@ -255,4 +268,138 @@ test('a round carries the session\'s summary of it, and none reads as none', opt
 	assert.equal(draw(whole('DM-7', 'triage-ready', { summary: 'Four points.\n\nT1 is a "real" bug <b>.' })).summary, 'Four points.\n\nT1 is a "real" bug <b>.')
 	assert.equal(draw(whole('DM-7')).summary, null)
 	assert.equal(draw(whole('DM-7', 'triage-ready', { summary: '  ' })).summary, null)
+})
+
+const NO_WAY = { retry: false, drop: false, end_handoff: false }
+
+test('a triage that is ready can be dropped, and says whose move it is', opts, () => {
+	const drawn = draw(whole('DM-7'))
+	assert.deepEqual(drawn.way, { ...NO_WAY, drop: true })
+	assert.match(drawn.lines[0].text, /^Your move:/)
+	assert.deepEqual([drawn.v, drawn.phase_words, drawn.title, drawn.lines[0].warn, drawn.lines[0].dim], [2, 'triage ready', ['triage ready', '1 row'], false, false])
+	for (const gone of ['stuck', 'failure', 'handoff', 'auto_send_reasons']) assert.equal(gone in drawn, false, gone)
+})
+
+test('a failed round says at what and why, to be cut when long, and offers Retry and Drop', opts, () => {
+	const drawn = draw(whole('DM-7', 'failed', { failure: { step: 'push', why: 'rejected', phase: 'fixing', at: old } }))
+	assert.deepEqual(drawn.way, { ...NO_WAY, retry: true, drop: true })
+	assert.deepEqual(drawn.lines, [{ text: 'Failed at push: rejected', warn: true, dim: false, cut: true }])
+})
+
+test('a round at work offers nothing, and says so dim', opts, () => {
+	const busy = relay()
+	busy.live.WSL[0].status = 'busy'
+	const drawn = draw(working(), { relay: busy })
+	assert.deepEqual([drawn.way, drawn.lines.map(l => [l.dim, l.warn, l.cut])], [NO_WAY, [[true, false, false]]])
+	const covers = draw({ ...working(), presses: { approve: { by: 'person', at: 'x', covers_send: true } } }, { relay: busy, respondOn: true })
+	assert.match(covers.lines[0].text, /posts the replies when they are done/)
+})
+
+test('a handoff between rounds can be ended', opts, () => {
+	const drawn = draw(whole('DM-7', 'sent'), {}, round('DM-7', 'sent', { handing_off: true }))
+	assert.deepEqual(drawn.way, { ...NO_WAY, end_handoff: true })
+})
+
+test('a press its session was not told of can be retried, and says so', opts, () => {
+	const untold = { 'DM-7': { key: 'DM-7', round: 1, what: 'triage approved', env: 'WSL' } }
+	const drawn = draw(whole('DM-7', 'approved'), { untold })
+	assert.equal(drawn.way.retry, true)
+	assert.ok(drawn.lines.some(l => l.warn && /was not reached/.test(l.text)), JSON.stringify(drawn.lines))
+})
+
+test('a session at a prompt is named with where it runs', opts, () => {
+	const held = relay()
+	Object.assign(held.live.WSL[0], { status: 'waiting', waitingFor: 'permission prompt' })
+	const drawn = draw(working(), { relay: held })
+	assert.deepEqual([drawn.way, drawn.lines[0].warn], [{ ...NO_WAY, drop: true }, true])
+	assert.match(drawn.lines[0].text, /the session in WSL is waiting on permission prompt nobody has answered/)
+})
+
+test('a stalled round names its session\'s folder, never the path', opts, () => {
+	const [line] = draw(working()).lines
+	assert.match(line.text, /open in its own window in WSL \(x, in x\)\. Retry wakes it\.$/)
+})
+
+test('a sent round says how its merge check stands', opts, () => {
+	const sent = whole('DM-7', 'sent', { report: { text: 'Done.', resolve: { offered: true, label: 'x', prs: [], why_not: [] } }, report_rev: 2 })
+	const said = merges => draw(sent, { merges }).lines.map(l => l.text)
+	assert.ok(said({}).some(t => /^Checking whether/.test(t)))
+	assert.ok(said({ 'DM-7#1#2': { ok: false, why: 'no approval' } }).includes('Resolve waits: no approval'))
+	assert.deepEqual(said({ 'DM-7#1#2': { ok: true } }), ['The round has responded.'])
+})
+
+test('a triage that triaged nothing has no Approve, and says what to do', opts, () => {
+	const stopped = whole('DM-7', 'triage-ready', { rows: [], prs: [{ ...whole('DM-7').prs[0], stop: 'no checkout' }] })
+	const drawn = draw(stopped)
+	assert.deepEqual([drawn.press, drawn.way], [null, { ...NO_WAY, drop: true }])
+	assert.match(drawn.lines[0].text, /^Nothing was triaged/)
+	assert.equal(draw(stopped, { roundRules: null }).press.which, 'approve', 'not known without the page\'s code')
+})
+
+const plain = drawn => ({ ...drawn, lines: null, way: null, next: null, phase_words: null, title: null })
+const unread = why => [{ text: `The round's state could not be read: ${why}`, warn: true, dim: false, cut: false }]
+const line = (over = {}) => ({ row: { glyph: 'triage', move: null, press: 'triage', title: 'open' }, prs: [workPr(7, { comment_owed_last: NOW - 60_000 })], atWork: new Map(), triage: { key: 'DM-7', prs: [rules.myWorkKey(workPr(7))] }, ...over })
+
+test('without the page\'s code a round still draws, and says why its state is missing', opts, () => {
+	const r = whole('DM-7')
+	const drawn = draw(r, { roundRules: null, roundError: 'x', line: line() })
+	assert.deepEqual([drawn.way, drawn.next, drawn.lines, drawn.problem], [null, null, unread('x'), null])
+	assert.deepEqual([drawn.phase_words, drawn.title], ['triage ready', ['triage ready', '1 row']])
+	assert.deepEqual(plain(drawn), plain(draw(r)))
+	assert.equal(draw(r, { roundRules: undefined, roundError: undefined }).lines.length, 1)
+})
+
+test('a call that throws costs the round its state, never the round', opts, () => {
+	const r = whole('DM-7')
+	for (const name of ['stateLines', 'wayOut', 'ownerIs', 'envName', 'phaseWords', 'nextShown']) {
+		const broken = { ...roundRules, [name]: () => { throw new Error('no such field') } }
+		const drawn = draw(r, { roundRules: broken, line: line() })
+		assert.deepEqual([drawn.problem, plain(drawn)], [null, plain(draw(r))], name)
+		if (name !== 'phaseWords') assert.deepEqual([drawn.way, drawn.next, drawn.lines], [null, null, unread('no such field')], name)
+	}
+	const bad = whole('DM-7')
+	bad.rows[0].ask = 7
+	assert.equal(draw(bad, { roundRules: { ...roundRules, phaseWords: () => { throw new Error('x') } } }).phase_words, 'triage ready')
+})
+
+test('a round older than a field the state goes by still draws', opts, () => {
+	const { top_comment: _t, earlier: _e, auto_send_reasons: _a, ...seen } = whole('DM-7').view
+	const { path: _p, ...bare } = whole('DM-7').rows[0]
+	for (const [phase, which] of [['triage-ready', 'approve'], ['replies-ready', 'send']]) {
+		const { presses: _s, ...r } = whole('DM-7', phase, { rows: [bare] })
+		const drawn = draw({ ...r, view: seen })
+		assert.deepEqual([drawn.problem, drawn.press.which, drawn.lines.length, drawn.lines[0].warn], [null, which, 1, false])
+	}
+})
+
+test('two draws of the same input are the same', opts, () => {
+	const sent = whole('DM-7', 'sent')
+	for (const r of [whole('DM-7'), working(), sent]) assert.deepEqual(draw(r, { line: line() }), draw(r, { line: line() }))
+})
+
+test('a round whose line offers a triage offers it too, and says on what', opts, () => {
+	const drawn = draw(whole('DM-7', 'sent'), { line: line() })
+	assert.deepEqual(drawn.next, { busy: null, triage: line().triage })
+	assert.match(drawn.lines.at(-1).text, /^New feedback to triage on \S+ #7 \(.+\)\. Triage starts the next round\.$/)
+	const busy = draw(whole('DM-7', 'sent'), { line: line({ atWork: new Map([[rules.myWorkKey(workPr(7)), { who: 'Ann Lee', doing: 'reviewing' }]]) }) })
+	assert.equal(busy.next.busy, 'Ann Lee is reviewing')
+	assert.match(busy.lines.at(-1).text, /Triage waits while Ann Lee is reviewing\.$/)
+})
+
+test('a next triage that is starting says so, and none is offered while the lists are unread or offer none', opts, () => {
+	const sent = whole('DM-7', 'sent')
+	const starting = draw(sent, { line: line({ row: { glyph: 'starting', move: 'starting', press: null, title: null, activity: true } }) })
+	assert.deepEqual([starting.next, starting.lines.at(-1).text, starting.title[0]], ['starting', 'The next triage is starting.', 'starting'])
+	assert.deepEqual([draw(sent).next, draw(sent).title], [null, ['responded', '1 row']])
+	assert.equal(draw(sent, { line: line({ row: undefined }) }).next, null)
+	assert.equal(draw(sent, { line: line({ triage: null }) }).next.triage, null)
+})
+
+test('the lists\' own line of a sent round is what its next triage is drawn from', opts, () => {
+	const listed = round('DM-7', 'sent')
+	const pr = workPr(7, { comment_owed_last: NOW - 60_000, waiting_since: NOW - 60_000 })
+	const raw = { sessions: [], botSessions: [], live: answer({ my_work: [pr] }), bot: answer(), jira: {}, merges: {}, errors: {} }
+	const { roundLines, lists } = buildLists(rules, raw, { rounds: [listed], relay: relay(), error: null }, {}, NOW)
+	const drawn = draw(whole('DM-7', 'sent'), { line: { ...roundLines.get('DM-7'), triage: lists.mine[0].triage } }, listed)
+	assert.deepEqual([drawn.next.busy, drawn.next.triage.key], [null, 'DM-7'])
 })

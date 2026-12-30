@@ -14,7 +14,7 @@ import { readLocal, readShared } from './auto.js'
 import { createAutoFiles } from './auto-files.js'
 import { changeAuto } from './auto-write.js'
 import { createBridge } from './bridge.js'
-import { AUTO_EXPORTS, cerebroRoot, loadRules, runTool } from './cerebro.js'
+import { AUTO_EXPORTS, ROUND_EXPORTS, cerebroRoot, loadRules, runTool } from './cerebro.js'
 import { follow } from './follow.js'
 import { carryOut } from './presses.js'
 import { readAll, readMerges, readRounds } from './reads.js'
@@ -49,10 +49,13 @@ const run = (tool, args, options) => runTool(root(), tool, args, options)
 async function load() {
 	const at = root()
 	const { rules, fingerprint } = await loadRules(at, home)
-	// Alone, so that what only the usage page needs cannot take the lists down.
+	// Each alone, so that what only the usage page or a round's state needs cannot take the lists down.
 	const page = await loadRules(at, home, { name: 'auto', exports: AUTO_EXPORTS }).catch(err => ({ rules: null, error: err.message }))
+	const round = await loadRules(at, home, { name: 'round', exports: ROUND_EXPORTS }).catch(err => ({ rules: null, error: err.message }))
 	const { stdout } = await promisify(execFile)('git', ['-C', at, 'rev-parse', '--short', 'HEAD'], { windowsHide: true })
-	return { rules, fingerprint, commit: stdout.trim(), auto: page.rules, autoError: page.error ?? null }
+	return {
+		rules, fingerprint, commit: stdout.trim(), auto: page.rules, autoError: page.error ?? null, round: round.rules, roundError: round.error ?? null,
+	}
 }
 
 const autoFiles = createAutoFiles(async () => {

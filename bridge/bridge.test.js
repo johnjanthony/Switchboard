@@ -6,7 +6,7 @@ import { test } from 'node:test'
 
 import { READ_EVERY_MS, createBridge } from './bridge.js'
 import { BOT, NOW, answer, queuePr, relay, request, round, whole, workPr } from './fixtures.js'
-import { autoRules, rules, skip } from './real-rules.js'
+import { autoRules, roundRules, rules, skip } from './real-rules.js'
 import { loadState, saveState } from './state.js'
 
 const opts = { skip }
@@ -19,7 +19,7 @@ const raw = (over = {}) => ({
 function world(over = {}) {
 	const w = {
 		now: NOW, raw: raw(), rounds: { rounds: [], relay: relay(), error: null }, times: 'a', instance: 's1', commands: [], up: true,
-		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1', auto: autoRules, autoError: null }, gate: null, taken: true, tries: 0, sent: [],
+		stored: null, saveFails: false, posted: [], reads: 0, logged: [], loaded: { rules, commit: 'abc1234', fingerprint: 'f1', auto: autoRules, autoError: null, round: roundRules, roundError: null }, responds: 0, gate: null, taken: true, tries: 0, sent: [],
 		locals: 0, shareds: 0, settingsTime: 1, local: { settings: { ...autoRules?.DEFAULT_AUTO, triage: true }, readings: [], queue: null, error: null, at: 't1' },
 		shared: { sharing: { on: true, projects: ['DM'] }, people: [], error: null, at: 't1' },
 		whole: {}, carried: [], results: [], resultsTaken: true, checks: [], respond: false, carry: async () => ({ state: 'done', text: 'Recorded.' }), follow: async i => ({ made: i.made, approved: i.approved, refused: {} }), ...over,
@@ -34,7 +34,7 @@ function world(over = {}) {
 		settingsTime: async () => w.settingsTime,
 		readWhole: async wanted => (await w.wholeGate, Object.fromEntries(wanted.map(r => [r.key, structuredClone(w.whole[r.key] ?? { round: whole(r.key, r.phase) })]))),
 		readMerges: async (_rules, rounds) => { w.checks.push(rounds.map(r => r.key)); return Object.fromEntries(rounds.map(r => [`${r.key}#${r.round}#${r.resolve.report_rev}`, { ok: true }])) },
-		respondOn: async () => w.respond,
+		respondOn: async () => { w.responds++; return w.respond },
 		carryOut: async (command, context) => { w.carried.push([command.id, context]); return w.carry(command) },
 		follow: async (input, context) => w.follow(input, context),
 		postResult: async (id, result) => { await w.resultGate; w.onResult?.(id); if (w.resultsTaken) w.results.push([id, result]); return w.resultsTaken },
@@ -518,10 +518,10 @@ test('a request the bridge left is followed, across a restart, and its session i
 	w.follow = async i => { followed.push(structuredClone(i)); return { made: i.made, approved: i.approved, refused: {} } }
 	await w.step()
 	assert.deepEqual([followed.at(-1).made, followed.at(-1).approved], [[made], { 'DM-7#1': { left: null } }])
-	assert.equal(w.last().rounds['DM-7'].stuck, null)
+	assert.equal(w.last().rounds['DM-7'].way.retry, false)
 	w.bridge = w.make()
 	await w.step()
-	assert.deepEqual([followed.at(-1).made, w.last().rounds['DM-7'].stuck], [[made], null])
+	assert.deepEqual([followed.at(-1).made, w.last().rounds['DM-7'].way.retry], [[made], false])
 })
 
 test('why a triage was refused stays on its line until another is started', opts, async () => {
@@ -547,11 +547,11 @@ test('a round at work is looked at every half minute, so a stall shows though no
 	w.whole = { 'DM-7': { round: { ...r, view: { ...r.view, at_work: true } } } }
 	await w.step()
 	const before = w.posted.length
-	assert.equal(w.last().rounds['DM-7'].stuck, null)
+	assert.equal(w.last().rounds['DM-7'].way.retry, false)
 	for (let i = 0; i < 30; i++) await w.step()
 	assert.equal(w.posted.length, before, 'nothing is posted while nothing changed')
 	for (let i = 0; i < 50; i++) await w.step()
-	assert.equal(w.last().rounds['DM-7'].stuck, 'stalled')
+	assert.equal(w.last().rounds['DM-7'].way.retry, true)
 	assert.equal(w.reads, 1)
 })
 
@@ -609,14 +609,14 @@ test('a session that was not told is remembered, across a restart, until a press
 	w.carry = async () => ({ state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, what: 'question answered', env: 'WSL' } })
 	w.commands = [command('c1', 'answer')]
 	await w.step()
-	assert.equal(w.last().rounds['DM-7'].stuck, 'stalled')
+	assert.equal(w.last().rounds['DM-7'].way.retry, true)
 	w.bridge = w.make()
 	await w.step()
 	w.carry = async () => ({ state: 'done', text: 'x', made: { key: 'DM-7', id: 'r', env: 'WSL', what: 'question answered', round: 1, target: null } })
 	w.commands = [command('c2', 'retry')]
 	await w.step()
 	assert.deepEqual(w.carried.at(-1)[1].untold, { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } })
-	assert.equal(w.last().rounds['DM-7'].stuck, null)
+	assert.equal(w.last().rounds['DM-7'].way.retry, false)
 })
 
 test('a result is handed over once, though a look comes by while it is being sent', opts, async () => {
@@ -916,4 +916,95 @@ test('the lists know when their read began, a failed one keeping the last one\'s
 	w.rounds = { ...ending('sent'), rounds: [round('DM-7', 'sent', { updated_at: new Date(w.now + 1000).toISOString() })] }
 	await w.step(READ_EVERY_MS)
 	assert.equal(w.last().lists.mine.length, 1)
+})
+
+const over = (phase, at = {}) => ({ rounds: [round('DM-7', phase, at)], relay: relay(), error: null })
+
+test('a sent round offers the triage its line offers, with why the last one was refused, and the line is not kept', opts, async () => {
+	const w = world({ rounds: over('sent'), raw: raw({ live: answer({ my_work: [workPr(7, { comment_owed_last: NOW, waiting_since: NOW })] }) }) })
+	w.follow = async i => ({ ...i, refused: { 'DM-7': { text: 'No checkout there.', round: 1 } } })
+	await w.step()
+	const [item] = w.last().lists.mine
+	assert.equal(item.triage.last, 'No checkout there.')
+	assert.deepEqual(w.last().rounds['DM-7'].next, { busy: null, triage: item.triage })
+	assert.match(w.last().rounds['DM-7'].lines.at(-1).text, /^New feedback to triage on /)
+	assert.equal(JSON.stringify([w.last(), w.stored]).includes('roundLines'), false)
+})
+
+test('a round\'s line is taken from the whole list when it hides some of its pull requests', opts, async () => {
+	const my_work = [workPr(7, { waiting_on: 'reviewers', waiting_actor: 'Jo Doe' }), workPr(8, { tickets: ['DM-7'], draft: true, comment_owed_last: NOW, waiting_since: NOW })]
+	const w = world({ rounds: over('sent'), raw: raw({ live: answer({ my_work }) }) })
+	await w.step()
+	assert.deepEqual([w.last().lists.mine[0].triage, w.last().all.mine[0].triage.key], [null, 'DM-7'])
+	assert.deepEqual(w.last().rounds['DM-7'].next.triage, w.last().all.mine[0].triage)
+})
+
+test('a restarted bridge that cannot read the lists draws its rounds, with no next triage', opts, async () => {
+	const w = world({ rounds: over('sent'), raw: raw({ live: answer({ my_work: [workPr(7, { comment_owed_last: NOW, waiting_since: NOW })] }) }) })
+	await w.step()
+	assert.notEqual(w.last().rounds['DM-7'].next, null)
+	w.raw = raw({ live: null, sessions: null, errors: { mine: 'VPN down', bot: null, jira: null } })
+	w.bridge = w.make()
+	await w.step(READ_EVERY_MS)
+	const drawn = w.last().rounds['DM-7']
+	assert.deepEqual([w.last().lists.mine[0].triage.key, drawn.next, drawn.title, drawn.problem], ['DM-7', null, ['responded', '1 row'], null])
+	assert.deepEqual(w.logged.filter(l => /could not be drawn|failed/.test(l)), [])
+})
+
+test('a round is titled by the move its line in the list leads with', opts, async () => {
+	const resolve = { offered: true, prs: [], report_rev: 2 }
+	const live = answer({ my_work: [workPr(7, { waiting_on: 'reviewers', waiting_actor: 'Jo Doe' })] })
+	const w = world({ rounds: over('sent', { resolve }), raw: raw({ live, merges: { 'DM-7#1#2': { ok: true } } }) })
+	await w.step()
+	assert.match(w.last().lists.mine[0].status, /^can merge/)
+	assert.deepEqual([w.last().rounds['DM-7'].title, w.last().rounds['DM-7'].phase_words], [['can merge', '1 row'], 'responded'])
+})
+
+test('code for a round\'s state that did not load is said on the round, and nowhere else', opts, async () => {
+	const w = world({ rounds: ready() })
+	w.loaded = { ...w.loaded, round: null, roundError: 'it no longer has wayOut' }
+	await w.step()
+	const drawn = w.last().rounds['DM-7']
+	assert.deepEqual([drawn.lines.map(l => l.text), drawn.press.which], [["The round's state could not be read: it no longer has wayOut"], 'approve'])
+	assert.deepEqual([Object.values(w.last().errors).filter(e => e !== null), w.last().lists.mine.length], [[], 1])
+})
+
+test('whether Respond is on is read while a round says it, and only then', opts, async () => {
+	for (const phase of ['triage-ready', 'approved', 'fixing', 'replies-ready', 'triaging', 'sent']) {
+		const says = !['triaging', 'sent'].includes(phase)
+		const w = world({ rounds: over(phase) })
+		await w.step()
+		const before = w.responds
+		w.times = 'b'
+		await w.step()
+		assert.equal(w.responds > before, says, `${phase}: a look`)
+		const looked = w.responds
+		w.settingsTime++
+		await w.step()
+		assert.equal(w.responds > looked, says, `${phase}: the settings changed`)
+	}
+})
+
+test('a round at work says what comes after its fixes by the switch as it is now', opts, async () => {
+	const presses = { approve: { by: 'person', at: 'x', covers_send: true } }
+	const busy = relay()
+	busy.live.WSL[0].status = 'busy'
+	const w = world({ rounds: { ...over('fixing'), relay: busy }, whole: { 'DM-7': { round: whole('DM-7', 'fixing', { presses }) } } })
+	await w.step()
+	assert.match(w.last().rounds['DM-7'].lines[0].text, /nothing is posted until you press Respond/)
+	w.respond = true
+	w.settingsTime++
+	await w.step()
+	assert.match(w.last().rounds['DM-7'].lines[0].text, /posts the replies when they are done/)
+})
+
+test('a round shown before the lists were ever read is whole, with no next triage', opts, async () => {
+	let open
+	const w = world({ gate: new Promise(r => { open = r }), rounds: over('sent'), commands: [command('c1')] })
+	await w.bridge.tick()
+	await new Promise(r => setTimeout(r, 30))
+	const drawn = w.last().rounds['DM-7']
+	assert.deepEqual([w.last().lists.mine, drawn.problem, drawn.next, drawn.title], [null, null, null, ['responded', '1 row']])
+	open()
+	await w.bridge.settled()
 })

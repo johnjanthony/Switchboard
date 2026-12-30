@@ -1,6 +1,8 @@
 // The respond rounds the phone shows: which ones, read whole from cerebro's store, and each as the phone draws it. What a
 // press grants, whether it can be made, and what is said of a round's state are cerebro's answers, passed on.
 
+import { phaseWords, pressUnder, titleParts } from './round-words.js'
+
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
 // The environment the bridge runs in, as cerebro names it.
 const HERE = 'WIN'
@@ -74,14 +76,14 @@ export function createRoundReader(run, now = Date.now) {
 
 /**
  * The session `target` names, as the phone shows it, and whether a cerebro session is open there to pass a press on.
- * `running` is null when none is: nobody there can tell.
+ * `running` is null when none is: nobody there can tell. `live`: the session as listed running, null when it is not.
  */
 export function sessionShown(rules, target, relay, seen, nowMs) {
-	if (target === null) return { session: null, receiver: true }
+	if (target === null) return { session: null, live: null, receiver: true }
 	const receiver = relay !== null && rules.beatFresh(relay.beats, target.env, nowMs, seen)
-	const live = rules.liveThere(relay, null, nowMs, seen)[target.env] ?? null
-	const found = live?.find(s => s.sessionId === target.sessionId)
-	return { session: { env: target.env, name: found?.name ?? folderName(target.cwd ?? ''), running: receiver && live !== null ? found !== undefined : null }, receiver }
+	const there = rules.liveThere(relay, null, nowMs, seen)[target.env] ?? null
+	const live = there?.find(s => s.sessionId === target.sessionId) ?? null
+	return { session: { env: target.env, name: live?.name ?? folderName(target.cwd ?? ''), running: receiver && there !== null ? live !== null : null }, live, receiver }
 }
 
 function drawRow(rules, r, row) {
@@ -124,51 +126,86 @@ function drawPress(rules, r, merges, respondOn) {
 	if (which === undefined) return null
 	if (which === 'resolve' && (r.view.labels.resolve == null || merges[rules.resolveKey(r.key, r.round, r.report_rev)]?.ok !== true)) return null
 	const { ok, why } = r.view.can_press[which]
-	return { which, label: r.view.labels[which] ?? null, ok, why: why ?? null, pins: r.view.pins[which], covers_send: which === 'approve' && respondOn }
+	return { which, label: r.view.labels[which] ?? null, ok, why: why ?? null, pins: r.view.pins[which], covers_send: which === 'approve' && respondOn, under: pressUnder(r, which, respondOn) }
+}
+
+/**
+ * What the triage page says of round `r` and offers on it: `way`, `next` and `lines` as the phone gets them, `approve`,
+ * whether the page draws that press, and `shown`, the relayed press's line (`relayed(way)`). These are the page's own
+ * functions, bundled apart from the rest (`c.roundRules`): without them, or when one throws, the line says why and nothing
+ * is offered. `s`: what drawRound found of the round's handoff, stall, relayed press and session.
+ */
+function drawState(rules, r, c, s) {
+	const page = c.roundRules
+	try {
+		if (page == null) throw new Error(c.roundError ?? 'its code is not loaded')
+		const untold = c.untold?.[r.key]
+		const way = page.wayOut({
+			round: r, handoff: s.handoff, unwoken: untold?.round === r.round ? untold.what : null, stall: s.stall, relay: s.req, ...page.ownerIs(s.live), nowMs: c.nowMs,
+		})
+		const shown = s.relayed(way)
+		const { row, prs, atWork, triage } = c.line ?? {}
+		const next = c.line == null ? null : page.nextShown(row, prs, c.listed, c.nowMs, atWork)
+		const offersResolve = r.phase === 'sent' && r.report?.resolve?.offered === true
+		const lines = page.stateLines({
+			key: r.key, round: r, error: null, move: row?.move ?? null, canGo: s.target !== null, coversSend: c.respondOn, way, unjudged: null, handoff: s.handoff,
+			// The page names the session's folder by its whole path, which stays on this machine.
+			owner: s.live === null ? null : { ...s.live, cwd: folderName(s.live.cwd ?? '') }, ownerWhere: s.target === null ? null : page.envName(s.target.env),
+			relay: shown, resolvable: offersResolve ? c.merges[rules.resolveKey(r.key, r.round, r.report_rev)] ?? 'checking' : null, next,
+		})
+		return {
+			way: { retry: way.retry !== null, drop: way.drop, end_handoff: way.endHandoff }, approve: way.approve, shown,
+			next: next === null || next === 'starting' ? next : { busy: next.busy, triage: triage ?? null },
+			lines: lines.map(l => ({ text: l.text, warn: l.warn === true, dim: l.dim === true, cut: l.canCut === true })),
+		}
+	} catch (err) {
+		const lines = [{ text: `The round's state could not be read: ${err.message}`, warn: true, dim: false, cut: false }]
+		return { way: null, approve: true, shown: s.relayed(null), next: null, lines }
+	}
 }
 
 /**
  * One round for the phone, from `answer` (`{ round }` or `{ error }`). `c`: `listed`, its line in the store's list;
  * `relay` and `seen`, the relay listing and its beats as first seen; `merges`, the merge checks by resolve key;
  * `respondOn`, whether an approval sends the replies too; `woken`, the session the bridge last woke for each key; `untold`,
- * what a session could not be told of, by key.
+ * what a session could not be told of, by key; `roundRules`, the triage page's own functions, or null with why
+ * (`roundError`); `line`, what the lists hold of the round's key (`{ row, prs, atWork, triage }`), null while they are not
+ * read; `listedPrs`, every pull request they hold, `{ project, repo, id, url }`.
  */
 export function drawRound(rules, answer, c) {
 	const { listed, relay, seen, nowMs } = c
 	const r = answer.round ?? null
 	const problem = answer.error ?? rules.rowProblem(r)
-	const head = { v: 1, key: listed.key, round: r?.round ?? listed.round, rev: r?.rev ?? 0, phase: r?.phase ?? listed.phase, updated_at: r?.updated_at ?? listed.updated_at, problem }
+	const phase = r?.phase ?? listed.phase
+	const head = {
+		v: 2, key: listed.key, round: r?.round ?? listed.round, rev: r?.rev ?? 0, phase, phase_words: phaseWords(c.roundRules, phase),
+		updated_at: r?.updated_at ?? listed.updated_at, problem,
+	}
 	if (problem !== null) {
 		return {
-			...head, summary: null, prs: [], pushes: [], failure: null, questions: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null,
-			press: null, auto_send_reasons: [], presses: null, relay: null, stuck: null, handoff: null, session: null, receiver: true,
+			...head, title: [], lines: [], way: null, next: null, summary: null, prs: [], pushes: [], questions: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null,
+			press: null, presses: null, relay: null, session: null, receiver: true,
 		}
 	}
 	const target = rules.targetOf(r, null) ?? c.woken[r.key] ?? null
-	const { session, receiver } = sessionShown(rules, target, relay, seen, nowMs)
+	const { session, live, receiver } = sessionShown(rules, target, relay, seen, nowMs)
 	const held = rules.relayOf(relay, r.key, HERE)
 	const req = held !== null && held.round === r.round ? held : null
 	const handoff = rules.handoffShown(r, listed)
 	const there = rules.liveThere(relay, null, nowMs, seen)
-	const stalled = () => rules.stallOf(listed, there[HERE] ?? null, nowMs, HERE, c.woken[r.key] ?? null, rules.liveThere(relay, HERE, nowMs, seen)) === 'stalled'
-	const unheard = req !== null && req.phase === r.phase && ['refused', 'failed'].includes(req.result?.outcome)
-	const stuck = r.phase === 'failed' ? 'failed'
-		: handoff !== null || rules.isOver(r.phase) ? null
-		: c.untold?.[r.key]?.round === r.round ? 'stalled'
-		: r.view.open_questions.length > 0 ? null
-		: unheard || stalled() ? 'stalled' : null
-	// The pane's relayShown also takes the round and what the round offers, and leaves the words that point at a Retry out
-	// of a line when none is offered. Here a Retry is offered exactly while the round is stuck. A cerebro whose relayShown
-	// takes only the first two ignores the rest.
+	const stall = rules.stallOf(listed, there[HERE] ?? null, nowMs, HERE, c.woken[r.key] ?? null, rules.liveThere(relay, HERE, nowMs, seen))
 	const fresh = req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen)
-	const shown = rules.relayShown(req, fresh, r, { retry: stuck === null ? null : 'retry' })
+	// It leaves the words that point at a Retry out of the line while none is offered, as none is with the ways out unknown.
+	const relayed = way => rules.relayShown(req, fresh, r, way ?? { retry: null })
+	const { way, approve, shown, next, lines } = drawState(rules, r, c, { handoff, stall, req, live, target, relayed })
+	const press = drawPress(rules, r, c.merges, c.respondOn)
 	return {
-		...head, summary: r.summary?.trim() ? r.summary : null,
+		...head, title: titleParts(c.roundRules, r, c.line?.row?.move ?? null), lines, way, next, summary: r.summary?.trim() ? r.summary : null,
 		prs: r.prs.map(p => ({
 			pr: p.pr, title: p.title ?? null, source: p.source_branch ?? null, target: p.target_branch ?? null, hold: p.hold === true,
 			hold_struck: p.hold_struck === true, stop: p.stop ?? null, ahead: p.ahead ?? [],
 		})),
-		pushes: r.pushes.map(p => p.branch), failure: r.failure == null ? null : { step: r.failure.step, why: r.failure.why },
+		pushes: r.pushes.map(p => p.branch),
 		questions: r.questions.map(q => ({ id: q.id, row: q.row ?? null, text: q.text, recommendation: q.recommendation ?? null, answer: q.answer ?? null })),
 		rows: r.rows.map(row => drawRow(rules, r, row)),
 		replies: (r.batch?.threads ?? []).map(t => drawReply(r, t)),
@@ -176,8 +213,8 @@ export function drawRound(rules, answer, c) {
 		tickets: (r.batch?.tickets ?? []).map(({ id, action, project, summary, key }) => ({ id, action, project: project ?? null, summary: summary ?? null, key: key ?? null })),
 		top_comment: drawTopComment(r),
 		report: r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] },
-		press: drawPress(rules, r, c.merges, c.respondOn), auto_send_reasons: r.view.auto_send_reasons ?? [], presses: rules.pressLine(r),
-		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes: shown.yes, warn: shown.warn },
-		stuck, handoff, session, receiver,
+		press: press?.which === 'approve' && !approve ? null : press, presses: rules.pressLine(r),
+		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes: shown.yes, no: shown.yes !== null, warn: shown.warn },
+		session: session === null ? null : { id: target.sessionId, ...session }, receiver,
 	}
 }
