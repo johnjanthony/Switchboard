@@ -1220,3 +1220,11 @@ test('why the usage page cannot be shown is posted without where on this machine
 		assert.equal(page.includes('Jo Doe'), false)
 	}
 })
+
+test('a press while the page\'s code cannot be loaded says why without where on this machine it was', opts, async () => {
+	const w = world({ commands: [command('c1')], loaded: new Error('could not read C:\\Users\\Jo Doe\\plugins\\known.json: denied') })
+	await w.step()
+	const { state, text } = w.results[0][1]
+	assert.deepEqual([state, text.endsWith('so nothing was done: could not read known.json: denied')], ['failed', true], text)
+	assert.ok(w.logged.some(l => l.includes('Jo Doe') && l.includes('so nothing was done')), 'the log keeps the whole of it')
+})

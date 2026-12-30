@@ -413,7 +413,8 @@ export function createBridge(d) {
 			if (request.what === 'triage requested') refused = without(refused, request.key)
 		}
 		if (covered !== undefined) approved = { ...approved, [`${covered.key}#${covered.round}`]: { left: null } }
-		results.push({ id: command.id, state: result.state, text: result.text })
+		// Whole in the log above.
+		results.push({ id: command.id, state: result.state, text: withoutPaths(result.text) })
 		await persist()
 		await sendResults()
 		if (code === null) return

@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { NOW, answer, relay, request, round, whole, workPr } from './fixtures.js'
 import { roundRules, rules, skip } from './real-rules.js'
 import { buildLists } from './lists.js'
-import { createRoundReader, drawPast, drawRound, heldSessions, wantedRounds } from './rounds.js'
+import { createRoundReader, drawPast, drawRound, heldSessions, wantedRounds, withoutPaths } from './rounds.js'
 
 const opts = { skip }
 const at = hoursAgo => new Date(NOW - hoursAgo * 3_600_000).toISOString()
@@ -701,4 +701,22 @@ test('an offer to resolve with no triage behind it has no press, and says where 
 	const says = r => draw(r, ok).lines.some(l => l.text === LINE.text)
 	assert.deepEqual([says(at({}, false)), says(at({ mode: 'pane' })), says(at({ phase: 'resolved' }))], [false, false, false])
 	assert.equal(draw(at({ mode: 'pane' }), ok).press.which, 'resolve')
+})
+
+test('a path is cut wherever it stands, and what only looks like one is not', () => {
+	const texts = {
+		// A host by forward slashes, and a path straight after a colon.
+		'gone: //host/share/jo/a.json': 'gone: a.json', 'cwd:/home/jo/work/next is gone': 'cwd:next is gone', 'at file:///home/jo/a.json': 'at file:a.json',
+		// A server's own addresses, and web addresses with whatever they hold.
+		'not found: /projects/X/repos/y/pull-requests/7': 'not found: /projects/X/repos/y/pull-requests/7', 'failed at "/rest/api/1.0/x": 404': 'failed at "/rest/api/1.0/x": 404',
+		'see https://example.com:8443/a/b?at=/c/d/e, http://example.com//x/y': 'see https://example.com:8443/a/b?at=/c/d/e, http://example.com//x/y',
+		'~/projects/x/a.json is gone': 'a.json is gone', '/home/jo/projects/x/a.json is gone': 'a.json is gone',
+		// What follows a path is no part of it.
+		'/home/jo/work/next is behind origin/next-gen': 'next is behind origin/next-gen', 'next (/home/jo/work/next) has fix/DM-7 checked out': 'next (next) has fix/DM-7 checked out',
+		'Run /tool-name DM-7, then look at src/main/a.txt:4': 'Run /tool-name DM-7, then look at src/main/a.txt:4', 'fix / refuted / defer': 'fix / refuted / defer',
+		// A folder's name with a space in it, where one can be told.
+		'open "/mnt/c/Users/Jo Doe/a.json" failed': 'open "a.json" failed', "open '~/Jo Doe/x/a.json' failed": "open 'a.json' failed",
+		'C:\\Users\\Jo Doe\\x\\a.json is gone': 'a.json is gone', '\\\\host\\my share\\x\\a.json is gone': 'a.json is gone',
+	}
+	for (const [text, cut] of Object.entries(texts)) assert.equal(withoutPaths(text), cut)
 })

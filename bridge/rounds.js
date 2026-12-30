@@ -139,11 +139,21 @@ function drawTopComment(r) {
 	return posted === null ? null : { id: TOP_COMMENT, pr: r.batch.top_comment.pr, ...posted }
 }
 
-/**
- * What a tool or the relay said, without where on this machine a file is: each path cut to its file name. A folder's name may hold a space,
- * but one that reads as a file's (`a.json is ...`) ends the path.
- */
-export const withoutPaths = text => text.replace(/(?:\b[A-Za-z]:[\\/]+|\\{2,}|(?<![\w.:/\\-])~?\/)(?:(?![^\\/]*\.\w+\s)[^\\/:*?"'<>|\r\n]+[\\/]+)+/g, '')
+// A folder and what parts it from the next. A name may hold a space only where the path is known to go on: after a drive or
+// a `\\host`, unless what stands before the space reads as a file's name (`a.json is ...`), and within quotes.
+const FOLDERS = String.raw`(?:[^\\/:*?"'<>|\s]+[\\/]+)+`
+const SPACED_FOLDERS = String.raw`(?:(?![^\\/]*\.\w+\s)[^\\/:*?"'<>|\r\n]+[\\/]+)+`
+// Two of a server's own addresses, which its errors name: no folder of this machine starts at the root with these.
+const ROOT = String.raw`(?:~\/|\/+(?!projects\/|rest\/))`
+const PATHS = new RegExp([
+	String.raw`(\b(?!file:)[A-Za-z][\w+.-]+:\/\/[^\s"'<>]*)`, // a web address, which is kept whole
+	String.raw`(?:\b[A-Za-z]:[\\/]+|\\{2,})${SPACED_FOLDERS}`,
+	String.raw`(?<=["'])${ROOT}${SPACED_FOLDERS}`,
+	String.raw`(?<![\w./\\~-])${ROOT}${FOLDERS}`,
+].join('|'), 'g')
+
+/** What a tool or the relay said, without where on this machine a file is: each path cut to its file name. */
+export const withoutPaths = text => text.replace(PATHS, (_path, address) => address ?? '')
 
 const drawSummary = r => (r.summary?.trim() ? r.summary : null)
 const drawReport = r => (r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] })
