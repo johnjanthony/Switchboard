@@ -230,7 +230,7 @@ private fun RoundStatus(round: PrRound, ask: PrAsk, onGoToSession: (() -> Unit)?
 		if (way?.retry == true) TextButton(onClick = { onAction(PrAction.RETRY) }, enabled = !ask.busy(STATE)) { Text("Retry") }
 		if (way?.drop == true) TextButton(onClick = { onAction(PrAction.DROP) }, enabled = !ask.busy(STATE)) { Text("Drop") }
 		if (way?.endHandoff == true) TextButton(onClick = { onAction(PrAction.END_HANDOFF) }, enabled = !ask.busy(STATE)) { Text("End handoff") }
-		if (onGoToSession != null) TextButton(onClick = onGoToSession) { Text("Go to session") }
+		if (onGoToSession != null && !round.over) TextButton(onClick = onGoToSession) { Text("Go to session") }
 	}
 	PrOutcome(ask, STATE)
 
@@ -339,6 +339,8 @@ private fun PastRound(key: String, past: PrPast) {
 		}
 		past.presses?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
 		past.summary?.let { SelectionContainer { Text(it, style = MaterialTheme.typography.bodyMedium) } }
-		PrRoundContent(PrScope(key, past.round), past.prs, past.rows, past.replies, past.resets, past.tickets, past.topComment, past.report)
+		PrRoundContent(
+			PrScope(key, past.round), past.prs, past.rows, past.replies, past.resets, past.tickets, past.topComment, past.report, past.whyNot,
+		)
 	}
 }

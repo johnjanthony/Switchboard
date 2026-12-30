@@ -37,7 +37,7 @@ class PrRoundPolicyTest {
 	private val past = """{"round":1,"label":"Round 1 · responded","presses":"approved in chat","summary":"Two points.","problem":null,"prs":[{"pr":"DM/rpdmx/7","details":["held"]}],
 		"rows":[{"id":"T9","rev":1,"pr":"DM/rpdmx/7","ask":"rename","verdict":"fix","effective":"fix","rulable":true,"said":["reply"],"kind":"comment"}],
 		"replies":[{"id":"B9","rev":1,"pr":"DM/rpdmx/7","rows":["T9"],"reply":"Renamed.","whose":"none","facts":["commit a1"],"led":true}],"resets":[{"id":"R9","pr":"DM/rpdmx/7","reviewer":"alee","struck":false,"line":"alee on rpdmx #7"}],
-		"tickets":[{"id":"K9","line":"labels DM-8"}],"top_comment":{"id":"@top-comment","rev":0,"pr":"DM/rpdmx/7","text":"Hi.","own":"Hi.","whose":"none"},"report":{"text":"Posted.","why_not":[]}}"""
+		"tickets":[{"id":"K9","line":"labels DM-8"}],"top_comment":{"id":"@top-comment","rev":0,"pr":"DM/rpdmx/7","text":"Hi.","own":"Hi.","whose":"none"},"report":{"text":"Posted.","why_not":["a task is open","a build failed"]}}"""
 	private fun session(running: Any?) = JSONObject().put("env", "WSL").put("name", "next-gen").put("running", running ?: JSONObject.NULL)
 
 	@Test fun `a full round is read`() {
@@ -157,6 +157,8 @@ class PrRoundPolicyTest {
 		val unread = """{"round":0,"label":"Round 0","presses":null,"summary":null,"problem":"locked","prs":[],"rows":[],"replies":[],"resets":[],"tickets":[],"top_comment":null,"report":null}"""
 		val (first, second) = round { put("earlier", org.json.JSONArray("[$past,$unread]")) }.earlier!!
 		assertEquals(listOf(1, "Round 1 · responded", "approved in chat", "Two points.", null, "Posted."), listOf(first.round, first.label, first.presses, first.summary, first.problem, first.report))
+		assertEquals(listOf("a task is open", "a build failed"), first.whyNot)
+		assertEquals(emptyList<String>(), second.whyNot)
 		assertEquals(listOf(listOf("held"), listOf("reply"), false), listOf(first.prs.single().details, first.rows.single().said, first.rows.single().rulable))
 		assertEquals(listOf("Renamed.", listOf("commit a1"), "alee on rpdmx #7", "labels DM-8", "Hi."), listOf(first.replies.single().reply, first.replies.single().facts, first.resets.single().line, first.tickets.single(), first.topComment?.text))
 		assertEquals(listOf(0, "locked", 0, null, null), listOf(second.round, second.problem, second.rows.size, second.topComment, second.report))

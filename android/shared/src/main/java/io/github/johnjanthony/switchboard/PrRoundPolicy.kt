@@ -51,7 +51,7 @@ data class PrRow(
 )
 
 /**
- * [whose] words post: `current` when they are John's edit, `stale` when his edit no longer counts, `none` without one.
+ * [whose] words post: `current` when they are the person's edit, `stale` when that edit no longer counts, `none` without one.
  * [facts]: what goes with the reply, a line each.
  */
 data class PrReply(
@@ -82,6 +82,7 @@ data class PrRelay(val id: String?, val line: String, val yes: String?, val no: 
 data class PrPast(
 	val round: Int, val label: String, val presses: String?, val summary: String?, val problem: String?, val prs: List<PrRoundPr>, val rows: List<PrRow>,
 	val replies: List<PrReply>, val resets: List<PrReset>, val tickets: List<String>, val topComment: PrTopComment?, val report: String?,
+	val whyNot: List<String>,
 )
 
 /**
@@ -222,9 +223,11 @@ private fun round(o: JSONObject): PrRound {
 
 private fun past(o: JSONObject): PrPast {
 	val round = o.getInt("round")
+	val report = o.optJSONObject("report")
 	return PrPast(
 		round, o.text("label") ?: "Round $round", o.text("presses"), o.text("summary"), o.text("problem"), o.each("prs", ::pull),
-		o.each("rows", ::row).map { it.copy(rulable = false) }, o.each("replies", ::reply), o.each("resets", ::reset), ticketLines(o), topComment(o), o.optJSONObject("report")?.text("text"),
+		o.each("rows", ::row).map { it.copy(rulable = false) }, o.each("replies", ::reply), o.each("resets", ::reset),
+		ticketLines(o), topComment(o), report?.text("text"), report?.strings("why_not").orEmpty(),
 	)
 }
 

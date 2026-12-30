@@ -31,6 +31,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
@@ -174,9 +176,13 @@ fun PrHeading(text: String) {
 	Text(text, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(top = 20.dp, bottom = 4.dp))
 }
 
-/** A heading that shows and hides what is under it. */
+/** A heading that shows and hides what is under it; a plain one, with no arrow, when [onToggle] is null. */
 @Composable
-fun PrFold(title: String, open: Boolean, onToggle: () -> Unit) {
+fun PrFold(title: String, open: Boolean, onToggle: (() -> Unit)?) {
+	if (onToggle == null) {
+		PrHeading(title)
+		return
+	}
 	Row(
 		modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide" else "Show", onClick = onToggle),
 		verticalAlignment = Alignment.Bottom,
@@ -203,10 +209,11 @@ private fun Passage(name: String, text: String?) {
 }
 
 /**
- * A button that opens a field, and sends what is typed there. The text is kept through a rotation and every update of the
- * round, until it has been taken. [rev] is what the text answers: it goes out as it was when the field was opened, so it is
- * refused over a change the phone has not shown yet. Once a change is on screen, nothing goes until John says his text
- * stands for that too. [offered]: whether the button is drawn; a field that is open stays without it.
+ * A button that opens a field, and sends what is typed there. Until it has been taken, the text is kept through a rotation
+ * and through every update of the round that still draws the field; one that no longer does loses it. [rev] is what the text
+ * answers: it goes out as it was when the field was opened, so it is refused over a change the phone has not shown yet. Once
+ * a change is on screen, nothing goes until John says his text stands for that too. [offered]: whether the button is drawn;
+ * a field that is open stays without it.
  */
 @Composable
 private fun PrTextEntry(
@@ -218,6 +225,9 @@ private fun PrTextEntry(
 	var typedAt by rememberSaveable(stateKey) { mutableIntStateOf(rev) }
 	// Whether the outcome at this place is of this field: other buttons share the place.
 	var mine by rememberSaveable(stateKey) { mutableStateOf(false) }
+	val focus = remember { FocusRequester() }
+	// Set by the tap alone: a field that is drawn open again, after a rotation say, leaves the focus where it is.
+	var takesFocus by remember { mutableStateOf(false) }
 	val state = ask.state(place)
 	LaunchedEffect(state) {
 		if (!mine || state !is PrPress.Ended) return@LaunchedEffect
@@ -232,6 +242,7 @@ private fun PrTextEntry(
 		TextButton(
 			onClick = {
 				open = true
+				takesFocus = true
 				text = initial
 				typedAt = rev
 			},
@@ -239,8 +250,14 @@ private fun PrTextEntry(
 		) { Text(button) }
 		return
 	}
+	LaunchedEffect(Unit) {
+		if (takesFocus) focus.requestFocus()
+		takesFocus = false
+	}
 	Column(modifier = Modifier.fillMaxWidth()) {
-		OutlinedTextField(value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth(), minLines = 2)
+		OutlinedTextField(
+			value = text, onValueChange = { text = it }, modifier = Modifier.fillMaxWidth().focusRequester(focus), minLines = 2,
+		)
 		Row {
 			TextButton(
 				onClick = {
@@ -400,7 +417,10 @@ private fun Posted(
 private fun PrPart(scope: PrScope, pr: PrRoundPr, rows: List<PrRow>) {
 	var open by rememberSaveable(scope.state(pr.pr)) { mutableStateOf(false) }
 	val place = "hold:${pr.pr}"
-	PrFold(listOfNotNull(prShortName(pr.pr), pr.target?.let { "→ $it" }).joinToString(" "), open) { open = !open }
+	val toggle = { open = !open }
+	// An arrow that opens nothing reads as a part that failed to load.
+	val holdsMore = pr.title != null || pr.details.isNotEmpty()
+	PrFold(listOfNotNull(prShortName(pr.pr), pr.target?.let { "→ $it" }).joinToString(" "), open, toggle.takeIf { holdsMore })
 	pr.stop?.let { Small(it, if (pr.stopWarn) Amber else MaterialTheme.colorScheme.onSurfaceVariant) }
 	// Commits a push would carry along are to be seen before it is approved, and nothing else says them.
 	if (scope.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
