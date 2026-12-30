@@ -73,7 +73,9 @@ export function createBridge(d) {
 	let woken = {}
 	let refused = {}
 	let untold = {}
-	let earlier = {} // the earlier rounds the phone asked for, by key, with the round they were asked on and when; never saved
+	// The earlier rounds the phone asked for, by key, with the round they were asked on and when: of the last key asked for
+	// alone, since they are posted whole. Never saved.
+	let earlier = {}
 	let local = null // the auto mode's settings and the usage readings, as last read
 	let shared = null // the team, as last read
 	let settingsAt = null
@@ -399,7 +401,7 @@ export function createBridge(d) {
 		d.log(`${command.action} ${command.args?.key ?? ''}: ${result.state}: ${result.text}`)
 		const { made: request, covered } = result
 		if (result.untold !== undefined) holdUntold(result.untold)
-		if (result.earlier !== undefined) earlier = { ...earlier, [result.earlier.key]: { round: result.earlier.round, rounds: result.earlier.rounds, at: d.now() } }
+		if (result.earlier !== undefined) earlier = { [result.earlier.key]: { round: result.earlier.round, rounds: result.earlier.rounds, at: d.now() } }
 		if (request !== undefined) {
 			// Whatever this session was not told of before, it now looks at its round.
 			untold = without(untold, request.key)

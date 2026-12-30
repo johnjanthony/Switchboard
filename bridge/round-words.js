@@ -176,9 +176,8 @@ export function ticketLine(r, x, roundRules) {
 
 const STARTED = { chat: 'started in chat', pane: 'started from the pane', offer: 'offered with no triage' }
 
-/** An earlier round's label: its number, its phase, the day it was last written and how it began; the number alone of one that could not be read. */
+/** An earlier round's label: its number, its phase, the day it was last written and how it began. */
 export function pastLabel(roundRules, x) {
-	if ('error' in x) return `Round ${x.round}`
 	const day = typeof x.updated_at === 'string' ? x.updated_at.slice(0, 10) : ''
 	return [`Round ${x.round}`, phaseWords(roundRules, x.phase), day, STARTED[x.mode] ?? ''].filter(w => w !== '').join(' · ')
 }

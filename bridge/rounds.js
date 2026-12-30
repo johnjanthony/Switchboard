@@ -139,6 +139,12 @@ function drawTopComment(r) {
 	return posted === null ? null : { id: TOP_COMMENT, pr: r.batch.top_comment.pr, ...posted }
 }
 
+/**
+ * A tool's error without where on this machine a file is: each path cut to its file name. A folder's name may hold a space,
+ * but one that reads as a file's (`a.json is ...`) ends the path.
+ */
+const withoutPaths = text => text.replace(/(?:\b[A-Za-z]:[\\/]+|\\{2,}|(?<![\w.:/\\-])~?\/)(?:(?![^\\/]*\.\w+\s)[^\\/:*?"'<>|\r\n]+[\\/]+)+/g, '')
+
 const drawSummary = r => (r.summary?.trim() ? r.summary : null)
 const drawReport = r => (r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] })
 
@@ -152,6 +158,10 @@ function drawHeld(rules, page, r, c) {
 	// Without the page's code, a reply that names a row of the round counts as led to.
 	const led = page === null ? new Set(threads.filter(t => r.rows.some(row => t.rows?.includes(row.id))).map(t => t.id))
 		: new Set(r.rows.map(row => page.threadFor(r, row.id)?.id))
+	// As on the page: what goes out with the replies shows while it waits, goes out or has gone, and not on a round that
+	// failed or went on without it. A row's own reply shows with the row whatever the phase.
+	const isOut = r.phase === 'replies-ready' || r.phase === 'sending' || rules.isOver(r.phase)
+	const batch = isOut ? r.batch : null
 	return {
 		prs: r.prs.map(p => {
 			const stop = prStop(r, p.pr)
@@ -161,14 +171,14 @@ function drawHeld(rules, page, r, c) {
 			}
 		}),
 		rows: r.rows.map(row => drawRow(rules, page, r, row, address.comment(row))),
-		replies: threads.map(t => drawReply(page, r, t, led.has(t.id))),
-		resets: (r.batch?.resets ?? []).map(x => ({
+		replies: threads.filter(t => isOut || led.has(t.id)).map(t => drawReply(page, r, t, led.has(t.id))),
+		resets: (batch?.resets ?? []).map(x => ({
 			id: x.id, pr: x.pr, reviewer: x.reviewer, reason: x.reason ?? null, struck: x.struck === true, line: resetLine(x, page),
 		})),
-		tickets: (r.batch?.tickets ?? []).map(x => ({
+		tickets: (batch?.tickets ?? []).map(x => ({
 			id: x.id, action: x.action, project: x.project ?? null, summary: x.summary ?? null, key: x.key ?? null, line: ticketLine(r, x, page),
 		})),
-		top_comment: drawTopComment(r),
+		top_comment: isOut ? drawTopComment(r) : null,
 	}
 }
 
@@ -179,6 +189,15 @@ function drawAround(rules, page, r, c) {
 	return { ticket_url: addresses(rules, page, c).ticket(r.key), also }
 }
 
+/** The address of `key`'s ticket for a round that cannot be drawn; null when that cannot be told either. */
+function ticketAlone(rules, c, key) {
+	try {
+		return addresses(rules, c.roundRules ?? null, c).ticket(key)
+	} catch {
+		return null
+	}
+}
+
 const NOTHING_HELD = { prs: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null }
 
 /**
@@ -186,10 +205,11 @@ const NOTHING_HELD = { prs: [], rows: [], replies: [], resets: [], tickets: [], 
  * own `problem`, never one of the round it is drawn under. `c`: as for drawRound.
  */
 export function drawPast(rules, roundRules, past, c) {
-	const label = pastLabel(roundRules, past)
+	let label = `Round ${past.round}`
 	const none = why => ({ round: past.round, label, presses: null, summary: null, problem: why, ...NOTHING_HELD, report: null })
-	if ('error' in past) return none(`It could not be read: ${past.error}`)
+	if ('error' in past) return none(`It could not be read: ${withoutPaths(past.error)}`)
 	try {
+		label = pastLabel(roundRules, past)
 		const presses = rules.pressLine(past)
 		const problem = Array.isArray(past.view?.rows) ? rules.rowProblem(past) : 'This round came with no view, so its rows cannot be drawn.'
 		if (problem !== null) return { ...none(problem), presses }
@@ -308,7 +328,7 @@ function drawState(rules, r, c, s) {
 export function drawRound(rules, answer, c) {
 	const { listed, relay, seen, nowMs } = c
 	const r = answer.round ?? null
-	const problem = answer.error ?? rules.rowProblem(r)
+	const problem = answer.error === undefined ? rules.rowProblem(r) : withoutPaths(answer.error)
 	const phase = r?.phase ?? listed.phase
 	const head = {
 		v: 2, key: listed.key, round: r?.round ?? listed.round, rev: r?.rev ?? 0, phase, phase_words: phaseWords(c.roundRules, phase),
@@ -316,7 +336,7 @@ export function drawRound(rules, answer, c) {
 	}
 	if (problem !== null) {
 		return {
-			...head, title: [], lines: [], way: null, next: null, ticket_url: null, also: [], earlier_count: 0, earlier: null, summary: null, pushes: [], questions: [], ...NOTHING_HELD, report: null,
+			...head, title: [], lines: [], way: null, next: null, ticket_url: ticketAlone(rules, c, listed.key), also: [], earlier_count: 0, earlier: null, summary: null, pushes: [], questions: [], ...NOTHING_HELD, report: null,
 			press: null, presses: null, relay: null, session: null, receiver: true,
 		}
 	}

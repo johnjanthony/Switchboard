@@ -225,7 +225,10 @@ test('a round that cannot be drawn says why and offers nothing', opts, () => {
 	assert.match(drawn.problem, /T1's ask is 7/)
 	assert.deepEqual([drawn.rows, drawn.press], [[], null])
 	assert.deepEqual(state(drawn), { v: 2, phase_words: 'triage ready', title: [], lines: [], way: null, next: null })
-	assert.deepEqual([drawn.ticket_url, drawn.also, drawn.earlier_count, drawn.earlier], [null, [], 0, null])
+	assert.deepEqual([drawn.also, drawn.earlier_count, drawn.earlier], [[], 0, null])
+	const url = (key, over) => drawRound(rules, { error: 'locked' }, { listed: round(key, 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {}, roundRules, ...over }).ticket_url
+	assert.ok(drawn.ticket_url.endsWith('/browse/DM-7') && url('DM-7').endsWith('/browse/DM-7'), 'its ticket can still be opened')
+	assert.deepEqual([url(PR.replaceAll('/', '-')), url('DM-7', { roundRules: null }), url('DM-7', { roundRules: { ...roundRules, ticketUrl: () => { throw new Error('x') } } })], [null, null, null])
 	const unread = drawRound(rules, { error: 'locked' }, { listed: round('DM-7', 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {} })
 	assert.deepEqual([unread.key, unread.round, unread.phase, unread.problem, unread.press], ['DM-7', 1, 'fixing', 'locked', null])
 	assert.deepEqual(state(unread), { v: 2, phase_words: 'fixing', title: [], lines: [], way: null, next: null })
@@ -623,4 +626,48 @@ test('a yes asked for on an earlier round is not asked on this one', opts, () =>
 	const asks = { outcome: 'needs-yes', text: 'It is not running.', at: 'x', by: 's', asks: ['resume'] }
 	const at = n => draw(whole('DM-7', 'approved', { round: 2 }), { relay: listing([request('DM-7', { round: n, result: asks })]) }).relay
 	assert.deepEqual([at(1), typeof at(2).yes], [null, 'string'])
+})
+
+test('a row\'s notes go by what the store sees of it, and its reasoning by the session\'s own verdict', opts, () => {
+	const r = full()
+	r.view.rows = [{ id: 'T1', effective: 'refuted', overruled: true, ruling_stale: false, needs_verdict: true }]
+	const [row] = draw(r).rows
+	assert.deepEqual([row.said, row.reasoning_title], [['your edit', 'your ruling', 'needs a verdict', 'also T3'], 'Fix reasoning'])
+})
+
+test('an earlier round with no phase costs the round shown nothing, without the page\'s code either', opts, () => {
+	for (const by of [roundRules, null]) {
+		const [one] = draw(full(), { roundRules: by, earlier: { round: 1, rounds: [{ ...past(), phase: undefined }] } }).earlier
+		assert.ok(one.label.startsWith('Round 2'), one.label)
+	}
+	const [one] = draw(full(), { roundRules: null, earlier: { round: 1, rounds: [{ ...past(), phase: undefined }] } }).earlier
+	assert.deepEqual([one.label, /^It could not be drawn: /.test(one.problem)], ['Round 2', true])
+})
+
+test('what goes out with the replies is posted only where the page draws it, a row\'s own reply everywhere', opts, () => {
+	const has = d => [d.replies.map(t => t.id), d.resets.length, d.tickets.length, d.top_comment !== null]
+	const at = phase => ({ ...full(), phase, failure: { step: 'x', why: 'x', phase: 'sending', at: 'x' } })
+	for (const phase of ['replies-ready', 'sending', 'sent', 'resolved', 'done', 'dropped']) {
+		assert.deepEqual(has(draw(at(phase))), [['B1', 'B2'], 1, 1, true], phase)
+	}
+	for (const phase of ['failed', 'fixing', 'resolving']) {
+		for (const by of [roundRules, null]) assert.deepEqual(has(draw(at(phase), { roundRules: by })), [['B1'], 0, 0, false], phase)
+		assert.deepEqual(has(drawPast(rules, roundRules, at(phase), {})), [['B1'], 0, 0, false], `an earlier ${phase} one`)
+	}
+})
+
+test('the error of a round that cannot be read names a file, never where it is', opts, () => {
+	const said = {
+		'C:\\Users\\Jo Doe\\.cache\\store\\rounds\\DM-7.1.json is not JSON: Expecting value': 'DM-7.1.json is not JSON: Expecting value',
+		'round file is malformed: /home/jo/.cache/store/rounds/DM-7.1.json: a fix/refuted row': 'round file is malformed: DM-7.1.json: a fix/refuted row',
+		'could not read C:/x/y/a.json: denied; run python "C:\\x\\tools\\tool.py" drop DM-7': 'could not read a.json: denied; run python "tool.py" drop DM-7',
+		'\\\\host\\share\\a.json is gone, see fix/refuted': 'a.json is gone, see fix/refuted',
+		"[Errno 2] No such file: 'C:\\\\x\\\\y\\\\a.json'": "[Errno 2] No such file: 'a.json'",
+		'locked': 'locked', 'DM/x/7 is on https://example.com/a/b': 'DM/x/7 is on https://example.com/a/b',
+	}
+	for (const [error, shown] of Object.entries(said)) {
+		const c = { listed: round('DM-7', 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {} }
+		assert.equal(drawRound(rules, { error }, c).problem, shown)
+		assert.equal(drawPast(rules, roundRules, { round: 2, error }, {}).problem, `It could not be read: ${shown}`)
+	}
 })

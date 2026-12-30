@@ -7,6 +7,7 @@ import { roundRules, rules, skip } from './real-rules.js'
 import { drawRound } from './rounds.js'
 
 const opts = { skip }
+const PR = whole('DM-7').prs[0].pr
 const PINS = { T1: 2, '@plan': 3 }
 const RECORD = { key: 'DM-7', session_id: 'owner-1', cwd: '/home/jo/work/x', env: 'WSL', at: 'x', handing_off: null }
 const mergeable = { state: 'OPEN', draft: false, can_merge: true, conflicted: false, vetoes: [], to_branch: 'next-gen', gated: false, needs_work_unanswered: [], mine: true }
@@ -31,6 +32,8 @@ async function act(action, args, answers = {}, over = {}) {
 }
 const put = (what, phase, more = []) => ['relay-put', 'DM-7', '--env', 'WSL', '--what', what, '--round', '1', '--phase', phase, '--manual', ...more,
 	'--session', 'owner-1', '--cwd', '/home/jo/work/x', '--pr', 'DM/rpdmx/7']
+// The store's own retry, held to the failure the phone had drawn.
+const RETRY = ['retry', 'DM-7', '--expect-round', '1', '--expect-rev', '7']
 /** A round as `show` answers it before the first write and after it. */
 const thenAt = phase => (_a, calls) => ({ json: whole('DM-7', calls.some(c => ['press', 'retry', 'request'].includes(c.args[0])) ? phase : 'triage-ready') })
 
@@ -115,8 +118,8 @@ test('an edit, a revert and a strike wake nobody', opts, async () => {
 	const args = async (action, a) => (await act(action, a)).writes
 	assert.deepEqual(await args('edit', { reply: 'B1', rev: 4, text: 'New <b> text' }), [{ args: ['edit', 'DM-7', 'B1', '--expect-round', '1', '--expect-rev', '4', '--stdin'], stdin: 'New <b> text' }])
 	assert.deepEqual((await args('edit', { reply: 'B1', rev: 4, text: null })).map(w => w.args), [['edit', 'DM-7', 'B1', '--expect-round', '1', '--clear']])
-	assert.deepEqual((await args('strike', { target: 'hold:DM/rpdmx/7', undo: false })).map(w => w.args), [['strike', 'DM-7', 'hold:DM/rpdmx/7']])
-	assert.deepEqual((await args('strike', { target: 'R1', undo: true })).map(w => w.args), [['strike', 'DM-7', 'R1', '--undo']])
+	assert.deepEqual((await args('strike', { target: `hold:${PR}`, undo: false })).map(w => w.args), [['strike', 'DM-7', `hold:${PR}`, '--expect-round', '1']])
+	assert.deepEqual((await args('strike', { target: 'R1', undo: true })).map(w => w.args), [['strike', 'DM-7', 'R1', '--expect-round', '1', '--undo']])
 })
 
 test('approve goes in with the pins drawn and the send it said it covers', opts, async () => {
@@ -169,7 +172,7 @@ test('a report that offers no resolve is not resolved', opts, async () => {
 test('retry returns a failed round and wakes it; a stalled one is only woken, for what it waited on', opts, async () => {
 	const old = { updated_at: '2026-12-22T17:50:00Z' }
 	const failed = (_a, calls) => ({ json: calls.some(c => c.args[0] === 'retry') ? whole('DM-7', 'fixing') : whole('DM-7', 'failed') })
-	assert.deepEqual((await act('retry', { rev: 7, may_resume: false }, { show: failed })).writes.map(w => w.args), [['retry', 'DM-7'], put('retry', 'fixing')])
+	assert.deepEqual((await act('retry', { rev: 7, may_resume: false }, { show: failed })).writes.map(w => w.args), [RETRY, put('retry', 'fixing')])
 	const stalled = async (phase, requests = []) => {
 		const r = whole('DM-7', phase, old)
 		return (await act('retry', { rev: 7, may_resume: false }, { show: { json: { ...r, view: { ...r.view, at_work: true } } }, 'relay-list': { json: { ...relay(), requests } } })).writes.map(w => w.args)
@@ -190,10 +193,11 @@ test('drop is pinned to the round drawn and wakes nobody', opts, async () => {
 const needsYes = asks => request('DM-7', { result: { outcome: 'needs-yes', text: 'x', at: 'x', by: 's', asks, edits_cwd: '/home/jo/work/x' } })
 
 test('a yes puts the same request again with what it asked for', opts, async () => {
+	const again = more => [...put('triage approved', 'approved', more), '--expect-id', 'req-1']
 	const yes = req => act('yes', { request_id: 'req-1' }, { 'relay-list': { json: { ...relay(), requests: [req] } } })
-	assert.deepEqual((await yes(needsYes(['resume']))).writes.map(w => w.args), [put('triage approved', 'approved', ['--may-resume'])])
-	assert.deepEqual((await yes(needsYes(['resume', 'edits']))).writes.map(w => w.args), [put('triage approved', 'approved', ['--may-resume', '--allow-edits', '/home/jo/work/x'])])
-	assert.deepEqual((await yes({ ...needsYes(['edits']), may_resume: true })).writes.map(w => w.args), [put('triage approved', 'approved', ['--may-resume', '--allow-edits', '/home/jo/work/x'])])
+	assert.deepEqual((await yes(needsYes(['resume']))).writes.map(w => w.args), [again(['--may-resume'])])
+	assert.deepEqual((await yes(needsYes(['resume', 'edits']))).writes.map(w => w.args), [again(['--may-resume', '--allow-edits', '/home/jo/work/x'])])
+	assert.deepEqual((await yes({ ...needsYes(['edits']), may_resume: true })).writes.map(w => w.args), [again(['--may-resume', '--allow-edits', '/home/jo/work/x'])])
 })
 
 test('a yes to a question since replaced or answered writes nothing', opts, async () => {
@@ -480,7 +484,7 @@ test('a session marked as handing off is not woken, one whose record cannot be r
 test('a yes keeps what the request carried already', opts, async () => {
 	const req = { ...needsYes(['resume']), picked: true, manual: false, allow_edits: '/before' }
 	const { writes } = await act('yes', { request_id: 'req-1' }, { 'relay-list': { json: { ...relay(), requests: [req] } } })
-	assert.deepEqual([writes[0].args.includes('--picked'), writes[0].args.includes('--manual'), writes[0].args.slice(-8, -6)], [true, false, ['/before', '--session']])
+	assert.deepEqual([writes[0].args.includes('--picked'), writes[0].args.includes('--manual'), writes[0].args[writes[0].args.indexOf('--allow-edits') + 1]], [true, false, '/before'])
 })
 
 test('a press from a phone whose clock is ahead runs nothing', opts, async () => {
@@ -521,8 +525,8 @@ test('a strike answers by what it is of', opts, async () => {
 
 const asksYes = (over = {}) => request('DM-7', { result: { outcome: 'needs-yes', text: 'It is not running.', at: 'x', by: 's', asks: ['resume'] }, ...over })
 const listing = (...requests) => ({ 'relay-list': { json: { ...relay(), requests } } })
-const listed = (phase, over = {}) => ({ d: { rounds: [round('DM-7', phase, over)] } })
-const decline = (answers, over = listed('approved')) => act('decline', { request_id: 'req-1' }, answers, over)
+const decline = answers => act('decline', { request_id: 'req-1' }, { show: { json: whole('DM-7', 'approved') }, ...answers })
+const MOVED = { state: 'done', text: 'Not sent. Its round has moved on since, so it was left as it is.' }
 
 test('a press that waits on a yes can be withdrawn, and stays recorded as one its session was not told of', opts, async () => {
 	const { result, writes } = await decline(listing(asksYes()))
@@ -547,33 +551,31 @@ test('a press that no longer waits on that yes is not withdrawn', opts, async ()
 })
 
 const newTriage = asksYes({ what: 'triage requested', phase: 'requested' })
-const begun = over => ({ show: { json: whole('DM-7', 'requested', { owner: null, rows: [], rev: 1, ...over }) } })
+const begun = over => ({ show: { json: whole('DM-7', 'requested', { owner: null, rows: [], rev: 5, ...over }) } })
 
 test('a new triage that is not sent takes its round with it', opts, async () => {
-	const { result, writes } = await decline({ ...listing(newTriage), ...begun() }, listed('requested'))
-	assert.deepEqual(writes.map(w => w.args), [['relay-clear', 'DM-7', '--expect-id', 'req-1'], ['drop', 'DM-7', '--expect-round', '1', '--expect-rev', '1']])
+	const { result, writes } = await decline({ ...listing(newTriage), ...begun() })
+	assert.deepEqual(writes.map(w => w.args), [['relay-clear', 'DM-7', '--expect-id', 'req-1'], ['drop', 'DM-7', '--expect-round', '1', '--expect-rev', '5']])
 	assert.deepEqual(result, { state: 'done', text: 'Not sent, and its round was dropped.' })
 })
 
 test('a round that went on without the press that is not sent is left as it is', opts, async () => {
-	const left = { state: 'done', text: 'Not sent. Its round has moved on since, so it was left as it is.' }
 	const owner = { session_id: 'owner-1', env: 'WSL', cwd: '/x' }
 	for (const now of [begun({ round: 2 }), begun({ phase: 'triaging' }), begun({ owner })]) {
-		const { result, writes } = await decline({ ...listing(newTriage), ...now }, listed('requested'))
-		assert.deepEqual([result, writes.length], [left, 1])
+		const { result, writes } = await decline({ ...listing(newTriage), ...now })
+		assert.deepEqual([result, writes.length], [MOVED, 1])
 	}
-	const taken = await decline({ ...listing(newTriage), ...begun(), drop: { error: 'its revision is 2, not 1', code: 4 } }, listed('requested'))
-	assert.deepEqual([taken.result, taken.writes.length], [left, 2], 'somebody took it up in between')
-	assert.deepEqual((await decline(listing(asksYes()), listed('fixing'))).result, left)
-	assert.deepEqual((await decline(listing(asksYes()), listed('approved', { round: 2 }))).result, left)
+	const taken = await decline({ ...listing(newTriage), ...begun(), drop: { error: 'its revision is 2, not 1', code: 4 } })
+	assert.deepEqual([taken.result, taken.writes.length], [MOVED, 2], 'somebody took it up in between')
+	for (const now of [whole('DM-7', 'fixing'), whole('DM-7', 'approved', { round: 2 })]) assert.deepEqual((await decline({ ...listing(asksYes()), show: { json: now } })).result, MOVED)
 })
 
 test('a new triage whose round could not be read or dropped can be sent after all', opts, async () => {
 	const untold = { key: 'DM-7', round: 1, phase: 'requested', what: 'triage requested', env: 'WSL' }
-	for (const failing of [{ show: { error: 'disk full', code: 1 } }, { ...begun(), drop: { error: 'disk full', code: 1 } }]) {
-		const { result } = await decline({ ...listing(newTriage), ...failing }, listed('requested'))
-		assert.deepEqual([result.state, result.untold, /^Not sent\. It stays recorded/.test(result.text)], ['done', untold, true])
-	}
+	const unread = await decline({ ...listing(newTriage), show: { error: 'disk full', code: 1 } })
+	assert.deepEqual(unread.result, { state: 'done', text: 'Not sent. It stays recorded.', untold }, 'what it offers is not known')
+	const busy = await decline({ ...listing(newTriage), ...begun(), drop: { error: 'disk full', code: 1 } })
+	assert.deepEqual(busy.result, { state: 'done', text: 'Not sent. It stays recorded: Retry sends it after all, or Drop ends the round.', untold })
 })
 
 test('a handoff between rounds is ended, and no other', opts, async () => {
@@ -641,7 +643,7 @@ test('a round that offers no Retry takes none, a failed one that is handed off i
 		assert.deepEqual([result, writes], [no, []])
 	}
 	const { writes } = await act('retry', { rev: 7 }, { show: (_a, calls) => ({ json: calls.some(c => c.args[0] === 'retry') ? { ...failed, phase: 'fixing', failure: null } : failed }) })
-	assert.deepEqual(writes.map(w => w.args), [['retry', 'DM-7'], put('retry', 'fixing')])
+	assert.deepEqual(writes.map(w => w.args), [RETRY, put('retry', 'fixing')])
 })
 
 test('Retry without the page\'s code goes by the bridge\'s own look', opts, async () => {
@@ -651,26 +653,30 @@ test('Retry without the page\'s code goes by the bridge\'s own look', opts, asyn
 	assert.deepEqual(stalled.writes.map(w => w.args), [put('retry', 'fixing')])
 	assert.match((await act('retry', { rev: 7 }, {}, { d: without })).result.text, /is not stalled/)
 	const failed = await act('retry', { rev: 7 }, { show: { json: whole('DM-7', 'failed') } }, { d: without })
-	assert.deepEqual(failed.writes[0].args, ['retry', 'DM-7'])
+	assert.deepEqual(failed.writes[0].args, RETRY)
 })
 
 test('what the phone is offered is what a press on it is taken as', opts, async () => {
 	const seenAs = { true: 0, false: 0 }
-	const phases = ['triaging', 'triage-ready', 'approved', 'fixing', 'replies-ready', 'sending', 'sent', 'resolving', 'failed']
+	const phases = ['requested', 'triaging', 'triage-ready', 'approved', 'fixing', 'replies-ready', 'sending', 'sent', 'resolving', 'failed']
 	const presses = [null, 'refused', 'failed', 'needs-yes', 'delivered'].map(outcome => (outcome === null ? [] : [request('DM-7', { phase: 'approved', result: { outcome, text: 'x', at: 'x', by: 's', asks: ['resume'] } })]))
-	for (const phase of phases) for (const status of ['idle', 'busy', 'waiting', null]) for (const requests of presses) for (const updated_at of [lateBy.updated_at, '2026-12-22T17:59:50Z']) {
+	const stale = { WSL: { at: relay().beats.WSL, seenAt: NOW - 600_000 } }
+	for (const phase of phases) for (const seen of [{}, stale]) for (const status of ['idle', 'busy', 'waiting', null]) for (const requests of presses) for (const updated_at of [lateBy.updated_at, '2026-12-22T17:59:50Z']) {
 		for (const [open_queries, untold, handing_off] of [[[], {}, false], [['A1'], {}, true], [[], { 'DM-7': { round: 1, phase: 'approved', what: 'triage approved', env: 'WSL' } }, true]]) {
-			const at_work = ['triaging', 'approved', 'fixing', 'sending', 'resolving'].includes(phase)
-			const r = whole('DM-7', phase, { updated_at, failure: phase === 'failed' ? { step: 'x', why: 'x', phase: 'fixing', at: 'x' } : null })
+			// One nobody has taken up is judged by the session woken for it.
+			const owner = phase === 'requested' ? { owner: null } : {}
+			const woken = phase === 'requested' ? { 'DM-7': { sessionId: 'owner-1', env: 'WSL' } } : {}
+			const at_work = ['requested', 'triaging', 'approved', 'fixing', 'sending', 'resolving'].includes(phase)
+			const r = whole('DM-7', phase, { updated_at, failure: phase === 'failed' ? { step: 'x', why: 'x', phase: 'fixing', at: 'x' } : null, ...owner })
 			const now = { ...r, view: { ...r.view, at_work, open_queries } }
 			const heard = { ...relay(), requests }
 			if (status === null) heard.live.WSL = []
 			else heard.live.WSL[0].status = status
-			const list = round('DM-7', phase, { at_work, updated_at, handing_off })
-			const { way } = drawRound(rules, { round: now }, { listed: list, relay: heard, seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {}, untold, roundRules, line: null })
-			const over = { d: { relay: heard, untold, rounds: [list] } }
+			const list = round('DM-7', phase, { at_work, updated_at, handing_off, ...owner })
+			const { way } = drawRound(rules, { round: now }, { listed: list, relay: heard, seen, nowMs: NOW, merges: {}, respondOn: false, woken, untold, roundRules, line: null })
+			const over = { d: { relay: heard, untold, rounds: [list], woken, seen } }
 			const answers = { show: { json: now }, 'relay-list': { json: heard } }
-			const why = JSON.stringify([phase, status, requests[0]?.result.outcome, updated_at, open_queries, untold, handing_off])
+			const why = JSON.stringify([phase, seen, status, requests[0]?.result.outcome, updated_at, open_queries, untold, handing_off])
 			assert.equal((await act('retry', { rev: 7 }, answers, over)).result.state, way.retry ? 'done' : 'refused', why)
 			assert.equal((await act('end_handoff', {}, answers, over)).result.state, way.end_handoff ? 'done' : 'refused', why)
 			seenAs[way.retry]++
@@ -684,4 +690,53 @@ test('replies that went by themselves, their round unreadable after, are kept as
 	const run = async (_tool, a) => (a[0] !== 'show' ? { json: {} } : shown++ === 0 ? { json: whole('DM-7', 'replies-ready', { round: 4 }) } : { error: 'disk full', code: 1 })
 	const answer = await sendCovered('DM-7', 4, {}, { run, rules, relay: relay(), seen: {}, untold: {}, now: () => NOW, sleep: async () => {} })
 	assert.deepEqual(answer.untold, { key: 'DM-7', round: 4, phase: 'sending', what: 'send pressed', env: null })
+})
+
+test('a press withdrawn on a round that offers no Retry is said to stay recorded, and no more', opts, async () => {
+	const asked = asksYes({ what: 'question answered', phase: 'triage-ready' })
+	const untold = { key: 'DM-7', round: 1, phase: 'triage-ready', what: 'question answered', env: 'WSL' }
+	const at = async (over, d = {}) => (await act('decline', { request_id: 'req-1' }, { ...listing(asked), show: { json: whole('DM-7', 'triage-ready', over) } }, { d })).result
+	const no = { state: 'done', text: 'Not sent. It stays recorded.', untold }
+	assert.deepEqual(await at({ handoff: { from: {}, round: 1 } }), no)
+	assert.match((await at({})).text, /Retry sends it after all/)
+	assert.deepEqual(await at({}, { roundRules: null }), no, 'without the page\'s code none is offered')
+	const broken = { ...roundRules, wayOut: () => { throw new Error('x') } }
+	assert.deepEqual(await at({}, { roundRules: broken }), no, 'it was withdrawn all the same')
+})
+
+test('a press whose round is gone is not kept', opts, async () => {
+	const gone = { show: { error: 'DM-7 has no round', code: 2 } }
+	for (const asked of [newTriage, asksYes()]) {
+		const { result, writes } = await decline({ ...listing(asked), ...gone })
+		assert.deepEqual([result, writes.length], [MOVED, 1])
+	}
+})
+
+test('a drop whose answer was lost is looked up', opts, async () => {
+	const lost = { ...listing(newTriage), drop: { error: 'timed out after 60 s', code: null } }
+	const after = phase => (_a, calls) => ({ json: { ...begun().show.json, phase: calls.some(c => c.args[0] === 'drop') ? phase : 'requested' } })
+	assert.equal((await decline({ ...lost, show: after('dropped') })).result.text, 'Not sent, and its round was dropped.')
+	assert.match((await decline({ ...lost, show: after('requested') })).result.text, /It stays recorded/)
+})
+
+test('earlier rounds too large to go out are not kept', opts, async () => {
+	const comment = 'é'.repeat(1024 * 1024)
+	const of = n => Array.from({ length: n }, (_, i) => whole('DM-7', 'sent', { round: i + 1, rows: [{ ...whole('DM-7').rows[0], comment }] }))
+	const at = async rounds => (await act('earlier', {}, { rounds: { json: rounds } })).result
+	assert.equal((await at(of(1))).earlier.rounds.length, 1)
+	assert.deepEqual(await at(of(2)), { state: 'failed', text: 'The earlier rounds of DM-7 are too large to show here.' })
+})
+
+test('the earlier rounds are held under the key as the store has it', opts, async () => {
+	const { result } = await act('earlier', { key: 'dm-7' }, { rounds: { json: [] } })
+	assert.equal(result.earlier.key, 'DM-7')
+})
+
+test('a yes to a press withdrawn since it was read sends nothing', opts, async () => {
+	const sent = await act('yes', { request_id: 'req-1' }, listing(asksYes()))
+	const { args } = sent.writes[0]
+	assert.deepEqual([args[0], args[args.indexOf('--expect-id') + 1]], ['relay-put', 'req-1'])
+	const { result } = await act('yes', { request_id: 'req-1' }, { ...listing(asksYes()), 'relay-put': { error: 'the relay request for DM-7 is no longer the press this yes answers', code: 4 } })
+	assert.deepEqual(result, { state: 'refused', text: 'The press on DM-7 no longer waits on that yes, so nothing was sent.' })
+	assert.equal((await act('retry', { rev: 7 }, {}, { d: { untold: { 'DM-7': { round: 1, phase: 'triage-ready', what: 'question answered', env: 'WSL' } } } })).writes[0].args.includes('--expect-id'), false)
 })

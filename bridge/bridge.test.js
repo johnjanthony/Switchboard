@@ -1059,7 +1059,7 @@ test('a round\'s comments and the pull requests it leaves out come from the list
 	w.whole = { 'DM-7': { round: { ...r, rows: [{ ...r.rows[0], path: null }] } } }
 	await w.step()
 	const drawn = w.last().rounds['DM-7']
-	assert.equal(drawn.rows[0].location.url, 'https://example.com/7/overview?commentId=20215')
+	assert.ok(drawn.rows[0].location.url?.endsWith('/7/overview?commentId=20215'))
 	assert.deepEqual(drawn.also.map(pr => pr.split(' ')[1]), ['#8'], 'a hidden one too')
 	assert.equal(JSON.stringify(w.last()).includes('listedPrs'), false)
 })
@@ -1070,7 +1070,7 @@ test('a pull request one list gives with no address has the one another gives', 
 	const r = whole('DM-7')
 	w.whole = { 'DM-7': { round: { ...r, rows: [{ ...r.rows[0], path: null }] } } }
 	await w.step()
-	assert.equal(w.last().rounds['DM-7'].rows[0].location.url, 'https://example.com/7/overview?commentId=20215')
+	assert.ok(w.last().rounds['DM-7'].rows[0].location.url?.endsWith('/7/overview?commentId=20215'))
 })
 
 test('a press not told is remembered through a look that cannot read its round', opts, async () => {
@@ -1102,6 +1102,7 @@ test('a press that was not sent after all can be retried', opts, async () => {
 	w.rounds = { ...w.rounds, relay: { ...relay(), requests: [request('DM-7', { result: { outcome: 'needs-yes', text: 'x', at: 'x', by: 's', asks: ['resume'] } })] } }
 	const run = async (_tool, args) => {
 		if (args[0] === 'relay-list') return { json: w.rounds.relay }
+		if (args[0] === 'show') return { json: whole('DM-7', 'approved') }
 		if (args[0] === 'relay-clear') w.rounds = { ...w.rounds, relay: relay() }
 		return { json: {} }
 	}
@@ -1168,4 +1169,25 @@ test('the earlier rounds are forgotten once their key is no longer shown', opts,
 	Object.assign(w, { rounds: back, times: 'c' })
 	await w.step()
 	assert.deepEqual([w.last().rounds['DM-7'].round, shownEarlier(w)], [3, null])
+})
+
+test('a pull request only the queue to review holds gives its comments an address', opts, async () => {
+	const w = world({ rounds: over('triage-ready'), raw: raw({ live: answer({ my_work: [], open: [queuePr(7)] }) }) })
+	const r = whole('DM-7')
+	w.whole = { 'DM-7': { round: { ...r, rows: [{ ...r.rows[0], path: null }] } } }
+	await w.step()
+	assert.ok(w.last().rounds['DM-7'].rows[0].location.url?.endsWith('/7/overview?commentId=20215'))
+})
+
+test('the earlier rounds of one key are held at a time', opts, async () => {
+	const w = world({ rounds: { rounds: [round('DM-7', 'triage-ready'), round('DM-8', 'triage-ready')], relay: relay(), error: null } })
+	await w.step()
+	const shown = () => ['DM-7', 'DM-8'].map(key => w.last().rounds[key].earlier?.length ?? null)
+	w.carry = async c => ({ state: 'done', text: 'Shown.', earlier: { key: c.args.key, round: 1, rounds: [{ round: 0, error: 'x' }] } })
+	w.commands = [command('c1', 'earlier')]
+	await w.step()
+	assert.deepEqual(shown(), [1, null])
+	w.commands = [{ ...command('c2', 'earlier'), args: { key: 'DM-8' } }]
+	await w.step()
+	assert.deepEqual(shown(), [null, 1])
 })

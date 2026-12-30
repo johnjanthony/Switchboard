@@ -57,9 +57,13 @@ test('a refused triage\'s round is dropped once, pinned, and its reason kept', o
 })
 
 test('a refused triage somebody took up meanwhile is left alone', opts, async () => {
-	for (const now of [whole('DM-7', 'triaging'), whole('DM-7', 'requested', { owner: null, round: 2 })]) {
-		assert.deepEqual((await go({ ...refusal, answers: { show: { json: now } } })).writes, [])
+	for (const show of [{ json: whole('DM-7', 'triaging') }, { json: whole('DM-7', 'requested', { owner: null, round: 2 }) }, { error: 'DM-7 has no round', code: 2 }]) {
+		const first = await go({ ...refusal, answers: { show } })
+		assert.deepEqual([first.writes, first.logged], [[], []])
+		assert.deepEqual((await go({ ...refusal, answers: { show }, made: first.made })).calls, [], 'it is settled, and not looked at again')
 	}
+	const unread = await go({ ...refusal, answers: { show: { error: 'locked', code: 1 } } })
+	assert.equal((await go({ ...refusal, answers: { show: { error: 'locked', code: 1 } }, made: unread.made })).calls.length, 1, 'one that could not be read is')
 })
 
 test('a refused approval drops nothing', opts, async () => {

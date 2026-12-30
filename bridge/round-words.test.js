@@ -211,7 +211,6 @@ test('an earlier round is named by its number, phase, day and start', opts, () =
 	assert.equal(past({}), 'Round 2 · responded · 2026-12-28 · started from the pane')
 	assert.deepEqual([past({ mode: 'chat' }), past({ mode: 'offer' })].map(l => l.split(' · ')[3]), ['started in chat', 'offered with no triage'])
 	assert.equal(past({ mode: 'later', updated_at: undefined }), 'Round 2 · responded')
-	assert.equal(pastLabel(roundRules, { round: 2, error: 'x' }), 'Round 2')
 })
 
 /** The text of the drawn box keyed `key` in `drawn`, or null. */
