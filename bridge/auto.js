@@ -4,6 +4,7 @@
 // (source.ts autoLook, register.tsx autoTriageLook), since that code cannot be called from outside it.
 
 import { joinRows } from './lists.js'
+import { withoutPaths } from './rounds.js'
 
 const FINDINGS = 'findings-store-tool/findings_store_tool.py'
 // The environment the bridge runs in, as cerebro names it.
@@ -207,7 +208,7 @@ function triageNext(auto, rules, c) {
 }
 
 /** The page while cerebro's code for it cannot be used: `why`, and nothing else. */
-export const noAuto = why => ({ v: 1, read_at: null, errors: { settings: null, cerebro: why }, pane_open: null, team: null, reviews: null, triage: null })
+export const noAuto = why => ({ v: 1, read_at: null, errors: { settings: null, cerebro: withoutPaths(why) }, pane_open: null, team: null, reviews: null, triage: null })
 
 /** What each window needs by one set of limits, and whether less than that is left, or nobody knows. */
 function limitsOf(auto, readings, limits, nowMs) {

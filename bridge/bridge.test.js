@@ -1203,3 +1203,20 @@ test('why a read failed is posted without where on this machine it was', opts, a
 	await w.step(READ_EVERY_MS)
 	assert.ok(Object.values(w.last().errors).includes('it was not found: known.json names none'))
 })
+
+test('why the usage page cannot be shown is posted without where on this machine it was', opts, async () => {
+	const why = 'could not read C:\\Users\\Jo Doe\\plugins\\page.ts: denied'
+	const at = async (loaded, over = {}) => {
+		const w = world(over)
+		w.loaded = loaded instanceof Error ? loaded : { ...w.loaded, ...loaded }
+		await w.step()
+		return JSON.stringify(w.last().auto)
+	}
+	const throws = () => { throw new Error(why) }
+	const broken = Object.fromEntries(Object.keys(autoRules).map(name => [name, typeof autoRules[name] === 'function' ? throws : autoRules[name]]))
+	for (const loaded of [new Error(why), { auto: null, autoError: why }, { auto: broken }]) {
+		const page = await at(loaded)
+		assert.ok(page.includes('could not read page.ts: denied'), page)
+		assert.equal(page.includes('Jo Doe'), false)
+	}
+})
