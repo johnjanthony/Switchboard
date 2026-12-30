@@ -697,7 +697,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
 						// Ended conversations stay visible in the list so users can review the
 						// history and hide them manually when no longer wanted. ConversationRowComposable
-						// gates state-mutating actions (Combine, End) on isActive=state=="active".
+						// offers End only while isActive=state=="active".
 
 						val membersNode = convNode.child("members_active")
 						val members = membersNode.children.mapNotNull { memberNode ->
@@ -1237,24 +1237,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 	}
 
 	/**
-	 * Convene one or more sessions into a conversation - either a brand-new one ("new") or
-	 * an existing conversation id. Deliberately does NOT touch away mode: convening is a
-	 * routing operation, not a spawn, and must not have the side effect of forcing away mode on.
-	 */
-	fun conveneSessions(sessionIds: List<String>, target: String, title: String?) {
-		val record = mutableMapOf<String, Any>(
-			"session_ids" to sessionIds,
-			"target" to target,
-			"issued_at" to nowIso(),
-		)
-		if (!title.isNullOrBlank()) record["title"] = title
-		writeReporting(database.getReference("convene_commands").push(), record, "convene")
-	}
-
-	/**
-	 * Push free-form phone-typed text into a conversation's message queue. Like
-	 * conveneSessions, this is a routing operation, not a spawn, and deliberately does
-	 * NOT touch away mode.
+	 * Push free-form phone-typed text into a conversation's message queue. This is a
+	 * routing operation, not a spawn, and deliberately does NOT touch away mode.
 	 */
 	fun sendMessageToConversation(convId: String, text: String) {
 		writeReporting(
@@ -1328,14 +1312,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 		)
 		if (newPrompt != null) record["prompt"] = newPrompt
 		writeReporting(database.getReference("spawn_commands").push(), record, "resume conversation")
-	}
-
-	fun combineConversations(sourceConversationId: String, targetConversationId: String) {
-		writeReporting(database.getReference("combine_commands").push(), mapOf(
-			"source_conversation_id" to sourceConversationId,
-			"target_conversation_id" to targetConversationId,
-			"issued_at" to nowIso(),
-		), "combine")
 	}
 
 	// --- Status request (phone -> server command queue) ---

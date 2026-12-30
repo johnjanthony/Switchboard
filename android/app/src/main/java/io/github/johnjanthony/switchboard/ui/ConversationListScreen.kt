@@ -74,7 +74,6 @@ fun ConversationListScreen(
 	onPullRequestsClick: () -> Unit = {},
 	resumableByConvId: Map<String, Boolean> = emptyMap(),
 	onResumeClick: (conversationId: String) -> Unit = {},
-	onCombineClick: (conversationId: String) -> Unit = {},
 	onEndClick: (conversationId: String) -> Unit = {},
 	rings: Map<String, WidgetRing> = emptyMap(),
 	quota: WidgetQuota? = null,
@@ -216,7 +215,6 @@ fun ConversationListScreen(
 							onHide = { onHideConversation(row) },
 							onUnhide = { onUnhideConversation(row) },
 							onResumeClick = onResumeClick,
-							onCombineClick = onCombineClick,
 							onEndClick = onEndClick,
 							contextRing = listRowContextRing(row.members, rings),
 						)
@@ -244,7 +242,6 @@ fun ConversationListScreen(
 									onHide = { onHideConversation(row) },
 									onUnhide = { onUnhideConversation(row) },
 									onResumeClick = onResumeClick,
-									onCombineClick = onCombineClick,
 									onEndClick = onEndClick,
 									contextRing = listRowContextRing(row.members, rings),
 								)

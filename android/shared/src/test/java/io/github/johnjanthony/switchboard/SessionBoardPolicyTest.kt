@@ -231,63 +231,27 @@ class SessionBoardPolicyTest {
 		assertEquals(1, sessionBadgeCount(sessions, acks = emptyMap()))
 	}
 
-	// --- sessionWakeLabel ---
+	// --- isSessionResumable ---
 
 	@Test
-	fun `wake label for awaiting_agent`() {
-		assertEquals("wakes instantly", sessionWakeLabel(rec(state = "awaiting_agent")))
-	}
-
-	@Test
-	fun `wake label for awaiting_human`() {
-		assertEquals("wakes on next phone answer", sessionWakeLabel(rec(state = "awaiting_human")))
-	}
-
-	@Test
-	fun `wake label for active`() {
-		assertEquals("wakes at end of current turn", sessionWakeLabel(rec(state = "active")))
-	}
-
-	@Test
-	fun `wake label for idle`() {
-		assertEquals("wakes on your next prompt", sessionWakeLabel(rec(state = "idle")))
-	}
-
-	@Test
-	fun `wake label for ended and lost`() {
-		assertEquals("Resume into conversation", sessionWakeLabel(rec(state = "ended")))
-		assertEquals("Resume into conversation", sessionWakeLabel(rec(state = "lost")))
-	}
-
-	@Test
-	fun `wake label is blank for an unrecognized state`() {
-		assertEquals("", sessionWakeLabel(rec(state = "weird")))
-	}
-
-	// --- isSessionSelectable / isSessionResumable ---
-
-	@Test
-	fun `live states are selectable but not resumable`() {
+	fun `live states are not resumable`() {
 		for (state in listOf("active", "idle", "awaiting_human", "awaiting_agent")) {
-			assertTrue("state=$state should be selectable", isSessionSelectable(rec(state = state)))
 			assertFalse("state=$state should not be resumable", isSessionResumable(rec(state = state)))
 		}
 	}
 
 	@Test
-	fun `terminal states with a cwd are selectable and resumable`() {
+	fun `terminal states with a cwd are resumable`() {
 		for (state in listOf("ended", "lost")) {
 			val r = rec(state = state, cwd = "C:\\Work\\Switchboard")
-			assertTrue("state=$state should be selectable", isSessionSelectable(r))
 			assertTrue("state=$state should be resumable", isSessionResumable(r))
 		}
 	}
 
 	@Test
-	fun `terminal states without a cwd are neither selectable nor resumable`() {
+	fun `terminal states without a cwd are not resumable`() {
 		for (state in listOf("ended", "lost")) {
 			val r = rec(state = state, cwd = "")
-			assertFalse("state=$state should not be selectable", isSessionSelectable(r))
 			assertFalse("state=$state should not be resumable", isSessionResumable(r))
 		}
 	}

@@ -120,12 +120,6 @@ class ConversationPolicyTest {
 	}
 
 	@Test
-	fun `pickerTargets excludes the given id`() {
-		val all = listOf(conv("a", "active"), conv("b", "active"))
-		assertEquals(listOf("b"), pickerTargets(all, excludeId = "a").map { it.id })
-	}
-
-	@Test
 	fun `unread zeroes only for the open row in the foreground`() {
 		assertTrue(shouldZeroUnreadOnArrival("conv-1", "conv-1", appForeground = true))
 	}

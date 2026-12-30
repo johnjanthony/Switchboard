@@ -66,7 +66,6 @@ import android.widget.Toast
 import io.github.johnjanthony.switchboard.ui.UsageScreen
 import io.github.johnjanthony.switchboard.ui.AdminNotificationsScreen
 import io.github.johnjanthony.switchboard.ui.BulkRespondDialog
-import io.github.johnjanthony.switchboard.ui.CombineDialog
 import io.github.johnjanthony.switchboard.ui.MarkdownViewerScreen
 import io.github.johnjanthony.switchboard.ui.ConversationListScreen
 import io.github.johnjanthony.switchboard.ui.ConversationViewScreen
@@ -213,7 +212,6 @@ private fun SwitchboardNavHost(
 	var showSpawnDialog by remember { mutableStateOf(false) }
 	// T-027 dialogs
 	var resumeConversationId by remember { mutableStateOf<String?>(null) }
-	var combineConversationId by remember { mutableStateOf<String?>(null) }
 	var detailSession by remember {
 		mutableStateOf<io.github.johnjanthony.switchboard.network.RegistrySession?>(null)
 	}
@@ -314,7 +312,6 @@ private fun SwitchboardNavHost(
 				onPullRequestsClick = { navController.navigate("pull_requests") { launchSingleTop = true } },
 				resumableByConvId = resumableByConvId,
 				onResumeClick = { convId -> resumeConversationId = convId },
-				onCombineClick = { convId -> combineConversationId = convId },
 				onEndClick = { convId -> viewModel.endConversation(convId) },
 				rings = widgetRings,
 				quota = widgetQuota,
@@ -349,11 +346,6 @@ private fun SwitchboardNavHost(
 				},
 				onDetails = onSessionDetails,
 				onResume = { rec -> resumeSheetSession = rec },
-				onConvene = { ids, target, title ->
-					// conveneSessions never touches away mode - no away-mode toast here, unlike spawn/resume.
-					viewModel.conveneSessions(ids, target, title)
-					Toast.makeText(context, "Convene sent", Toast.LENGTH_SHORT).show()
-				},
 				onEnterGlobalAway = { viewModel.requestAwayModeToggle(null, true) },
 				onExitGlobalAway = { viewModel.requestAwayModeToggle(null, false) },
 			)
@@ -557,24 +549,6 @@ private fun SwitchboardNavHost(
 			)
 		} else {
 			resumeConversationId = null
-		}
-	}
-
-	combineConversationId?.let { sourceId ->
-		val source = activeConversations.firstOrNull { it.id == sourceId }
-		val targets = pickerTargets(activeConversations, excludeId = sourceId)
-		if (source != null) {
-			CombineDialog(
-				sourceConversation = source,
-				activeConversations = targets,
-				onDismiss = { combineConversationId = null },
-				onCombine = { targetId ->
-					viewModel.combineConversations(sourceId, targetId)
-					combineConversationId = null
-				},
-			)
-		} else {
-			combineConversationId = null
 		}
 	}
 

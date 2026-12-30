@@ -140,11 +140,9 @@ fun listRowContextRing(members: List<ConversationMember>, ringsBySessionId: Map<
 }
 
 /**
- * Conversations offered as a combine/spawn/convene target: active only, with an optional
- * conversation to exclude (the combine source). Ended conversations are never valid targets
- * (the server rejects them after the round-trip), so they are filtered out of the pickers
- * (REV-204). Filter only where a list feeds a picker; other call sites still need ended
- * conversations for title lookups.
+ * Conversations offered as a target by the spawn dialog and the resume sheet: active ones only,
+ * because the server rejects an ended one after the round-trip. Filter only where a list feeds a
+ * picker; other call sites still need ended conversations for title lookups.
  */
-fun pickerTargets(all: List<ConversationSummary>, excludeId: String? = null): List<ConversationSummary> =
-	all.filter { it.state == "active" && it.id != excludeId }
+fun pickerTargets(all: List<ConversationSummary>): List<ConversationSummary> =
+	all.filter { it.state == "active" }

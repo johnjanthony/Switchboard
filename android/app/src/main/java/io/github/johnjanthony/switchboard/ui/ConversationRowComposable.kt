@@ -145,7 +145,6 @@ fun ConversationRow(
 	onHide: () -> Unit,
 	onUnhide: () -> Unit,
 	onResumeClick: (conversationId: String) -> Unit = {},
-	onCombineClick: (conversationId: String) -> Unit = {},
 	onEndClick: (conversationId: String) -> Unit = {},
 	contextRing: WidgetRing? = null,
 ) {
@@ -352,12 +351,6 @@ fun ConversationRow(
 					enabled = resumable,
 					onClick = { onResumeClick(row.id); contextMenuOpen = false },
 				)
-				if (isActive) {
-					DropdownMenuItem(
-						text = { Text("Combine into…") },
-						onClick = { onCombineClick(row.id); contextMenuOpen = false },
-					)
-				}
 				if (row.hidden) {
 					DropdownMenuItem(
 						text = { Text("Unhide channel") },
@@ -382,8 +375,8 @@ fun ConversationRow(
 
 /**
  * Static row for the synthetic `_admin` pseudo-conversation (admin_notifications surface).
- * Lives outside the conversation model and renders as a notification banner - no
- * swipe-to-hide, no resume/combine/end menu. The preview is the newest notice (derived
+ * Lives outside the conversation model and renders as a notification banner, so it has
+ * neither swipe-to-hide nor a long-press menu. The preview is the newest notice (derived
  * client-side by adminConversationRow; there is no meta/preview behind it), and a click
  * opens the read-only AdminNotificationsScreen.
  */

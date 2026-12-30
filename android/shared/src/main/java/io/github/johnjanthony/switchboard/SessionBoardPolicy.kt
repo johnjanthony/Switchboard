@@ -5,10 +5,9 @@ import io.github.johnjanthony.switchboard.network.RegistrySession
 import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
-// --- Session registry board (convening chunk 4): pure derivations backing the phone Sessions
-// board. Mirrors the state buckets Operator's derive.js uses (isConvenable, needsAttention).
+// --- Session registry board: pure derivations backing the phone Sessions board. Mirrors the
+// state buckets Operator's derive.js uses (needsAttention).
 
-private val LIVE_STATES = setOf("active", "idle", "awaiting_human", "awaiting_agent")
 private val TERMINAL_STATES = setOf("ended", "lost")
 
 /** Display label for a session row: name -> sender -> cwd tail -> a placeholder. */
@@ -83,23 +82,9 @@ fun sessionNeedsAttention(rec: RegistrySession, ackIso: String?): Boolean {
 	return eventMs > ackMs
 }
 
-/** Hint for when a session will next resume, shown on the board row. */
-fun sessionWakeLabel(rec: RegistrySession): String = when (rec.state) {
-	"awaiting_agent" -> "wakes instantly"
-	"awaiting_human" -> "wakes on next phone answer"
-	"active" -> "wakes at end of current turn"
-	"idle" -> "wakes on your next prompt"
-	"ended", "lost" -> "Resume into conversation"
-	else -> ""
-}
-
 /** True for a terminal session with a known cwd - the only case a session can be resumed into. */
 fun isSessionResumable(rec: RegistrySession): Boolean =
 	rec.state in TERMINAL_STATES && rec.cwd.isNotBlank()
-
-/** True for a live session, or a terminal one that's resumable. Mirrors Operator's isConvenable. */
-fun isSessionSelectable(rec: RegistrySession): Boolean =
-	rec.state in LIVE_STATES || isSessionResumable(rec)
 
 /**
  * Split the registry into (live, ended) for the board's two sections. Live sessions are sorted

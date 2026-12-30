@@ -2,7 +2,6 @@ package io.github.johnjanthony.switchboard.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.layout.Box
@@ -16,21 +15,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.RadioButtonUnchecked
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.johnjanthony.switchboard.cwdTail
-import io.github.johnjanthony.switchboard.isSessionSelectable
 import io.github.johnjanthony.switchboard.lastLineOf
 import io.github.johnjanthony.switchboard.network.RegistrySession
 import io.github.johnjanthony.switchboard.parseIsoMs
@@ -60,13 +53,9 @@ private fun SessionLamp(state: String) {
 fun RegistrySessionRow(
 	rec: RegistrySession,
 	needsAttention: Boolean,
-	selectionMode: Boolean,
-	selected: Boolean,
-	wakeLabel: String,
 	conversationTitle: String?,
 	onClick: () -> Unit,
 	onLongPress: () -> Unit,
-	onToggleSelected: () -> Unit,
 	onLastWords: () -> Unit,
 ) {
 	// formatRelativeTime uses Instant.parse, which rejects the server's "+00:00" offset stamps.
@@ -75,15 +64,10 @@ fun RegistrySessionRow(
 	val relTime = formatRelativeTime(
 		parseIsoMs(rec.lastEventAt)?.let { java.time.Instant.ofEpochMilli(it).toString() }
 	)
-	// Non-selectable sessions (neither live nor resumable) can't be convene targets - dim the
-	// whole row in selection mode so their ineligibility reads at a glance, and fall back to the
-	// lamp instead of a check circle since there's nothing to check.
-	val selectable = isSessionSelectable(rec)
 
 	Row(
 		modifier = Modifier
 			.fillMaxWidth()
-			.alpha(if (selectionMode && !selectable) 0.5f else 1f)
 			.combinedClickable(onClick = onClick, onLongClick = onLongPress)
 			.padding(horizontal = 16.dp, vertical = 12.dp),
 		verticalAlignment = Alignment.CenterVertically,
@@ -94,18 +78,7 @@ fun RegistrySessionRow(
 				.padding(end = 6.dp),
 			contentAlignment = Alignment.CenterStart,
 		) {
-			if (selectionMode && selectable) {
-				Icon(
-					imageVector = if (selected) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
-					contentDescription = null,
-					tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-					// Own clickable, separate from the row's combinedClickable above: Compose
-					// delivers the tap to this inner target first, so it never also fires onClick.
-					modifier = Modifier.size(18.dp).clickable { onToggleSelected() },
-				)
-			} else {
-				SessionLamp(rec.state)
-			}
+			SessionLamp(rec.state)
 		}
 		Column(modifier = Modifier.weight(1f)) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
@@ -125,8 +98,7 @@ fun RegistrySessionRow(
 				ModelChip(rec, modifier = Modifier.padding(start = 8.dp))
 			}
 			Text(
-				text = if (selectionMode) wakeLabel
-					else "${cwdTail(rec.cwd)} · ${rec.surface}${rec.stateDetail?.let { " · $it" } ?: ""}",
+				text = "${cwdTail(rec.cwd)} · ${rec.surface}${rec.stateDetail?.let { " · $it" } ?: ""}",
 				style = MaterialTheme.typography.bodySmall,
 				color = MaterialTheme.colorScheme.onSurfaceVariant,
 				maxLines = 1,
@@ -150,7 +122,7 @@ fun RegistrySessionRow(
 					overflow = TextOverflow.Ellipsis,
 					modifier = Modifier
 						.fillMaxWidth()
-						.combinedClickable(enabled = !selectionMode, onClickLabel = "Read and reply", onClick = onLastWords, onLongClick = onLongPress)
+						.combinedClickable(onClickLabel = "Read and reply", onClick = onLastWords, onLongClick = onLongPress)
 						.padding(vertical = 6.dp),
 				)
 			}
