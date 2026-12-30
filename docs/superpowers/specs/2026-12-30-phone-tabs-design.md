@@ -81,13 +81,14 @@ Each tab keeps its scroll position and its open sections (Recently ended, the bo
 
 ## As built (2026-12-30)
 
-- **Commits:** `fc9a1a5` (Convene and Combine off the phone), `ab9affa` (the home page), `71ce286` (review fixes), and the docs commits around them.
+- **Commits:** `fc9a1a5` (Convene and Combine off the phone), `ab9affa` (the home page), `71ce286` and `86618b6` (review fixes), and the docs commits around them.
 - **As designed,** with these additions:
   - Each tab has the Tab role beside its selected state. Compose reports a selected node of any other role as checked, and a UI dump then shows no selected tab.
   - The quota bars keep the Scaffold's side inset, since a Scaffold insets its body and not its top bar.
-  - The pull request lists' refresh spinner is saved with the tab, so it is still there after a look at another tab.
+  - The pull request lists' refresh spinner is saved with the tab, so it is still there after a look at another tab, and its 30 s run from the pull, not from each return (`refreshWaitLeft`).
 - **Went with what only the removed parts used:** `sessionWakeLabel` and `isSessionSelectable`, `pickerTargets`' `excludeId`, `prMenuLabel`, and their tests.
-- **Checked:** 375 unit tests and both builds. On the emulator: each tab and its selected mark, the counts, the menu with its Spawn and Usage items, Usage from the quota bars on each tab, scroll position, Recently ended and the bot's list kept across tab switches, back out of the app from each tab, a pull request notification from another tab and from inside a conversation, and the long-press menus. The 30 instrumented tests pass.
+- **Checked:** 377 unit tests and both builds. On the emulator: each tab and its selected mark, the counts, the menu with its Spawn and Usage items, Usage from the quota bars on each tab, scroll position, Recently ended and the bot's list kept across tab switches, back out of the app from each tab, a pull request notification from another tab and from inside a conversation, and the long-press menus. The 30 instrumented tests pass.
 - **Not seen on a device:** the Chats body's sign-in and empty states under the header, a conversation opened from a Sessions row (a tap acknowledges a real session; Usage opened from that tab returned to it), and the saved refresh spinner.
-- **Reviews:** one per task and one of the whole change, each by a fresh reviewer. No finding in the code held up the build; the whole-change review found tracked docs that still gave the phone Combine and Convene, corrected with it.
-- **Found on real data:** the Chats count read "9+", from ten conversations with unread marks one to two weeks old and none with an open question.
+- **Reviews:** one per task, one of the whole change and one of the fixes, each by a fresh reviewer. No finding in the code held up the build; the whole-change review found tracked docs that still gave the phone Combine and Convene, corrected with it.
+- **Left as they are:** a pull request lists notification opens the PRs tab where it was left, not at its top (John, 2026-12-30). On a return after the 30 s the spinner slides away instead of not showing. The tabs are not grouped for a screen reader's "1 of 3".
+- **Found on real data:** the Chats count read "9+", from ten conversations with unread marks one to two weeks old and none with an open question. The rule stays (John, 2026-12-30); what raises and clears the unread count is the server's, and is T-355.
