@@ -36,7 +36,7 @@ Must not happen: a tab that loses its scroll position or its open sections when 
 ```
 
 - **The tabs** are icons with a count, where the Sessions and pull request buttons are today. The selected one is drawn in the theme's brass with a line under it; the others in the muted colour. A tap on the selected tab does nothing.
-- **The counts:** Sessions and pull requests as today (`sessionBadgeCount`, `prInbox.waiting`). Chats is new: the number of conversations in the list, the Admin row included and hidden ones not, whose own count (`displayCount`, the larger of unread messages and open questions) is above zero.
+- **The counts:** Sessions and pull requests as today (`sessionBadgeCount`, `prInbox.waiting`). Chats is new: the number of conversations in the list, hidden ones not, whose own count (`displayCount`, the larger of unread messages and open questions) is above zero.
 - **The pills** (stale, Claude's status, AWAY) and **the quota bars** are the list's own, unchanged. A tap on the bars opens Usage.
 - **The menu:** Check status, Stop status watch (while one runs), then under the divider Spawn new session and Usage. Sessions and Pull requests leave it.
 - The `+` button goes. The button on an empty conversation list stays.
@@ -64,7 +64,8 @@ Each tab keeps its scroll position and its open sections (Recently ended, the bo
 
 ## Calls made in the writing
 
-- The Admin row counts toward the Chats number, since it sits in that list and has a count of its own.
+- The Admin row never adds to the Chats number: the phone builds it without a count, and nothing records which notices John has read.
+- A tab restored after Android has killed the app in the background may be the one John left; only a cold start is held to Chats.
 - The route keeps its name, `list`.
 - The stale clock, which wakes the screen when the server's heartbeat goes stale, moves from the conversation list to the home page, so the pills and bars go grey on every tab.
 
