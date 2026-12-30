@@ -43,9 +43,8 @@ import io.github.johnjanthony.switchboard.PrRound
 import io.github.johnjanthony.switchboard.PrRoundState
 import io.github.johnjanthony.switchboard.PrSent
 import io.github.johnjanthony.switchboard.prConfirm
-import io.github.johnjanthony.switchboard.prPhaseWords
+import io.github.johnjanthony.switchboard.prPressAction
 import io.github.johnjanthony.switchboard.prPressCommand
-import io.github.johnjanthony.switchboard.prPressGrants
 import io.github.johnjanthony.switchboard.prPressName
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import kotlinx.coroutines.delay
@@ -86,7 +85,7 @@ fun PrRoundScreen(
 				title = {
 					Column {
 						Text(state.key.orEmpty(), maxLines = 1)
-						if (round != null) Text(prPhaseWords(round.phase), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+						if (round != null) Text(round.phaseWords, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
 					}
 				},
 				navigationIcon = {
@@ -127,12 +126,17 @@ private fun PressBar(round: PrRound?, ask: PrAsk, onPress: (PrRound, PrAction) -
 		Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 16.dp, vertical = 8.dp)) {
 			PrOutcome(ask, PRESS, Modifier.padding(vertical = 4.dp))
 			if (press == null) return@Column
-			if (!press.ok) Text(press.why.orEmpty(), color = Amber, style = MaterialTheme.typography.bodySmall)
+			val action = prPressAction(press)
 			Button(
-				onClick = { onPress(round, PrAction.valueOf(press.which.uppercase())) }, enabled = press.ok && !ask.busy(PRESS), modifier = Modifier.fillMaxWidth(),
+				onClick = { if (action != null) onPress(round, action) }, enabled = press.ok && action != null && !ask.busy(PRESS), modifier = Modifier.fillMaxWidth(),
 			) { Text(prPressName(press)) }
-			// What it grants, under the button and in its colour, so the button itself stays one word.
-			prPressGrants(press)?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
+			// What it grants is under the button and in its colour, so the button itself holds the press's name alone.
+			for (line in press.under) {
+				Text(
+					line.text, color = if (line.warn) Amber else MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall,
+					modifier = Modifier.padding(top = 4.dp),
+				)
+			}
 		}
 	}
 }
@@ -161,21 +165,22 @@ private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Uni
 		Text("This round could not be read${if (shown) ", so it is shown as it was" else ""}: ${round.problem}", color = Amber, style = MaterialTheme.typography.bodyMedium)
 	}
 	round.presses?.let { Text(it, style = small, color = dim) }
-	if (round.handoff != null) Text("Being handed off to a new session, which acts on it once it has taken over.", style = small, color = Amber)
-	round.failure?.let { Text("Failed at $it", style = MaterialTheme.typography.bodyMedium, color = Amber) }
-	if (round.stuck == "stalled") Text("Its session has not taken this up.", style = MaterialTheme.typography.bodyMedium, color = Amber)
+	for (line in round.lines) {
+		Text(line.text, style = MaterialTheme.typography.bodyMedium, color = if (line.warn) Amber else if (line.dim) dim else MaterialTheme.colorScheme.onSurface)
+	}
 	round.relay?.let { relay ->
-		Text(relay.line, style = MaterialTheme.typography.bodyMedium, color = if (relay.warn) Amber else dim)
+		// The state lines hold it already, unless they could not be made.
+		if (round.lines.none { it.text == relay.line }) Text(relay.line, style = MaterialTheme.typography.bodyMedium, color = if (relay.warn) Amber else dim)
 		val yes = relay.yes
 		if (yes != null && relay.id != null) {
 			TextButton(onClick = { ask.ask("relay", "yes", JSONObject().put("request_id", relay.id)) }, enabled = !ask.busy("relay")) { Text(yes) }
 		}
 	}
 	PrOutcome(ask, "relay")
-	if (round.stuck != null) {
+	round.way?.let { way ->
 		Row {
-			TextButton(onClick = { onAction(PrAction.RETRY) }, enabled = !ask.busy("state")) { Text("Retry") }
-			TextButton(onClick = { onAction(PrAction.DROP) }, enabled = !ask.busy("state")) { Text("Drop") }
+			if (way.retry) TextButton(onClick = { onAction(PrAction.RETRY) }, enabled = !ask.busy("state")) { Text("Retry") }
+			if (way.drop) TextButton(onClick = { onAction(PrAction.DROP) }, enabled = !ask.busy("state")) { Text("Drop") }
 		}
 	}
 	PrOutcome(ask, "state")
@@ -205,9 +210,6 @@ private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Uni
 
 	if (round.replies.isNotEmpty() || round.resets.isNotEmpty() || round.tickets.isNotEmpty()) {
 		PrHeading("Replies (${round.replies.size})")
-		if (round.phase == "replies-ready" && round.autoSendReasons.isNotEmpty()) {
-			Text("They wait for your Send: ${round.autoSendReasons.joinToString("; ")}", style = small, color = dim)
-		}
 		for (reply in round.replies) key(reply.id) { PrReplyPart(round, reply, ask) }
 		for (reset in round.resets) {
 			Row(verticalAlignment = Alignment.CenterVertically) {
@@ -224,7 +226,7 @@ private fun RoundBody(round: PrRound, ask: PrAsk, summary: @Composable () -> Uni
 			PrOutcome(ask, reset.id)
 		}
 		for (ticket in round.tickets) Text(ticket.replaceFirstChar(Char::uppercase), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp))
-		round.topComment?.let { Text("Also posts: $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp)) }
+		round.topComment?.let { Text("Also posts: ${it.text}", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 4.dp)) }
 	}
 
 	if (round.report != null) {

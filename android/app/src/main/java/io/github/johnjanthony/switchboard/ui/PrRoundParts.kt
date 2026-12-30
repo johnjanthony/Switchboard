@@ -300,8 +300,7 @@ fun PrReplyPart(round: PrRound, reply: PrReply, ask: PrAsk) {
 					Small("Edited by you")
 				}
 			}
-			val with = reply.tasks + reply.commits.map { "commit: $it" } + listOfNotNull(reply.tests?.let { "tests: $it" })
-			if (with.isNotEmpty()) Small(with.joinToString(" · "))
+			if (reply.facts.isNotEmpty()) Small(reply.facts.joinToString(" · "))
 			PrTextEntry(ask, reply.id, "Edit...", "edit", "${round.key}#${round.round}#${reply.id}", reply.rev, enabled = waits,
 				initial = reply.edit?.takeIf { !reply.editStale } ?: reply.reply, send = "Save",
 			) { text, rev ->

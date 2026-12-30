@@ -5,7 +5,7 @@ import org.json.JSONException
 import org.json.JSONObject
 
 /** The session a press goes to; [running] is null when nobody on that side can tell. [env] is cerebro's `WIN` or `WSL`. */
-data class PrSession(val env: String, val name: String, val running: Boolean?)
+data class PrSession(val env: String, val name: String, val running: Boolean?, val id: String? = null)
 
 /**
  * What starting a triage of [key] takes: its pull requests, and the session recorded for it, or with none the environments
@@ -16,9 +16,19 @@ data class PrTriage(
 	val key: String, val prs: List<String>, val target: PrSession?, val receiver: Boolean, val offer: List<String>, val why: String?, val last: String?,
 )
 
+/** A line of text about the round: [warn] and [dim] are its colour, and [cut] says a long one may be shortened. */
+data class PrSaid(val text: String, val warn: Boolean, val dim: Boolean = false, val cut: Boolean = false)
+
+/** The ways out of the round as it stands. */
+data class PrWay(val retry: Boolean, val drop: Boolean, val endHandoff: Boolean)
+
+/** The next triage: under way ([starting]), waiting for a teammate ([busy]), or to be started with [triage]. */
+data class PrNext(val starting: Boolean, val busy: String?, val triage: PrTriage?)
+
+/** [stop] is why it is left out, a warning only when [stopWarn]; [details] is what the round does to it, a line each. */
 data class PrRoundPr(
 	val pr: String, val title: String?, val source: String?, val target: String?, val hold: Boolean, val holdStruck: Boolean, val stop: String?,
-	val ahead: List<String>,
+	val stopWarn: Boolean, val details: List<String>, val ahead: List<String>,
 )
 
 data class PrQuestion(val id: String, val row: String?, val text: String, val recommendation: String?, val answer: String?)
@@ -26,37 +36,65 @@ data class PrQuestion(val id: String, val row: String?, val text: String, val re
 /** Something asked about a row; [note] is the session's answer, null until there is one. */
 data class PrQuery(val text: String, val note: String?)
 
+/** Where in the code a comment stands, and the link to it when there is one. */
+data class PrLocation(val text: String, val url: String?)
+
 /**
  * A reviewer's point as the session judged it. [effective] is John's ruling while one stands, else [verdict]; [rulingStale]
- * once the session wrote the row again after his ruling, which then counts no more.
+ * once the session wrote the row again after his ruling, which then counts no more. [said]: the short notes beside it;
+ * [kind]: `task` or `comment`.
  */
 data class PrRow(
 	val id: String, val rev: Int, val pr: String, val ask: String, val reviewer: String?, val comment: String?, val reasoning: String?, val plan: String?,
 	val verdict: String, val effective: String, val overruled: Boolean, val rulingStale: Boolean, val needsVerdict: Boolean, val rulable: Boolean, val gone: Boolean, val defer: String?,
-	val queries: List<PrQuery>, val notes: List<String>,
+	val queries: List<PrQuery>, val notes: List<String>, val said: List<String>, val kind: String, val location: PrLocation?, val reasoningTitle: String,
 )
 
+/**
+ * [whose] words post: `current` when they are John's edit, `stale` when his edit no longer counts, `none` without one.
+ * [facts]: what goes with the reply, a line each. [led]: whether a row leads to it.
+ */
 data class PrReply(
 	val id: String, val rev: Int, val pr: String, val rows: List<String>, val reply: String, val edit: String?, val editStale: Boolean,
-	val tasks: List<String>, val commits: List<String>, val tests: String?,
+	val whose: String, val facts: List<String>, val led: Boolean,
 )
 
-data class PrReset(val id: String, val pr: String, val reviewer: String, val reason: String?, val struck: Boolean)
+/** The comment the round posts on a pull request itself. [text] is what posts, [own] the session's words, [whose] as a reply's. */
+data class PrTopComment(val id: String, val rev: Int, val pr: String, val text: String, val own: String, val whose: String)
+
+/** An approval the round clears, unless [struck]; [line] words the whole of it. */
+data class PrReset(val id: String, val pr: String, val reviewer: String, val reason: String?, val struck: Boolean, val line: String)
 
 /** The press the round waits for, as cerebro words it. [pins] go back exactly as they came: they say what was on screen. */
 data class PrRoundPress(
 	val which: String, val label: String?, val ok: Boolean, val why: String?, val pins: Map<String, Int>, val coversSend: Boolean,
+	/** The lines under its button: what it grants, then why it waits. */
+	val under: List<PrSaid>,
 )
 
-/** Where a press that has not reached its session stands; [yes] is the button that answers it, null when it asks nothing. */
-data class PrRelay(val id: String?, val line: String, val yes: String?, val warn: Boolean)
+/**
+ * Where a press that has not reached its session stands; [yes] is the button that answers it, null when it asks nothing,
+ * and [no] whether it can be withdrawn instead.
+ */
+data class PrRelay(val id: String?, val line: String, val yes: String?, val no: Boolean, val warn: Boolean)
 
+/** An earlier round of the same key, only to be read; one with a [problem] could not be, and holds nothing else. */
+data class PrPast(
+	val round: Int, val label: String, val presses: String?, val summary: String?, val problem: String?, val prs: List<PrRoundPr>, val rows: List<PrRow>,
+	val replies: List<PrReply>, val resets: List<PrReset>, val tickets: List<String>, val topComment: PrTopComment?, val report: String?,
+)
+
+/**
+ * [title]: what stands after the key, a part each. [lines]: the round's state, in order. [tickets]: a line each. [also]:
+ * the key's pull requests that are not in the round. [earlier] is null until it was asked for, and then newest first.
+ */
 data class PrRound(
 	val key: String, val round: Int, val rev: Int, val phase: String, val problem: String?, val prs: List<PrRoundPr>, val pushes: List<String>,
-	val failure: String?, val questions: List<PrQuestion>, val rows: List<PrRow>, val replies: List<PrReply>, val resets: List<PrReset>,
-	val tickets: List<String>, val topComment: String?, val report: String?, val whyNot: List<String>, val press: PrRoundPress?,
-	val autoSendReasons: List<String>, val presses: String?, val relay: PrRelay?, val stuck: String?, val handoff: String?, val session: PrSession?,
-	val receiver: Boolean, val summary: String? = null,
+	val phaseWords: String, val title: List<String>, val lines: List<PrSaid>, val way: PrWay?, val next: PrNext?, val ticketUrl: String?,
+	val questions: List<PrQuestion>, val rows: List<PrRow>, val replies: List<PrReply>, val resets: List<PrReset>,
+	val tickets: List<String>, val topComment: PrTopComment?, val report: String?, val whyNot: List<String>, val press: PrRoundPress?,
+	val presses: String?, val relay: PrRelay?, val session: PrSession?, val receiver: Boolean,
+	val also: List<String>, val earlierCount: Int, val earlier: List<PrPast>?, val summary: String? = null,
 ) {
 	val openQuestions: List<PrQuestion> get() = questions.filter { it.answer == null }
 
@@ -66,15 +104,20 @@ data class PrRound(
 	/** Whether the pushes and draft holds are still to come, or to be lifted: a round that has sent its replies is past both. */
 	val beforeSent: Boolean get() = phase !in OVER && phase != "resolving"
 
+	/** Whether the replies and the top-level comment can still be edited. */
+	val editable: Boolean get() = phase == "replies-ready"
+
 	/** The round with nothing left to press, for one that went while its screen was open. */
-	fun toReadOnly(): PrRound =
-		copy(phase = GONE, press = null, stuck = null, relay = relay?.copy(yes = null), rows = rows.map { it.copy(rulable = false) })
+	fun toReadOnly(): PrRound = copy(
+		phase = GONE, phaseWords = GONE, title = listOf(GONE), press = null, way = null, next = null, relay = relay?.copy(yes = null, no = false),
+		rows = rows.map { it.copy(rulable = false) },
+	)
 }
 
 /** The open round's screen: [round] is null before it arrived, and [gone] once it is not listed any more. */
 data class PrRoundState(val key: String? = null, val round: PrRound? = null, val gone: Boolean = false)
 
-enum class PrAction { APPROVE, SEND, RESOLVE, RETRY, DROP }
+enum class PrAction { APPROVE, SEND, RESOLVE, RETRY, DROP, DECLINE, END_HANDOFF }
 
 /** What is asked before a press; [mayResume] says the yes covers starting a closed session. */
 data class PrConfirm(val title: String, val lines: List<String>, val button: String, val mayResume: Boolean)
@@ -94,6 +137,7 @@ sealed interface PrPress {
 }
 
 private const val GONE = "over"
+private const val TOP_COMMENT = "@top-comment"
 private val OVER = setOf("sent", "resolved", "done", "dropped", GONE)
 
 private const val NO_ANSWER_AFTER_MS = 90_000L
@@ -147,63 +191,94 @@ fun parsePrRound(body: String?): PrRound? {
 	if (body.isNullOrBlank()) return null
 	return try {
 		val o = JSONObject(body)
-		if (o.optInt("v") != 1) null else round(o)
+		if (o.optInt("v") != 2) null else round(o)
 	} catch (_: JSONException) {
 		null
 	}
 }
 
+// Only what names a thing may fail to be read: the round without anything else is still worth showing.
 private fun round(o: JSONObject): PrRound {
 	val report = o.optJSONObject("report")
+	val phase = o.getString("phase")
 	return PrRound(
-		key = o.getString("key"), round = o.getInt("round"), rev = o.getInt("rev"), phase = o.getString("phase"), problem = o.text("problem"),
-		prs = o.each("prs") {
-			PrRoundPr(
-				it.getString("pr"), it.text("title"), it.text("source"), it.text("target"), it.optBoolean("hold"), it.optBoolean("hold_struck"), it.text("stop"),
-				it.each("ahead") { c -> c.optString("subject") },
-			)
-		},
-		pushes = o.strings("pushes"), failure = o.optJSONObject("failure")?.let { "${it.optString("step")}: ${it.optString("why")}" },
-		questions = o.each("questions") { PrQuestion(it.getString("id"), it.text("row"), it.getString("text"), it.text("recommendation"), it.text("answer")) },
-		rows = o.each("rows", ::row),
-		replies = o.each("replies") {
-			PrReply(
-				it.getString("id"), it.getInt("rev"), it.getString("pr"), it.strings("rows"), it.getString("reply"), it.text("edit"), it.optBoolean("edit_stale"),
-				it.each("tasks") { t -> if (t.optString("action") == "resolve") "resolves a task" else "leaves a task open" },
-				it.each("commits") { c -> c.optString("subject") }, it.text("tests"),
-			)
-		},
-		resets = o.each("resets") { PrReset(it.getString("id"), it.getString("pr"), it.getString("reviewer"), it.text("reason"), it.optBoolean("struck")) },
-		tickets = o.each("tickets", ::ticket), topComment = o.optJSONObject("top_comment")?.text("text"), report = report?.text("text"),
-		whyNot = report?.strings("why_not").orEmpty(),
-		press = o.optJSONObject("press")?.let {
-			val pins = it.getJSONObject("pins")
-			PrRoundPress(it.getString("which"), it.text("label"), it.getBoolean("ok"), it.text("why"), pins.keys().asSequence().associateWith(pins::getInt), it.optBoolean("covers_send"))
-		},
-		autoSendReasons = o.strings("auto_send_reasons"), presses = o.text("presses"),
-		relay = o.optJSONObject("relay")?.let { PrRelay(it.text("id"), it.getString("line"), it.text("yes"), it.optBoolean("warn")) },
-		stuck = o.text("stuck"), handoff = o.text("handoff"), session = o.optJSONObject("session")?.let(::prSession), receiver = o.optBoolean("receiver", true), summary = o.text("summary"),
+		key = o.getString("key"), round = o.getInt("round"), rev = o.getInt("rev"), phase = phase, problem = o.text("problem"),
+		prs = o.each("prs", ::pull), pushes = o.strings("pushes"),
+		phaseWords = o.text("phase_words") ?: phase, title = o.strings("title"), lines = o.each("lines", ::said),
+		way = o.optJSONObject("way")?.let { PrWay(it.optBoolean("retry"), it.optBoolean("drop"), it.optBoolean("end_handoff")) },
+		next = next(o), ticketUrl = o.text("ticket_url"),
+		questions = o.each("questions") { PrQuestion(it.getString("id"), it.text("row"), it.text("text").orEmpty(), it.text("recommendation"), it.text("answer")) },
+		rows = o.each("rows", ::row), replies = o.each("replies", ::reply), resets = o.each("resets", ::reset), tickets = ticketLines(o),
+		topComment = topComment(o), report = report?.text("text"), whyNot = report?.strings("why_not").orEmpty(),
+		press = o.optJSONObject("press")?.let(::press), presses = o.text("presses"),
+		relay = o.optJSONObject("relay")?.let { PrRelay(it.text("id"), it.text("line").orEmpty(), it.text("yes"), it.optBoolean("no"), it.optBoolean("warn")) },
+		session = o.optJSONObject("session")?.let(::prSession), receiver = o.optBoolean("receiver", true),
+		also = o.strings("also"), earlierCount = o.optInt("earlier_count"), earlier = o.optJSONArray("earlier")?.objects()?.map(::past), summary = o.text("summary"),
 	)
 }
+
+private fun past(o: JSONObject): PrPast {
+	val round = o.getInt("round")
+	return PrPast(
+		round, o.text("label") ?: "Round $round", o.text("presses"), o.text("summary"), o.text("problem"), o.each("prs", ::pull), o.each("rows", ::row),
+		o.each("replies", ::reply), o.each("resets", ::reset), ticketLines(o), topComment(o), o.optJSONObject("report")?.text("text"),
+	)
+}
+
+private fun said(o: JSONObject) = PrSaid(o.text("text").orEmpty(), o.optBoolean("warn"), o.optBoolean("dim"), o.optBoolean("cut"))
+
+private fun next(o: JSONObject): PrNext? = when (val next = o.opt("next")) {
+	"starting" -> PrNext(starting = true, busy = null, triage = null)
+	is JSONObject -> PrNext(starting = false, busy = next.text("busy"), triage = next.optJSONObject("triage")?.let(::prTriage))
+	else -> null
+}
+
+private fun pull(o: JSONObject) = PrRoundPr(
+	o.getString("pr"), o.text("title"), o.text("source"), o.text("target"), o.optBoolean("hold"), o.optBoolean("hold_struck"), o.text("stop"),
+	o.optBoolean("stop_warn"), o.strings("details"), o.each("ahead") { it.text("subject").orEmpty() },
+)
 
 private fun row(o: JSONObject): PrRow {
 	val defer = o.optJSONObject("defer")
+	val verdict = o.text("verdict").orEmpty()
 	return PrRow(
-		o.getString("id"), o.getInt("rev"), o.getString("pr"), o.getString("ask"), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
-		o.getString("verdict"), o.getString("effective"), o.optBoolean("overruled"), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"),
+		o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.text("ask").orEmpty(), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
+		verdict, o.text("effective") ?: verdict, o.optBoolean("overruled"), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"),
 		o.optBoolean("rulable"), o.optBoolean("gone"),
-		defer?.let { it.text("ticket") ?: "new in ${it.optString("project")}" }, o.each("queries") { PrQuery(it.getString("text"), it.text("note")) }, o.strings("notes"),
+		defer?.let { it.text("ticket") ?: "new in ${it.text("project").orEmpty()}" }, o.each("queries") { PrQuery(it.text("text").orEmpty(), it.text("note")) }, o.strings("notes"),
+		o.strings("said"), o.text("kind") ?: "comment", o.optJSONObject("location")?.let { at -> at.text("text")?.let { PrLocation(it, at.text("url")) } },
+		o.text("reasoning_title") ?: "Reasoning",
 	)
 }
 
-private fun ticket(o: JSONObject): String {
-	val about = o.text("summary")?.let { ": $it" }.orEmpty()
-	val key = o.text("key")
-	return if (o.optString("action") == "file") "files a ticket in ${o.optString("project")}$about" else "labels ${key ?: "a ticket"}$about"
+private fun reply(o: JSONObject) = PrReply(
+	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.strings("rows"), o.text("reply").orEmpty(), o.text("edit"), o.optBoolean("edit_stale"),
+	o.text("whose") ?: "none", o.strings("facts"), o.optBoolean("led"),
+)
+
+private fun reset(o: JSONObject) =
+	PrReset(o.getString("id"), o.text("pr").orEmpty(), o.text("reviewer").orEmpty(), o.text("reason"), o.optBoolean("struck"), o.text("line").orEmpty())
+
+private fun ticketLines(o: JSONObject): List<String> = o.each("tickets") { it.text("line") }.filterNotNull()
+
+private fun topComment(o: JSONObject): PrTopComment? = o.optJSONObject("top_comment")?.let {
+	PrTopComment(
+		it.text("id") ?: TOP_COMMENT, it.optInt("rev"), it.text("pr").orEmpty(), it.text("text").orEmpty(), it.text("own").orEmpty(), it.text("whose") ?: "none",
+	)
+}
+
+/** Null without its pins: they hold a press to what was on screen, so one that has none is not offered. */
+private fun press(o: JSONObject): PrRoundPress? {
+	val which = o.text("which") ?: return null
+	val pins = o.optJSONObject("pins") ?: return null
+	return PrRoundPress(
+		which, o.text("label"), o.optBoolean("ok"), o.text("why"), pins.keys().asSequence().associateWith(pins::getInt), o.optBoolean("covers_send"),
+		o.each("under", ::said),
+	)
 }
 
 internal fun prSession(o: JSONObject) =
-	PrSession(o.getString("env"), o.optString("name"), if (o.isNull("running")) null else o.getBoolean("running"))
+	PrSession(o.getString("env"), o.optString("name"), if (o.isNull("running")) null else o.getBoolean("running"), o.text("id"))
 
 internal fun prTriage(o: JSONObject) = PrTriage(
 	o.getString("key"), o.strings("prs"), o.optJSONObject("target")?.let(::prSession), o.optBoolean("receiver", true), o.strings("offer"), o.text("why"), o.text("last"),
@@ -216,11 +291,21 @@ private fun JSONObject.strings(name: String): List<String> = optJSONArray(name)?
 /** cerebro's label without the word it leads with (`APPROVED: `), since the button and the title say that. */
 private fun grants(label: String?): String? = label?.replace(Regex("^(?:APPROVED|SEND|RESOLVE):?\\s*"), "")?.ifBlank { null }
 
-/** The one button's text: the press alone. */
-fun prPressName(press: PrRoundPress): String = press.which.replaceFirstChar(Char::uppercase)
+/** The one button's text: the press alone, named as the pane names it. */
+fun prPressName(press: PrRoundPress): String = when (press.which) {
+	"approve" -> "Approve"
+	"send" -> "Respond"
+	"resolve" -> "Merge & Resolve"
+	else -> press.which.replaceFirstChar(Char::uppercase)
+}
 
-/** What the press grants, as its label words it, for the line under its button; null when it says nothing more. */
-fun prPressGrants(press: PrRoundPress): String? = grants(press.label)
+/** What the button does, or null for a press this app does not know. */
+fun prPressAction(press: PrRoundPress): PrAction? = when (press.which) {
+	"approve" -> PrAction.APPROVE
+	"send" -> PrAction.SEND
+	"resolve" -> PrAction.RESOLVE
+	else -> null
+}
 
 private fun where(env: String) = if (env == "WIN") "on Windows" else "in WSL"
 
@@ -242,11 +327,14 @@ fun prConfirm(round: PrRound, action: PrAction): PrConfirm {
 			val sends = if (round.press?.coversSend == true) listOf("Sends the replies by itself when they hold nothing this triage did not show.") else emptyList()
 			PrConfirm("Approve $key's triage?", granted + sends + told, "Approve", mayResume)
 		}
-		PrAction.SEND -> PrConfirm("Send $key's replies?", granted + told, "Send", mayResume)
-		PrAction.RESOLVE -> PrConfirm("Resolve $key?", granted + "This cannot be undone from here." + told, "Resolve", mayResume)
+		PrAction.SEND -> PrConfirm("Respond on $key?", granted + told, "Respond", mayResume)
+		PrAction.RESOLVE -> PrConfirm("Merge and resolve $key?", granted + "This cannot be undone from here." + told, "Merge & Resolve", mayResume)
 		PrAction.RETRY -> PrConfirm("Tell $key's session again?", told, "Retry", mayResume)
 		// Nobody is told of a drop.
 		PrAction.DROP -> PrConfirm("Drop this round?", listOf("What it has written so far is kept, and a new triage can start."), "Drop", false)
+		// Neither of these is for the session, so neither may start it.
+		PrAction.DECLINE -> PrConfirm("Withdraw this press?", listOf("Nothing is sent to the session. What you pressed stays recorded."), "Don't send", false)
+		PrAction.END_HANDOFF -> PrConfirm("End the handoff of $key?", listOf("A new triage can then start from the list."), "End it", false)
 	}
 }
 
@@ -262,11 +350,15 @@ fun prShortName(pr: String): String = pr.split('/').let { if (it.size == 3) "${i
 
 /** The command a confirmed [action] writes: its name and arguments, held to the round as it was drawn. */
 fun prPressCommand(round: PrRound, action: PrAction, mayResume: Boolean): Pair<String, JSONObject> {
-	val args = JSONObject().put("key", round.key).put("round", round.round)
+	val args = JSONObject().put("key", round.key)
+	// A relayed press is known by its own id, whichever round it was made on.
+	if (action != PrAction.DECLINE) args.put("round", round.round)
 	when (action) {
 		PrAction.APPROVE, PrAction.SEND, PrAction.RESOLVE -> args.put("pins", JSONObject(round.press?.pins.orEmpty())).put("may_resume", mayResume)
 		PrAction.RETRY -> args.put("rev", round.rev).put("may_resume", mayResume)
 		PrAction.DROP -> args.put("rev", round.rev)
+		PrAction.DECLINE -> args.put("request_id", round.relay?.id)
+		PrAction.END_HANDOFF -> Unit
 	}
 	if (action == PrAction.APPROVE) args.put("covers_send", round.press?.coversSend == true)
 	return action.name.lowercase() to args
@@ -275,9 +367,7 @@ fun prPressCommand(round: PrRound, action: PrAction, mayResume: Boolean): Pair<S
 fun prTriageArgs(triage: PrTriage, env: String?, mayResume: Boolean): JSONObject =
 	JSONObject().put("key", triage.key).put("prs", JSONArray(triage.prs)).put("env", env ?: JSONObject.NULL).put("may_resume", mayResume)
 
-fun prPhaseWords(phase: String): String = if (phase == "chat") "in chat" else phase.replace('-', ' ')
-
-fun prVerdictWords(verdict: String): String = verdict.replace('-', ' ')
+fun prVerdictWords(verdict: String): String = if (verdict == "ask") "ask reviewer" else verdict.replace('-', ' ')
 
 /** The verdicts John can rule, in the pane's order. */
 val PR_VERDICTS = listOf("fix", "refuted", "push-back", "defer", "ask", "no-reply")
