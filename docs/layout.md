@@ -157,18 +157,19 @@ dashboard/                  Switchboard Operator: zero-build Preact+htm web cock
 bridge/                     The PR bridge: a Node program that runs as John, reads cerebro's pull request lists and respond rounds for the phone, and carries out the phone's presses on a round
   main.js                  Entry point: HTTP to the service, folder times, log (logs/pr-bridge.log)
   bridge.js                The loop: when to read, what to keep when a read fails, what is new enough to announce, the phone's presses one at a time
-  cerebro.js               Finds cerebro's clone, bundles the pane's list functions (EXPORTS), runs its tools
+  cerebro.js               Finds cerebro's clone, bundles the pane's list functions (EXPORTS) and, apart, the triage page's for a round (ROUND_EXPORTS), runs its tools
   reads.js                 One cycle's reads, each failing alone
   lists.js                 The three lists for the phone, from cerebro's functions, and what starting a triage on a row takes
-  rounds.js                Which respond rounds the phone gets, and one round as it draws it
-  presses.js               Carries out one press: checks it, records it with cerebro's store tool, wakes the work session with a relay request
+  rounds.js                Which respond rounds the phone gets, and one round as it draws it: what the triage page says and offers (judgeRound), what the round holds, its earlier rounds
+  round-words.js           The wording the triage page keeps in functions nothing outside it can call, repeated: the title, the lines under a press, a row's notes and place, a reply's facts, the batch's lines
+  presses.js               Carries out one press or other thing asked of a round: checks it, records it with cerebro's store tool, wakes the work session with a relay request
   auto.js                  The usage page: when the next automatic review or triage would start, the limits, the team
   auto-write.js            A change made on the usage page, in the findings pane's settings file
   auto-files.js            Reads and replaces the pane's settings and usage files
   follow.js                After a press: clears delivered requests, drops the round of a refused triage, sends replies an approval covered
   events.js                Pure: what newly needs John in the rounds
   state.js                 What is remembered across restarts: what was announced, the last lists, and the presses still being followed (%LOCALAPPDATA%\Switchboard\pr-bridge\state.json)
-  fixtures.js, real-rules.js  For the tests: invented records, and the real clone's functions
+  fixtures.js, real-rules.js, page-originals.js  For the tests: invented records, the real clone's functions, and the page's own unexported ones that round-words.js is held to
   *.test.js                node --test units (tests/test_bridge.py runs them from pytest)
 logs/
   switchboard.jsonl    Runtime audit log (gitignored)
