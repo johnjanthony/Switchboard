@@ -213,4 +213,8 @@ class ConversationPolicyTest {
 		assertEquals(0, chatsBadgeCount(listOf(row("a"), row("b"))))
 		assertEquals(0, chatsBadgeCount(emptyList()))
 	}
+
+	@Test fun `the admin row adds nothing to the chats count`() {
+		assertEquals(0, chatsBadgeCount(listOfNotNull(adminConversationRow(listOf("-a" to notice("first"))))))
+	}
 }

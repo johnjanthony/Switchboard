@@ -76,7 +76,7 @@ fun PullRequestsScreen(
 	val inbox = state.inbox
 	val readAt = "${inbox?.mine?.readAt} ${inbox?.bot?.readAt}"
 	// What the lists' read times were when John pulled; the spinner turns until they move or the wait is given up.
-	var askedAt by remember { mutableStateOf<String?>(null) }
+	var askedAt by rememberSaveable { mutableStateOf<String?>(null) }
 	LaunchedEffect(askedAt) {
 		if (askedAt != null) {
 			delay(REFRESH_GIVES_UP_MS)

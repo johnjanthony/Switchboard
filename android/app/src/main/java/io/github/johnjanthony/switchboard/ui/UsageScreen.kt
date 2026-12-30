@@ -76,7 +76,7 @@ private val TRIAGE_SWITCHES = listOf(
 
 /**
  * The plan's usage, and the findings pane's auto mode: when the next review or triage would start, the switches and limits,
- * and the team. The usage figures are the ones the bar on the conversation list draws, and need no PR bridge.
+ * and the team. The usage figures are the ones the bars on the home page draw, and need no PR bridge.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
