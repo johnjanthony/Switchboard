@@ -177,7 +177,10 @@ fun PrHeading(text: String) {
 /** A heading that shows and hides what is under it. */
 @Composable
 fun PrFold(title: String, open: Boolean, onToggle: () -> Unit) {
-	Row(modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide" else "Show", onClick = onToggle), verticalAlignment = Alignment.Bottom) {
+	Row(
+		modifier = Modifier.fillMaxWidth().clickable(onClickLabel = if (open) "Hide" else "Show", onClick = onToggle),
+		verticalAlignment = Alignment.Bottom,
+	) {
 		Box(modifier = Modifier.weight(1f)) { PrHeading(title) }
 		Icon(
 			if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, contentDescription = null,
@@ -203,12 +206,12 @@ private fun Passage(name: String, text: String?) {
  * A button that opens a field, and sends what is typed there. The text is kept through a rotation and every update of the
  * round, until it has been taken. [rev] is what the text answers: it goes out as it was when the field was opened, so it is
  * refused over a change the phone has not shown yet. Once a change is on screen, nothing goes until John says his text
- * stands for that too.
+ * stands for that too. [offered]: whether the button is drawn; a field that is open stays without it.
  */
 @Composable
 private fun PrTextEntry(
 	ask: PrAsk, place: String, button: String, action: String, stateKey: String, rev: Int, enabled: Boolean, initial: String = "", send: String = "Send",
-	args: (text: String, rev: Int) -> JSONObject,
+	offered: Boolean = true, args: (text: String, rev: Int) -> JSONObject,
 ) {
 	var open by rememberSaveable(stateKey) { mutableStateOf(false) }
 	var text by rememberSaveable(stateKey) { mutableStateOf("") }
@@ -225,7 +228,7 @@ private fun PrTextEntry(
 		}
 	}
 	if (!open) {
-		if (!enabled) return
+		if (!enabled || !offered) return
 		TextButton(
 			onClick = {
 				open = true
@@ -265,17 +268,16 @@ fun PrQuestionPart(round: PrRound, q: PrQuestion, ask: PrAsk) {
 			Small("Answered${if (q.answer == q.recommendation) " as recommended" else ""}: ${q.answer}")
 			return@Column
 		}
-		if (!round.takesAnswers) return@Column
 		FlowRow {
-			if (q.recommendation != null) {
+			if (q.recommendation != null && round.takesAnswers) {
 				TextButton(
 					onClick = { ask.ask(q.id, "recommended", JSONObject().put("round", round.round).put("questions", JSONArray(listOf(q.id)))) },
 					enabled = !ask.busy(q.id),
 				) { Text("As recommended") }
 			}
-			PrTextEntry(ask, q.id, "Answer...", "answer", "${round.key}#${round.round}#${q.id}", 0, enabled = true) { text, _ ->
-				JSONObject().put("round", round.round).put("question", q.id).put("text", text)
-			}
+			PrTextEntry(
+				ask, q.id, "Answer...", "answer", "${round.key}#${round.round}#${q.id}", 0, enabled = round.takesAnswers,
+			) { text, _ -> JSONObject().put("round", round.round).put("question", q.id).put("text", text) }
 		}
 		PrOutcome(ask, q.id)
 	}
@@ -286,7 +288,8 @@ private val ASK_PHASES = setOf("triaging", "triage-ready", "fixing", "replies-re
 
 /** Which round the parts are of, and what it takes. [ask] is null for one only to be read: nothing is then drawn that asks. */
 class PrScope(
-	val key: String, val round: Int, val ask: PrAsk? = null, val phase: String? = null, val editable: Boolean = false, val beforeSent: Boolean = false,
+	val key: String, val round: Int, val ask: PrAsk? = null, val phase: String? = null,
+	val editable: Boolean = false, val beforeSent: Boolean = false,
 ) {
 	constructor(round: PrRound, ask: PrAsk) : this(round.key, round.round, ask, round.phase, round.editable, round.beforeSent)
 
@@ -303,8 +306,8 @@ class PrScope(
  */
 @Composable
 fun PrRoundContent(
-	scope: PrScope, prs: List<PrRoundPr>, rows: List<PrRow>, replies: List<PrReply>, resets: List<PrReset>, tickets: List<String>, topComment: PrTopComment?,
-	report: String?, whyNot: List<String> = emptyList(),
+	scope: PrScope, prs: List<PrRoundPr>, rows: List<PrRow>, replies: List<PrReply>,
+	resets: List<PrReset>, tickets: List<String>, topComment: PrTopComment?, report: String?, whyNot: List<String> = emptyList(),
 ) {
 	if (resets.isNotEmpty()) {
 		PrHeading("Approvals to clear")
@@ -335,7 +338,8 @@ fun PrRoundContent(
 		for (reply in replies) key(reply.id) {
 			Column(modifier = Modifier.padding(vertical = 8.dp)) {
 				Small("To ${reply.rows.joinToString(", ").ifEmpty { "the pull request" }} on ${prShortName(reply.pr)}")
-				Posted(scope, reply.id, reply.rev, if (reply.whose == "current") reply.edit ?: reply.reply else reply.reply, reply.whose, reply.edit, reply.facts)
+				val posts = reply.edit?.takeIf { reply.whose == "current" } ?: reply.reply
+				Posted(scope, reply.id, reply.rev, posts, reply.whose, reply.edit, reply.facts)
 			}
 			HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 		}
@@ -358,7 +362,8 @@ private fun ResetPart(scope: PrScope, reset: PrReset) {
 		)
 		if (scope.ask != null && scope.editable) {
 			TextButton(
-				onClick = { scope.ask.ask(reset.id, "strike", scope.args().put("target", reset.id).put("undo", reset.struck)) }, enabled = !scope.ask.busy(reset.id),
+				onClick = { scope.ask.ask(reset.id, "strike", scope.args().put("target", reset.id).put("undo", reset.struck)) },
+				enabled = !scope.ask.busy(reset.id),
 			) { Text(if (reset.struck) "Clear it" else "Keep approval") }
 		}
 	}
@@ -367,7 +372,9 @@ private fun ResetPart(scope: PrScope, reset: PrReset) {
 
 /** A reply or the top-level comment: the text that posts, whose words those are, and changing them while they wait. */
 @Composable
-private fun Posted(scope: PrScope, id: String, rev: Int, text: String, whose: String, edit: String? = null, facts: List<String> = emptyList()) {
+private fun Posted(
+	scope: PrScope, id: String, rev: Int, text: String, whose: String, edit: String? = null, facts: List<String> = emptyList(),
+) {
 	Text(text, style = MaterialTheme.typography.bodyMedium)
 	if (whose == "current") Small("Your edit")
 	if (whose == "stale") {
@@ -376,12 +383,13 @@ private fun Posted(scope: PrScope, id: String, rev: Int, text: String, whose: St
 	}
 	for (fact in facts) Small(fact)
 	val ask = scope.ask ?: return
-	PrTextEntry(ask, id, "Edit...", "edit", scope.state(id), rev, enabled = scope.editable, initial = text, send = "Save") { typed, typedAt ->
-		scope.args().put("reply", id).put("rev", typedAt).put("text", typed)
-	}
+	PrTextEntry(
+		ask, id, "Edit...", "edit", scope.state(id), rev, enabled = scope.editable, initial = text, send = "Save",
+	) { typed, typedAt -> scope.args().put("reply", id).put("rev", typedAt).put("text", typed) }
 	if (scope.editable && whose != "none") {
 		TextButton(
-			onClick = { ask.ask(id, "edit", scope.args().put("reply", id).put("rev", rev).put("text", JSONObject.NULL)) }, enabled = !ask.busy(id),
+			onClick = { ask.ask(id, "edit", scope.args().put("reply", id).put("rev", rev).put("text", JSONObject.NULL)) },
+			enabled = !ask.busy(id),
 		) { Text("Revert") }
 	}
 	PrOutcome(ask, id)
@@ -394,6 +402,8 @@ private fun PrPart(scope: PrScope, pr: PrRoundPr, rows: List<PrRow>) {
 	val place = "hold:${pr.pr}"
 	PrFold(listOfNotNull(prShortName(pr.pr), pr.target?.let { "→ $it" }).joinToString(" "), open) { open = !open }
 	pr.stop?.let { Small(it, if (pr.stopWarn) Amber else MaterialTheme.colorScheme.onSurfaceVariant) }
+	// Commits a push would carry along are to be seen before it is approved, and nothing else says them.
+	if (scope.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
 	if (open) {
 		pr.title?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
 		val strikable = scope.ask?.takeIf { pr.hold && pr.stop == null && scope.phase == "triage-ready" }
@@ -403,12 +413,12 @@ private fun PrPart(scope: PrScope, pr: PrRoundPr, rows: List<PrRow>) {
 				// A hold is the first of the details.
 				if (i == 0 && strikable != null) {
 					TextButton(
-						onClick = { strikable.ask(place, "strike", scope.args().put("target", place).put("undo", pr.holdStruck)) }, enabled = !strikable.busy(place),
+						onClick = { strikable.ask(place, "strike", scope.args().put("target", place).put("undo", pr.holdStruck)) },
+						enabled = !strikable.busy(place),
 					) { Text(if (pr.holdStruck) "Put back" else "Strike") }
 				}
 			}
 		}
-		if (scope.beforeSent) for (commit in pr.ahead) Small("Also pushes: $commit")
 	}
 	if (scope.ask != null) PrOutcome(scope.ask, place)
 	if (rows.isEmpty() && pr.stop == null && (scope.phase == "requested" || scope.phase == "triaging")) Small("comments not read yet")
@@ -430,12 +440,22 @@ private fun RowPart(scope: PrScope, row: PrRow) {
 					color = if (row.needsVerdict) Amber else MaterialTheme.colorScheme.secondary, modifier = Modifier.padding(start = 12.dp),
 				)
 			}
-			val isPending = row.needsVerdict || row.rulingStale
-			if (row.said.isNotEmpty()) Small(row.said.joinToString(" · "), if (isPending) Amber else MaterialTheme.colorScheme.onSurfaceVariant)
+			val saidColor = if (row.needsVerdict || row.rulingStale) Amber else MaterialTheme.colorScheme.onSurfaceVariant
+			if (row.said.isNotEmpty()) Small(row.said.joinToString(" · "), saidColor)
+			if (!open && row.queries.any { it.note == null }) Small("asked, waiting for the answer")
 		}
 		// A comment's Markdown is costly to draw, and a round can hold many: only an open row has its own.
 		if (open) RowDetails(scope, row)
-		if (scope.ask != null) PrOutcome(scope.ask, row.id, Modifier.padding(bottom = 6.dp))
+		if (scope.ask != null) {
+			// Beside the details, not in them: folding the row must not lose what was typed.
+			Column(modifier = Modifier.padding(start = 12.dp)) {
+				PrTextEntry(
+					scope.ask, row.id, "Ask about this...", "ask", scope.state(row.id), row.rev,
+					enabled = scope.phase in ASK_PHASES, offered = open,
+				) { text, rev -> scope.args().put("row", row.id).put("rev", rev).put("text", text) }
+			}
+			PrOutcome(scope.ask, row.id, Modifier.padding(bottom = 6.dp))
+		}
 		HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 	}
 }
@@ -467,11 +487,6 @@ private fun RowDetails(scope: PrScope, row: PrRow) {
 		for (query in row.queries) {
 			Passage("You asked", query.text)
 			Passage("Answer", query.note ?: "None yet.")
-		}
-		if (ask != null) {
-			PrTextEntry(ask, row.id, "Ask about this...", "ask", scope.state(row.id), row.rev, enabled = scope.phase in ASK_PHASES) { text, rev ->
-				scope.args().put("row", row.id).put("rev", rev).put("text", text)
-			}
 		}
 	}
 }

@@ -309,6 +309,9 @@ private fun Questions(round: PrRound, ask: PrAsk) {
 private fun EarlierRounds(round: PrRound, ask: PrAsk) {
 	var shown by rememberSaveable("${round.key}#${round.round}") { mutableStateOf(false) }
 	val earlier = round.earlier
+	// The answer comes ahead of the rounds themselves, so Show stays off until they are here.
+	val asked = ask.state(EARLIER)
+	val isComing = earlier == null && (asked == PrPress.Sending || asked is PrPress.Ended && asked.state == "done")
 	Row(modifier = Modifier.padding(top = 20.dp), verticalAlignment = Alignment.CenterVertically) {
 		Text(
 			"${round.earlierCount} earlier round${if (round.earlierCount == 1) "" else "s"}", style = MaterialTheme.typography.titleMedium,
@@ -316,10 +319,13 @@ private fun EarlierRounds(round: PrRound, ask: PrAsk) {
 		)
 		TextButton(
 			onClick = { shown = if (earlier == null) ask.ask(EARLIER, "earlier", JSONObject().put("round", round.round)) else !shown },
-			enabled = earlier != null || !ask.busy(EARLIER),
+			enabled = !isComing,
 		) { Text(if (earlier != null && shown) "Hide" else "Show") }
 	}
 	PrOutcome(ask, EARLIER)
+	if (earlier != null && earlier.isEmpty() && shown) {
+		Text("None of them could be read.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+	}
 	if (earlier != null && shown) for (past in earlier) key(past.round) { PastRound(round.key, past) }
 }
 

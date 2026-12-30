@@ -22,12 +22,12 @@ data class PrSaid(val text: String, val warn: Boolean, val dim: Boolean = false,
 /** The ways out of the round as it stands. */
 data class PrWay(val retry: Boolean, val drop: Boolean, val endHandoff: Boolean)
 
-/** The next triage: under way ([starting]), waiting for a teammate ([busy]), or to be started with [triage]. */
-data class PrNext(val starting: Boolean, val busy: String?, val triage: PrTriage?)
+/** The next triage: waiting for a teammate ([busy]), to be started with [triage], or with neither already under way. */
+data class PrNext(val busy: String?, val triage: PrTriage?)
 
 /** [stop] is why it is left out, a warning only when [stopWarn]; [details] is what the round does to it, a line each. */
 data class PrRoundPr(
-	val pr: String, val title: String?, val source: String?, val target: String?, val hold: Boolean, val holdStruck: Boolean, val stop: String?,
+	val pr: String, val title: String?, val target: String?, val hold: Boolean, val holdStruck: Boolean, val stop: String?,
 	val stopWarn: Boolean, val details: List<String>, val ahead: List<String>,
 )
 
@@ -52,15 +52,15 @@ data class PrRow(
 
 /**
  * [whose] words post: `current` when they are John's edit, `stale` when his edit no longer counts, `none` without one.
- * [facts]: what goes with the reply, a line each. [led]: whether a row leads to it.
+ * [facts]: what goes with the reply, a line each.
  */
 data class PrReply(
-	val id: String, val rev: Int, val pr: String, val rows: List<String>, val reply: String, val edit: String?, val editStale: Boolean,
-	val whose: String, val facts: List<String>, val led: Boolean,
+	val id: String, val rev: Int, val pr: String, val rows: List<String>, val reply: String, val edit: String?,
+	val whose: String, val facts: List<String>,
 )
 
-/** The comment the round posts on a pull request itself. [text] is what posts, [own] the session's words, [whose] as a reply's. */
-data class PrTopComment(val id: String, val rev: Int, val pr: String, val text: String, val own: String, val whose: String)
+/** The comment the round posts on a pull request itself. [text] is what posts, [whose] as a reply's. */
+data class PrTopComment(val id: String, val rev: Int, val pr: String, val text: String, val whose: String)
 
 /** An approval the round clears, unless [struck]; [line] words the whole of it. */
 data class PrReset(val id: String, val struck: Boolean, val line: String)
@@ -89,7 +89,7 @@ data class PrPast(
  * the key's pull requests that are not in the round. [earlier] is null until it was asked for, and then newest first.
  */
 data class PrRound(
-	val key: String, val round: Int, val rev: Int, val phase: String, val problem: String?, val prs: List<PrRoundPr>, val pushes: List<String>,
+	val key: String, val round: Int, val rev: Int, val phase: String, val problem: String?, val prs: List<PrRoundPr>,
 	val phaseWords: String, val title: List<String>, val lines: List<PrSaid>, val way: PrWay?, val next: PrNext?, val ticketUrl: String?,
 	val questions: List<PrQuestion>, val rows: List<PrRow>, val replies: List<PrReply>, val resets: List<PrReset>,
 	val tickets: List<String>, val topComment: PrTopComment?, val report: String?, val whyNot: List<String>, val press: PrRoundPress?,
@@ -206,7 +206,7 @@ private fun round(o: JSONObject): PrRound {
 	val phase = o.getString("phase")
 	return PrRound(
 		key = o.getString("key"), round = o.getInt("round"), rev = o.getInt("rev"), phase = phase, problem = o.text("problem"),
-		prs = o.each("prs", ::pull), pushes = o.strings("pushes"),
+		prs = o.each("prs", ::pull),
 		phaseWords = o.text("phase_words") ?: phase, title = o.strings("title"), lines = o.each("lines", ::said),
 		way = o.optJSONObject("way")?.let { PrWay(it.optBoolean("retry"), it.optBoolean("drop"), it.optBoolean("end_handoff")) },
 		next = next(o), ticketUrl = o.text("ticket_url"),
@@ -231,26 +231,29 @@ private fun past(o: JSONObject): PrPast {
 private fun said(o: JSONObject) = PrSaid(o.text("text").orEmpty(), o.optBoolean("warn"), o.optBoolean("dim"), o.optBoolean("cut"))
 
 private fun next(o: JSONObject): PrNext? = when (val next = o.opt("next")) {
-	"starting" -> PrNext(starting = true, busy = null, triage = null)
-	is JSONObject -> PrNext(starting = false, busy = next.text("busy"), triage = next.optJSONObject("triage")?.let(::prTriage))
+	"starting" -> PrNext(busy = null, triage = null)
+	is JSONObject -> PrNext(busy = next.text("busy"), triage = next.optJSONObject("triage")?.let(::prTriage))
 	else -> null
 }
 
 private fun pull(o: JSONObject) = PrRoundPr(
-	o.getString("pr"), o.text("title"), o.text("source"), o.text("target"), o.optBoolean("hold"), o.optBoolean("hold_struck"), o.text("stop"),
+	o.getString("pr"), o.text("title"), o.text("target"), o.optBoolean("hold"), o.optBoolean("hold_struck"), o.text("stop"),
 	o.optBoolean("stop_warn"), o.strings("details"), o.each("ahead") { it.text("subject").orEmpty() },
 )
 
 private fun row(o: JSONObject) = PrRow(
-	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.text("ask").orEmpty(), o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
-	o.text("effective") ?: o.text("verdict").orEmpty(), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"), o.optBoolean("rulable"), o.optBoolean("gone"),
-	o.each("queries") { PrQuery(it.text("text").orEmpty(), it.text("note")) }, o.strings("notes"), o.strings("said"), o.text("kind") ?: "comment",
-	o.optJSONObject("location")?.let { at -> at.text("text")?.let { PrLocation(it, at.text("url")) } }, o.text("reasoning_title") ?: "Reasoning",
+	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.text("ask").orEmpty(),
+	o.text("reviewer"), o.text("comment"), o.text("reasoning"), o.text("plan"),
+	o.text("effective") ?: o.text("verdict").orEmpty(), o.optBoolean("ruling_stale"), o.optBoolean("needs_verdict"),
+	o.optBoolean("rulable"), o.optBoolean("gone"),
+	o.each("queries") { PrQuery(it.text("text").orEmpty(), it.text("note")) }, o.strings("notes"), o.strings("said"),
+	o.text("kind") ?: "comment", o.optJSONObject("location")?.let { at -> at.text("text")?.let { PrLocation(it, at.text("url")) } },
+	o.text("reasoning_title") ?: "Reasoning",
 )
 
 private fun reply(o: JSONObject) = PrReply(
-	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.strings("rows"), o.text("reply").orEmpty(), o.text("edit"), o.optBoolean("edit_stale"),
-	o.text("whose") ?: "none", o.strings("facts"), o.optBoolean("led"),
+	o.getString("id"), o.optInt("rev"), o.text("pr").orEmpty(), o.strings("rows"), o.text("reply").orEmpty(), o.text("edit"),
+	o.text("whose") ?: "none", o.strings("facts"),
 )
 
 private fun reset(o: JSONObject) = PrReset(o.getString("id"), o.optBoolean("struck"), o.text("line").orEmpty())
@@ -259,7 +262,7 @@ private fun ticketLines(o: JSONObject): List<String> = o.each("tickets") { it.te
 
 private fun topComment(o: JSONObject): PrTopComment? = o.optJSONObject("top_comment")?.let {
 	PrTopComment(
-		it.text("id") ?: TOP_COMMENT, it.optInt("rev"), it.text("pr").orEmpty(), it.text("text").orEmpty(), it.text("own").orEmpty(), it.text("whose") ?: "none",
+		it.text("id") ?: TOP_COMMENT, it.optInt("rev"), it.text("pr").orEmpty(), it.text("text").orEmpty(), it.text("whose") ?: "none",
 	)
 }
 

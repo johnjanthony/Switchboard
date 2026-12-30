@@ -43,7 +43,7 @@ class PrRoundPolicyTest {
 	@Test fun `a full round is read`() {
 		val r = round { getJSONArray("rows").getJSONObject(0).put("comment", comment).put("needs_verdict", true).put("gone", true) }
 		assertEquals(listOf("DM-7", 2, 7, "triage-ready"), listOf(r.key, r.round, r.rev, r.phase))
-		assertEquals(PrRoundPr("DM/rpdmx/7", "Fix the reader", "bugfix/DM-7", "next-gen", hold = true, holdStruck = false, stop = "stopped: conflicts", stopWarn = true, details = listOf("pushes bugfix/DM-7"), ahead = listOf("earlier")), r.prs.single())
+		assertEquals(PrRoundPr("DM/rpdmx/7", "Fix the reader", "next-gen", hold = true, holdStruck = false, stop = "stopped: conflicts", stopWarn = true, details = listOf("pushes bugfix/DM-7"), ahead = listOf("earlier")), r.prs.single())
 		assertEquals("triage ready", r.phaseWords)
 		assertEquals(listOf("triage ready", "1 row", "1 question"), r.title)
 		assertEquals(listOf(PrSaid("Your move: check each verdict.", warn = false), PrSaid("Failed at push: rejected", warn = true, cut = true), PrSaid("You can leave.", warn = false, dim = true)), r.lines)
@@ -63,12 +63,12 @@ class PrRoundPolicyTest {
 			r.rows.single(),
 		)
 		assertEquals(
-			PrReply("B1", 4, "DM/rpdmx/7", listOf("T1"), "Fixed.", "Fixed, thanks.", editStale = true, whose = "stale", facts = listOf("resolves a task", "tests: 12 pass"), led = true),
+			PrReply("B1", 4, "DM/rpdmx/7", listOf("T1"), "Fixed.", "Fixed, thanks.", whose = "stale", facts = listOf("resolves a task", "tests: 12 pass")),
 			r.replies.single(),
 		)
 		assertEquals(PrReset("R1", struck = true, line = "alee on rpdmx #7 (kept)"), r.resets.single())
 		assertEquals("files a ticket in DM: Later", r.tickets.single())
-		assertEquals(PrTopComment("@top-comment", 5, "DM/rpdmx/7", "All answered, thanks.", "All answered.", "current"), r.topComment)
+		assertEquals(PrTopComment("@top-comment", 5, "DM/rpdmx/7", "All answered, thanks.", "current"), r.topComment)
 		assertEquals("Done." to listOf("a task is open"), r.report to r.whyNot)
 		assertEquals(PrRelay("r1", "Not running.", "Run it in the background", no = true, warn = true), r.relay)
 		assertEquals(
@@ -106,7 +106,7 @@ class PrRoundPolicyTest {
 			assertNull("$name absent", member(round { remove(name) }))
 		}
 		val lists = mapOf<String, (PrRound) -> List<Any>>(
-			"title" to { it.title }, "lines" to { it.lines }, "also" to { it.also }, "prs" to { it.prs }, "pushes" to { it.pushes }, "questions" to { it.questions },
+			"title" to { it.title }, "lines" to { it.lines }, "also" to { it.also }, "prs" to { it.prs }, "questions" to { it.questions },
 			"rows" to { it.rows }, "replies" to { it.replies }, "resets" to { it.resets }, "tickets" to { it.tickets },
 		)
 		for ((name, member) in lists) {
@@ -127,9 +127,9 @@ class PrRoundPolicyTest {
 			"resets":[{"id":"R1"}],"tickets":[{"id":"K1"}],"top_comment":{},"press":{"which":"send"},"relay":{},"lines":[{}],"way":{},"next":{},"earlier":[{"round":1}]}""",
 		)!!
 		assertEquals(listOf("T1", "comment", "Reasoning", emptyList<String>()), r.rows.single().let { listOf(it.id, it.kind, it.reasoningTitle, it.said) })
-		assertEquals(listOf("B1", "none", emptyList<String>(), false), r.replies.single().let { listOf(it.id, it.whose, it.facts, it.led) })
+		assertEquals(listOf("B1", "none", emptyList<String>()), r.replies.single().let { listOf(it.id, it.whose, it.facts) })
 		assertEquals(PrWay(retry = false, drop = false, endHandoff = false), r.way)
-		assertEquals(PrNext(starting = false, busy = null, triage = null), r.next)
+		assertEquals(PrNext(busy = null, triage = null), r.next)
 		assertEquals("@top-comment" to "none", r.topComment!!.let { it.id to it.whose })
 		assertNull("a press that cannot be held to what was on screen is not offered", r.press)
 		assertFalse(r.relay!!.no)
@@ -139,17 +139,17 @@ class PrRoundPolicyTest {
 	@Test fun `a session or a triage that cannot be named is left out, and the round stays`() {
 		assertNull(round { getJSONObject("session").remove("env") }.session)
 		val unnamed = round { getJSONObject("next").getJSONObject("triage").remove("key") }.next!!
-		assertEquals(PrNext(starting = false, busy = null, triage = null), unnamed)
+		assertEquals(PrNext(busy = null, triage = null), unnamed)
 		assertNull("its session is there, so it is not one to start anew", round { getJSONObject("next").getJSONObject("triage").getJSONObject("target").remove("env") }.next!!.triage)
 	}
 
 	@Test fun `the next triage is read in its three states`() {
-		assertEquals(PrNext(starting = true, busy = null, triage = null), round { put("next", "starting") }.next)
+		assertEquals("under way", PrNext(busy = null, triage = null), round { put("next", "starting") }.next)
 		val offered = round().next!!
-		assertEquals(false to null, offered.starting to offered.busy)
+		assertNull(offered.busy)
 		assertEquals(PrTriage("DM-7", listOf("DM/rpdmx/7"), PrSession("WSL", "next-gen", true), receiver = true, offer = emptyList(), why = null, last = null), offered.triage)
 		val waiting = JSONObject().put("busy", "alee is still at it").put("triage", JSONObject.NULL)
-		assertEquals(PrNext(starting = false, busy = "alee is still at it", triage = null), round { put("next", waiting) }.next)
+		assertEquals(PrNext(busy = "alee is still at it", triage = null), round { put("next", waiting) }.next)
 		assertNull("a state it does not know", round { put("next", "later") }.next)
 	}
 
