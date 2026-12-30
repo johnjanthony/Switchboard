@@ -216,11 +216,11 @@ private fun JSONObject.strings(name: String): List<String> = optJSONArray(name)?
 /** cerebro's label without the word it leads with (`APPROVED: `), since the button and the title say that. */
 private fun grants(label: String?): String? = label?.replace(Regex("^(?:APPROVED|SEND|RESOLVE):?\\s*"), "")?.ifBlank { null }
 
-/** The one button's text: the press, then what it grants. */
-fun prPressLabel(press: PrRoundPress): String {
-	val name = press.which.replaceFirstChar(Char::uppercase)
-	return grants(press.label)?.let { "$name: $it" } ?: name
-}
+/** The one button's text: the press alone. */
+fun prPressName(press: PrRoundPress): String = press.which.replaceFirstChar(Char::uppercase)
+
+/** What the press grants, as its label words it, for the line under its button; null when it says nothing more. */
+fun prPressGrants(press: PrRoundPress): String? = grants(press.label)
 
 private fun where(env: String) = if (env == "WIN") "on Windows" else "in WSL"
 

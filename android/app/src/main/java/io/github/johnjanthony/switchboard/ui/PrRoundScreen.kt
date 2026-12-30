@@ -45,7 +45,8 @@ import io.github.johnjanthony.switchboard.PrSent
 import io.github.johnjanthony.switchboard.prConfirm
 import io.github.johnjanthony.switchboard.prPhaseWords
 import io.github.johnjanthony.switchboard.prPressCommand
-import io.github.johnjanthony.switchboard.prPressLabel
+import io.github.johnjanthony.switchboard.prPressGrants
+import io.github.johnjanthony.switchboard.prPressName
 import io.github.johnjanthony.switchboard.ui.theme.Amber
 import kotlinx.coroutines.delay
 import org.json.JSONArray
@@ -129,7 +130,9 @@ private fun PressBar(round: PrRound?, ask: PrAsk, onPress: (PrRound, PrAction) -
 			if (!press.ok) Text(press.why.orEmpty(), color = Amber, style = MaterialTheme.typography.bodySmall)
 			Button(
 				onClick = { onPress(round, PrAction.valueOf(press.which.uppercase())) }, enabled = press.ok && !ask.busy(PRESS), modifier = Modifier.fillMaxWidth(),
-			) { Text(prPressLabel(press)) }
+			) { Text(prPressName(press)) }
+			// What it grants, under the button and in its colour, so the button itself stays one word.
+			prPressGrants(press)?.let { Text(it, color = MaterialTheme.colorScheme.primary, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp)) }
 		}
 	}
 }

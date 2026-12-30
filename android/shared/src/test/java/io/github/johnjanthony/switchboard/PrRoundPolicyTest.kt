@@ -67,11 +67,14 @@ class PrRoundPolicyTest {
 		assertNull(r.press)
 	}
 
-	@Test fun `the button says what the press grants, in cerebro's words`() {
-		assertEquals("Approve: 1 fix, pushes 1 branch", prPressLabel(round().press!!))
-		assertEquals("Send: 2 replies", prPressLabel(round().press!!.copy(which = "send", label = "SEND: 2 replies")))
-		assertEquals("Resolve: merges x", prPressLabel(round().press!!.copy(which = "resolve", label = "RESOLVE: merges x")))
-		assertEquals("Approve", prPressLabel(round().press!!.copy(label = null)))
+	@Test fun `the button names the press, and what it grants is said apart`() {
+		val approve = round().press!!
+		assertEquals("Approve" to "1 fix, pushes 1 branch", prPressName(approve) to prPressGrants(approve))
+		val send = approve.copy(which = "send", label = "SEND: 2 replies")
+		assertEquals("Send" to "2 replies", prPressName(send) to prPressGrants(send))
+		val resolve = approve.copy(which = "resolve", label = "RESOLVE: merges x")
+		assertEquals("Resolve" to "merges x", prPressName(resolve) to prPressGrants(resolve))
+		assertEquals("Approve" to null, prPressName(approve.copy(label = null)) to prPressGrants(approve.copy(label = null)))
 	}
 
 	@Test fun `approve says what it grants, and that the replies go by themselves`() {
