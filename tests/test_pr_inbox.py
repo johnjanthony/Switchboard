@@ -435,6 +435,14 @@ async def test_an_edit_five_minutes_old_goes_through():
 	assert len(inbox.take_commands()) == 1 and logger.results == []
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("action", ["decline", "end_handoff", "earlier"])
+async def test_what_is_no_press_of_the_round_goes_through_five_minutes_later(action):
+	inbox = PrInbox()
+	logger = await _dispatch(inbox, _command(action, 300))
+	assert [c["action"] for c in inbox.take_commands()] == [action] and logger.results == []
+
+
 def test_a_press_that_waited_too_long_for_the_bridge_is_refused_at_hand_out():
 	inbox = PrInbox()
 	inbox.push_command("c1", "send", {"key": "DM-7"}, _ago(75))

@@ -618,3 +618,9 @@ test('a call for the round\'s state that throws leaves what it holds drawn', opt
 	const both = draw(full(), { ...c, roundRules: { ...roundRules, wayOut: () => { throw new Error('a') }, prName: () => { throw new Error('b') } } })
 	assert.deepEqual(both.lines.map(l => l.text), ["The round's state could not be read: a", 'Some of this round could not be drawn: b'])
 })
+
+test('a yes asked for on an earlier round is not asked on this one', opts, () => {
+	const asks = { outcome: 'needs-yes', text: 'It is not running.', at: 'x', by: 's', asks: ['resume'] }
+	const at = n => draw(whole('DM-7', 'approved', { round: 2 }), { relay: listing([request('DM-7', { round: n, result: asks })]) }).relay
+	assert.deepEqual([at(1), typeof at(2).yes], [null, 'string'])
+})

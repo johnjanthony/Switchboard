@@ -27,7 +27,7 @@ MAX_SNAPSHOT_BYTES = 8 * 1024 * 1024
 PRESS_TTL_SECONDS = 60.0
 _PRESSES = frozenset({"triage", "approve", "send", "resolve", "auto_switch", "auto_limit", "auto_resume"})
 # Everything the phone may ask about a round (bridge/presses.js carries it out) or change on its usage page (bridge/auto-write.js).
-ACTIONS = _PRESSES | {"rule", "answer", "recommended", "ask", "edit", "strike", "retry", "drop", "yes"}
+ACTIONS = _PRESSES | {"rule", "answer", "recommended", "ask", "edit", "strike", "retry", "drop", "yes", "decline", "end_handoff", "earlier"}
 # What only asks for a fresh read: of the lists, and of the usage page alone.
 REFRESHES = ("refresh", "auto_refresh")
 RESULT_STATES = frozenset({"done", "refused", "failed"})

@@ -6,6 +6,7 @@ import { test } from 'node:test'
 
 import { READ_EVERY_MS, createBridge } from './bridge.js'
 import { BOT, NOW, answer, queuePr, relay, request, round, whole, workPr } from './fixtures.js'
+import { carryOut } from './presses.js'
 import { autoRules, roundRules, rules, skip } from './real-rules.js'
 import { loadState, saveState } from './state.js'
 
@@ -1092,4 +1093,79 @@ test('a press not told is remembered through a look that cannot read its round',
 		const drawn = w.last().rounds['DM-7']
 		assert.deepEqual([w.stored.untold['DM-7']?.phase, drawn.way.retry, drawn.title[0]], ['approved', true, 'session not reached'], String(phase))
 	}
+})
+
+test('a press that was not sent after all can be retried', opts, async () => {
+	const w = world({ rounds: over('approved') })
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].way.retry, false)
+	w.rounds = { ...w.rounds, relay: { ...relay(), requests: [request('DM-7', { result: { outcome: 'needs-yes', text: 'x', at: 'x', by: 's', asks: ['resume'] } })] } }
+	const run = async (_tool, args) => {
+		if (args[0] === 'relay-list') return { json: w.rounds.relay }
+		if (args[0] === 'relay-clear') w.rounds = { ...w.rounds, relay: relay() }
+		return { json: {} }
+	}
+	w.carry = c => carryOut(c, { ...w.carried.at(-1)[1], run, now: () => w.now, sleep: async () => {} })
+	w.commands = [{ ...command('c1', 'decline'), args: { key: 'DM-7', request_id: 'req-1' } }]
+	await w.step()
+	assert.deepEqual(w.results[0][1], { state: 'done', text: 'Not sent. It stays recorded: Retry sends it after all, or Drop ends the round.' })
+	assert.deepEqual([w.last().rounds['DM-7'].way.retry, w.last().rounds['DM-7'].relay], [true, null])
+	assert.equal(w.carried[0][1].roundRules, roundRules, 'a press is judged by the same code as the round is drawn by')
+})
+
+const MINUTE = 60_000
+/** A bridge that was asked for the earlier rounds of a sent round 3. */
+async function withEarlier() {
+	const w = world({ rounds: over('sent', { round: 3 }), raw: raw({ live: answer({ my_work: [workPr(7, { waiting_on: 'reviewers' })] }) }) })
+	w.whole = { 'DM-7': { round: whole('DM-7', 'sent', { round: 3 }) } }
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].earlier, null)
+	w.carry = async () => ({ state: 'done', text: 'Shown.', earlier: { key: 'DM-7', round: 3, rounds: [whole('DM-7', 'sent', { round: 1 }), { round: 2, error: 'x' }] } })
+	w.commands = [command('c1', 'earlier')]
+	await w.step()
+	return w
+}
+const shownEarlier = w => w.last().rounds['DM-7']?.earlier?.map(x => x.round) ?? null
+
+test('the earlier rounds asked for go out with their round, in nothing else, and are not kept on disk', opts, async () => {
+	const w = await withEarlier()
+	assert.deepEqual(shownEarlier(w), [2, 1])
+	assert.deepEqual(w.results, [['c1', { state: 'done', text: 'Shown.' }]])
+	assert.equal('earlier' in w.stored, false)
+	assert.equal(JSON.stringify(w.stored).includes('"rounds"'), false)
+	await w.step(20 * MINUTE)
+	assert.deepEqual(shownEarlier(w), [2, 1])
+})
+
+test('the earlier rounds are forgotten half an hour after they were asked for', opts, async () => {
+	const w = await withEarlier()
+	await w.step(29 * MINUTE)
+	assert.deepEqual(shownEarlier(w), [2, 1])
+	await w.step(READ_EVERY_MS)
+	assert.equal(shownEarlier(w), null)
+})
+
+test('the earlier rounds are forgotten with the round they were asked under, though its number came back', opts, async () => {
+	const w = await withEarlier()
+	const back = w.rounds
+	const whole3 = w.whole
+	w.rounds = over('triage-ready', { round: 4 })
+	w.whole = { 'DM-7': { round: whole('DM-7', 'triage-ready', { round: 4 }) } }
+	w.times = 'b'
+	await w.step()
+	assert.equal(shownEarlier(w), null)
+	Object.assign(w, { rounds: back, whole: whole3, times: 'c' })
+	await w.step()
+	assert.equal(shownEarlier(w), null)
+})
+
+test('the earlier rounds are forgotten once their key is no longer shown', opts, async () => {
+	const w = await withEarlier()
+	const back = w.rounds
+	w.rounds = { rounds: [], relay: relay(), error: null }
+	w.times = 'b'
+	await w.step()
+	Object.assign(w, { rounds: back, times: 'c' })
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].round, shownEarlier(w)], [3, null])
 })

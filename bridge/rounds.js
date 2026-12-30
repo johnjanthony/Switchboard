@@ -216,6 +216,32 @@ function drawPress(rules, r, merges, respondOn) {
 	return { which, label: r.view.labels[which] ?? null, ok, why: why ?? null, pins: r.view.pins[which], covers_send: which === 'approve' && respondOn, under: pressUnder(r, which, respondOn) }
 }
 
+/**
+ * What round `r` is judged by: the session working it (`target`, `session`, `receiver` and `live` as sessionShown gives
+ * them), the press relayed for it (`req`), its handoff, and whether it stalled. `c`: `listed`, `relay`, `seen`, `nowMs` and
+ * `woken`, as for drawRound.
+ */
+export function judgeRound(rules, r, c) {
+	const { listed, relay, seen, nowMs } = c
+	const woken = c.woken?.[r.key] ?? null
+	const target = rules.targetOf(r, null) ?? woken
+	const held = rules.relayOf(relay, r.key, HERE)
+	const running = rules.liveThere(relay, null, nowMs, seen)[HERE] ?? null
+	return {
+		target, ...sessionShown(rules, target, relay, seen, nowMs), req: held !== null && held.round === r.round ? held : null,
+		handoff: rules.handoffShown(r, listed), stall: rules.stallOf(listed, running, nowMs, HERE, woken, rules.liveThere(relay, HERE, nowMs, seen)),
+	}
+}
+
+/**
+ * The ways out of round `r`, by the page's own rule (`page`, its functions) from what judgeRound found (`s`). The one judge
+ * for what the phone is offered and for what a press on it is taken as, so that the two cannot disagree. `c`: as judgeRound's,
+ * with `untold`.
+ */
+export const wayOf = (page, r, c, s) => page.wayOut({
+	round: r, handoff: s.handoff, unwoken: untoldOf(c.untold, r)?.what ?? null, stall: s.stall, relay: s.req, ...page.ownerIs(s.live), nowMs: c.nowMs,
+})
+
 /** A state line for what went wrong here. */
 const trouble = text => ({ text, warn: true, dim: false, cut: false })
 
@@ -239,15 +265,13 @@ function drawContent(rules, r, c) {
  * What the triage page says of round `r` and offers on it: `way`, `next` and `lines` as the phone gets them, `approve`,
  * whether the page draws that press, and `shown`, the relayed press's line (`relayed(way)`). These are the page's own
  * functions, bundled apart from the rest (`c.roundRules`): without them, or when one throws, the line says why and nothing
- * is offered. `s`: what drawRound found of the round's handoff, stall, relayed press and session, and its line in the list.
+ * is offered. `s`: what judgeRound found, with `relayed` and the round's `line` in the list.
  */
 function drawState(rules, r, c, s) {
 	const page = c.roundRules
 	try {
 		if (page == null) throw new Error(c.roundError ?? 'its code is not loaded')
-		const way = page.wayOut({
-			round: r, handoff: s.handoff, unwoken: untoldOf(c.untold, r)?.what ?? null, stall: s.stall, relay: s.req, ...page.ownerIs(s.live), nowMs: c.nowMs,
-		})
+		const way = wayOf(page, r, c, s)
 		const shown = s.relayed(way)
 		const { row, prs, atWork, triage } = s.line ?? {}
 		const next = s.line === null ? null : page.nextShown(row, prs, c.listed, c.nowMs, atWork)
@@ -296,19 +320,14 @@ export function drawRound(rules, answer, c) {
 			press: null, presses: null, relay: null, session: null, receiver: true,
 		}
 	}
-	const target = rules.targetOf(r, null) ?? c.woken[r.key] ?? null
-	const { session, live, receiver } = sessionShown(rules, target, relay, seen, nowMs)
-	const held = rules.relayOf(relay, r.key, HERE)
-	const req = held !== null && held.round === r.round ? held : null
-	const handoff = rules.handoffShown(r, listed)
-	const there = rules.liveThere(relay, null, nowMs, seen)
-	const stall = rules.stallOf(listed, there[HERE] ?? null, nowMs, HERE, c.woken[r.key] ?? null, rules.liveThere(relay, HERE, nowMs, seen))
+	const judged = judgeRound(rules, r, c)
+	const { target, session, receiver, req } = judged
 	const fresh = req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen)
 	// It leaves the words that point at a Retry out of the line while none is offered, as none is with the ways out unknown.
 	const relayed = way => rules.relayShown(req, fresh, r, way ?? { retry: null })
 	// The list goes by the listing, read before the round was: its line says nothing of a round that has moved on since.
 	const line = c.line != null && listed.round === r.round && listed.phase === r.phase ? c.line : null
-	const { way, approve, shown, next, lines } = drawState(rules, r, c, { handoff, stall, req, live, target, relayed, line })
+	const { way, approve, shown, next, lines } = drawState(rules, r, c, { ...judged, relayed, line })
 	const { content, problems } = drawContent(rules, r, c)
 	// Nothing on a round that is over takes the yes a press waits on.
 	const yes = shown === null || rules.isOver(r.phase) ? null : shown.yes

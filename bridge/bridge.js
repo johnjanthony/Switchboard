@@ -16,6 +16,8 @@ export const READ_EVERY_MS = 5 * 60_000
 const RESEND_AFTER_MS = 30_000
 // How often rounds at work or unread, and presses on their way, are looked at though no folder changed: a stall writes nothing.
 const LOOK_EVERY_MS = 30_000
+// How long a key's earlier rounds go out with its round after the phone asked for them: they are posted whole each time.
+const EARLIER_KEPT_MS = 30 * 60_000
 
 // What the phone asks for that changes nothing.
 const REFRESHES = new Set(['refresh', 'auto_refresh'])
@@ -71,6 +73,7 @@ export function createBridge(d) {
 	let woken = {}
 	let refused = {}
 	let untold = {}
+	let earlier = {} // the earlier rounds the phone asked for, by key, with the round they were asked on and when; never saved
 	let local = null // the auto mode's settings and the usage readings, as last read
 	let shared = null // the team, as last read
 	let settingsAt = null
@@ -119,7 +122,7 @@ export function createBridge(d) {
 	}
 
 	/** What a press and its follow-up are judged by. */
-	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [], woken, untold })
+	const context = () => ({ rules: code.rules, rounds: rounds.rounds, relay: rounds.relay, seen, myWork: raw?.live?.my_work ?? [], woken, untold, roundRules: code.round ?? null })
 
 	/** Saves the state, one write at a time, each as things stand when its turn comes: two at once would share a file. */
 	function persist() {
@@ -149,6 +152,9 @@ export function createBridge(d) {
 	function drawRounds(mine) {
 		if (code === null || wanted === null) return { drawn: null, events: [], heard, held: null }
 		const { rules } = code
+		// Asked for on one round of a key: over with it, with the key, or in time.
+		const isKept = ([key, e]) => d.now() - e.at < EARLIER_KEPT_MS && wanted.some(r => r.key === key && r.round === e.round)
+		earlier = Object.fromEntries(Object.entries(earlier).filter(isKept))
 		const c = {
 			relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold,
 			roundRules: code.round ?? null, roundError: code.roundError ?? null, listedPrs: listedPrs(),
@@ -163,7 +169,7 @@ export function createBridge(d) {
 		const drawn = Object.fromEntries(wanted.map(listed => {
 			const answer = whole[listed.key] ?? { error: 'it was not read' }
 			try {
-				return [listed.key, drawRound(rules, answer, { ...c, listed, line: lineOf(listed.key), keyPrs: keyPrsOf(listed.key) })]
+				return [listed.key, drawRound(rules, answer, { ...c, listed, line: lineOf(listed.key), keyPrs: keyPrsOf(listed.key), earlier: earlier[listed.key] })]
 			} catch (err) {
 				d.log(`${listed.key}'s round could not be drawn: ${err.stack ?? err.message}`)
 				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed, line: null })]
@@ -393,6 +399,7 @@ export function createBridge(d) {
 		d.log(`${command.action} ${command.args?.key ?? ''}: ${result.state}: ${result.text}`)
 		const { made: request, covered } = result
 		if (result.untold !== undefined) holdUntold(result.untold)
+		if (result.earlier !== undefined) earlier = { ...earlier, [result.earlier.key]: { round: result.earlier.round, rounds: result.earlier.rounds, at: d.now() } }
 		if (request !== undefined) {
 			// Whatever this session was not told of before, it now looks at its round.
 			untold = without(untold, request.key)

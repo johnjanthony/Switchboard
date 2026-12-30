@@ -1,7 +1,7 @@
 // What follows a press after its relay request is left: a delivered request is cleared, the round of a triage nobody
 // could take is dropped, and replies an approval on the phone covered are sent, as the pane does for its own presses.
 
-import { helpers, sendCovered } from './presses.js'
+import { dropUnsent, helpers, sendCovered } from './presses.js'
 
 // The environment the bridge runs in, as cerebro names it.
 const HERE = 'WIN'
@@ -34,7 +34,7 @@ export async function follow({ read, relay, made, approved }, d) {
 		if (outcome === 'refused' && req.what === 'triage requested' && m.settled !== true) {
 			refused[m.key] = { text: req.result.text, round: req.round }
 			wrote = true
-			kept.push({ ...m, settled: await dropRefused(req, h, d) })
+			kept.push({ ...m, settled: await dropUnsent(req, h) !== 'kept' })
 			continue
 		}
 		kept.push(m)
@@ -74,18 +74,4 @@ async function holds(r, h) {
 	if (!auto_sendable) return auto_send_reasons.join('; ') || 'the store says no'
 	if (!can_press.send.ok) return can_press.send.why ?? 'the store says no'
 	return (await h.tool('triage-store-tool/triage_store_tool.py', ['respond-switch'])).json?.on === true ? null : 'Respond is off'
-}
-
-/** Drops the round a refused triage left behind, unless somebody took it up meanwhile; whether that is settled. */
-async function dropRefused(req, h, d) {
-	try {
-		const r = await h.show(req.key)
-		if (r.round !== req.round || r.phase !== 'requested' || r.owner !== null) return true
-		await h.store(['drop', req.key, '--expect-round', String(r.round), '--expect-rev', String(r.rev)])
-		return true
-	} catch (err) {
-		// Refused: it moved on. Anything else is tried again at the next look.
-		if (err.state !== 'refused') d.log(`the round of ${req.key}'s refused triage could not be dropped: ${err.message}`)
-		return err.state === 'refused'
-	}
 }
