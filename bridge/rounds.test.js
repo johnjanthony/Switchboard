@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { NOW, answer, relay, request, round, whole, workPr } from './fixtures.js'
 import { roundRules, rules, skip } from './real-rules.js'
 import { buildLists } from './lists.js'
-import { createRoundReader, drawRound, heldSessions, wantedRounds } from './rounds.js'
+import { createRoundReader, drawPast, drawRound, heldSessions, wantedRounds } from './rounds.js'
 
 const opts = { skip }
 const at = hoursAgo => new Date(NOW - hoursAgo * 3_600_000).toISOString()
@@ -12,6 +12,8 @@ const listing = requests => ({ ...relay(), requests })
 const draw = (answer, over = {}, listed = round(answer.key, answer.phase, { at_work: answer.view.at_work, updated_at: answer.updated_at })) =>
 	drawRound(rules, { round: answer }, { listed, relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {}, roundRules, roundError: null, line: null, listedPrs: [], ...over })
 const view = (answer, over) => ({ ...answer.view, ...over })
+const PR = whole('DM-7').prs[0].pr
+const NAME = PR.replace(/\/(\d+)$/, ' #$1')
 
 test('rounds not over, recent sent ones and today\'s resolved ones are wanted', opts, () => {
 	const rounds = [
@@ -121,25 +123,29 @@ test('the replies carry the person\'s edit, their tasks, commits and tests', opt
 	r.view = view(r, { threads: [{ id: 'B1', edited: true, edit_stale: true }] })
 	const drawn = draw(r)
 	assert.deepEqual(drawn.replies, [{
-		id: 'B1', rev: 4, pr: 'DM/rpdmx/7', rows: ['T1'], reply: 'Fixed.', edit: 'Fixed, thanks.', edit_stale: true,
-		tasks: [{ task: 20215, action: 'resolve' }], commits: [{ sha: 'abc', subject: 'Check' }], tests: '12 pass',
+		id: 'B1', rev: 4, pr: PR, rows: ['T1'], reply: 'Fixed.', edit: 'Fixed, thanks.', edit_stale: true, whose: 'stale', led: true,
+		facts: ['resolves task 20215', `abc Check (${NAME})`, 'Tests: 12 pass'],
 	}])
-	assert.deepEqual(drawn.resets, [{ id: 'R1', pr: 'DM/rpdmx/7', reviewer: 'alee', reason: 'fix after approval', struck: true }])
-	assert.deepEqual(drawn.tickets, [{ id: 'K1', action: 'file', project: 'DM', summary: 'Later', key: null }])
-	assert.deepEqual(drawn.top_comment, { pr: 'DM/rpdmx/7', text: 'All answered.' })
+	assert.deepEqual(drawn.resets, [{ id: 'R1', pr: PR, reviewer: 'alee', reason: 'fix after approval', struck: true, line: `alee's approval on ${NAME} - fix after approval (kept)` }])
+	assert.deepEqual(drawn.tickets, [{ id: 'K1', action: 'file', project: 'DM', summary: 'Later', key: null, line: 'files a DM ticket (Task, default): Later (answers T1)' }])
+	assert.deepEqual(drawn.top_comment, { id: '@top-comment', rev: 0, pr: PR, text: 'All answered.', own: 'All answered.', whose: 'none' })
 })
 
 test('the top-level comment is the text that posts: the edit of the person while it is current', opts, () => {
 	const top = (stored, seen) => {
 		const r = whole('DM-7', 'replies-ready', { batch: { threads: [], resets: [], tickets: [], top_comment: stored } })
-		return draw({ ...r, view: view(r, seen === undefined ? {} : { top_comment: seen }) }).top_comment
+		const at = { ...r, view: view(r, seen === undefined ? {} : { top_comment: seen }) }
+		const drawn = draw(at).top_comment
+		assert.deepEqual(draw(at, { roundRules: null }).top_comment, drawn, 'the same without the page\'s code')
+		return drawn
 	}
-	const own = { pr: 'DM/rpdmx/7', text: 'All answered.', rev: 3, edit: null }
+	const own = { pr: PR, text: 'All answered.', rev: 3, edit: null }
+	const is = (rev, text, whose) => ({ id: '@top-comment', rev, pr: PR, text, own: 'All answered.', whose })
 	const edited = { ...own, edit: { text: 'All answered, thank you.', rev: 3 } }
-	assert.deepEqual(top(own, { edited: false, edit_stale: false }), { pr: 'DM/rpdmx/7', text: 'All answered.' })
-	assert.deepEqual(top(edited, { edited: true, edit_stale: false }), { pr: 'DM/rpdmx/7', text: 'All answered, thank you.' })
-	assert.deepEqual(top({ ...edited, rev: 4 }, { edited: true, edit_stale: true }), { pr: 'DM/rpdmx/7', text: 'All answered.' }, 'the session rewrote it since')
-	assert.deepEqual(top({ pr: 'DM/rpdmx/7', text: 'All answered.' }), { pr: 'DM/rpdmx/7', text: 'All answered.' }, 'a store that keeps no edit of it')
+	assert.deepEqual(top(own, { edited: false, edit_stale: false }), is(3, 'All answered.', 'none'))
+	assert.deepEqual(top(edited, { edited: true, edit_stale: false }), is(3, 'All answered, thank you.', 'current'))
+	assert.deepEqual(top({ ...edited, rev: 4 }, { edited: true, edit_stale: true }), is(4, 'All answered.', 'stale'), 'the session rewrote it since')
+	assert.deepEqual(top({ pr: PR, text: 'All answered.' }), is(0, 'All answered.', 'none'), 'a store that keeps no edit of it')
 	assert.equal(top(null, null), null)
 })
 
@@ -219,6 +225,7 @@ test('a round that cannot be drawn says why and offers nothing', opts, () => {
 	assert.match(drawn.problem, /T1's ask is 7/)
 	assert.deepEqual([drawn.rows, drawn.press], [[], null])
 	assert.deepEqual(state(drawn), { v: 2, phase_words: 'triage ready', title: [], lines: [], way: null, next: null })
+	assert.deepEqual([drawn.ticket_url, drawn.also, drawn.earlier_count, drawn.earlier], [null, [], 0, null])
 	const unread = drawRound(rules, { error: 'locked' }, { listed: round('DM-7', 'fixing'), relay: relay(), seen: {}, nowMs: NOW, merges: {}, respondOn: false, woken: {} })
 	assert.deepEqual([unread.key, unread.round, unread.phase, unread.problem, unread.press], ['DM-7', 1, 'fixing', 'locked', null])
 	assert.deepEqual(state(unread), { v: 2, phase_words: 'fixing', title: [], lines: [], way: null, next: null })
@@ -227,8 +234,14 @@ test('a round that cannot be drawn says why and offers nothing', opts, () => {
 
 test('nothing private is posted', opts, () => {
 	const r = whole('DM-7', 'fixing', { presses: { approve: { by: 'person', at: 'x', pins: { T1: 2 }, label: 'APPROVED', plan: { secret: 'frozen-plan' } } } })
-	const text = JSON.stringify(draw(r))
-	for (const word of ['example.com', '/home/jo', 'frozen-plan']) assert.equal(text.includes(word), false, word)
+	r.rows[0] = { ...r.rows[0], path: 'src/a.txt', line: 12 }
+	const past = whole('DM-7', 'sent', { round: 0, rows: r.rows })
+	const drawn = draw(r, { listedPrs: LISTED, earlier: { round: 1, rounds: [past] } })
+	const text = JSON.stringify(drawn)
+	for (const word of ['/home/jo', 'frozen-plan', 'listedPrs']) assert.equal(text.includes(word), false, word)
+	// The only addresses are the ticket's and each comment's.
+	const links = [drawn.ticket_url, drawn.rows[0].location.url, drawn.earlier[0].rows[0].location.url]
+	assert.deepEqual([...text.matchAll(/https?:[^"]+/g)].map(m => m[0]).sort(), links.sort())
 	assert.equal(draw(r).session.id, 'owner-1', 'which session a press goes to is said')
 	assert.equal(draw(r).presses, 'approved in the pane')
 })
@@ -336,6 +349,7 @@ test('a triage that triaged nothing has no Approve, and says what to do', opts, 
 	assert.equal(draw(stopped, { roundRules: null }).press.which, 'approve', 'not known without the page\'s code')
 })
 
+const LISTED = [{ project: 'x', repo: 'y', id: 1, url: null }, { ...workPr(7), url: 'https://example.com/7' }]
 const plain = drawn => ({ ...drawn, lines: null, way: null, next: null, phase_words: null, title: null })
 const unread = why => [{ text: `The round's state could not be read: ${why}`, warn: true, dim: false, cut: false }]
 const line = (over = {}) => ({ row: { glyph: 'triage', move: null, press: 'triage', title: 'open' }, prs: [workPr(7, { comment_owed_last: NOW - 60_000 })], atWork: new Map(), triage: { key: 'DM-7', prs: [rules.myWorkKey(workPr(7))] }, ...over })
@@ -345,7 +359,7 @@ test('without the page\'s code a round still draws, and says why its state is mi
 	const drawn = draw(r, { roundRules: null, roundError: 'x', line: line() })
 	assert.deepEqual([drawn.way, drawn.next, drawn.lines, drawn.problem], [null, null, unread('x'), null])
 	assert.deepEqual([drawn.phase_words, drawn.title], ['triage ready', ['triage ready', '1 row']])
-	assert.deepEqual(plain(drawn), plain(draw(r)))
+	assert.deepEqual([drawn.press, drawn.session, drawn.rows[0].comment], [draw(r).press, draw(r).session, 'Can this be null?'])
 	assert.equal(draw(r, { roundRules: undefined, roundError: undefined }).lines.length, 1)
 })
 
@@ -437,4 +451,170 @@ test('a press that waits on a yes takes none once the round is over', opts, () =
 	const at = phase => draw(whole('DM-7', phase), { relay: listing([request('DM-7', { phase, result: asks })]) }).relay
 	assert.deepEqual([at('sent').yes, at('sent').no], [null, false])
 	assert.deepEqual([typeof at('approved').yes, at('approved').no], ['string', true])
+})
+
+/** A round whose every part says something, its row's comment at a line. */
+const full = (over = {}) => {
+	const r = whole('DM-7', 'replies-ready', {
+		rows: [{ ...whole('DM-7').rows[0], path: 'src/a.txt', line: 12, twin: 'T3' }], cherry_picks: [{ row: 'T1', onto_pr: PR, branch: 'b-7' }],
+		batch: {
+			threads: [
+				{ id: 'B1', rev: 4, pr: PR, thread: 20214, rows: ['T1'], reply: 'Fixed.', edit: { text: 'Mine.', rev: 4 }, tasks: [], commits: [{ pr: PR, sha: 'abc', subject: 'Check' }], tests: null },
+				{ id: 'B2', rev: 1, pr: PR, thread: null, rows: [], reply: 'Thanks.', edit: null, tasks: [], commits: [], tests: null },
+			],
+			resets: [{ id: 'R1', rev: 1, pr: PR, reviewer: 'alee', reason: null, expect_commit: 'abc', rows: ['T1'], struck: false }],
+			tickets: [{ id: 'K1', rev: 1, thread: 'B2', action: 'file', project: 'DM', type: null, priority: null, summary: 'Later', description: null, key: null }],
+			top_comment: { pr: PR, text: 'All answered.' },
+		}, ...over,
+	})
+	return { ...r, view: view(r, { threads: [{ id: 'B1', edited: true, edit_stale: false }], earlier: [2, 1] }) }
+}
+
+test('a pull request says why the round does nothing on it, and its details', opts, () => {
+	const drawn = over => draw(whole('DM-7', 'triage-ready', { prs: [{ ...whole('DM-7').prs[0], ...over }] })).prs[0]
+	assert.deepEqual([drawn({}).stop, drawn({}).stop_warn, drawn({}).details], [null, false, ['hold in draft until the replies post', 'push bugfix/DM-7']])
+	assert.deepEqual([drawn({ stop: 'conflicts' }).stop, drawn({ stop: 'conflicts' }).stop_warn], ['stopped: conflicts', true])
+	assert.deepEqual([drawn({ stop: 'nothing owed' }).stop, drawn({ stop: 'nothing owed' }).stop_warn], ['nothing owed', false])
+})
+
+test('a row says its notes, what it is, where its comment is and what its reasoning explains', opts, () => {
+	const [row] = draw(full(), { listedPrs: LISTED }).rows
+	assert.deepEqual([row.said, row.kind, row.reasoning_title], [['your edit', 'also T3'], 'task', 'Fix reasoning'])
+	assert.equal(row.location.text, 'src/a.txt:12')
+	assert.ok(row.location.url.endsWith('/overview?commentId=20215'), row.location.url)
+	const own = over => draw(full({ rows: [{ ...full().rows[0], ...over }] }), { listedPrs: LISTED }).rows[0]
+	assert.equal(own({ task: null }).kind, 'comment')
+	assert.ok(own({ task: null }).location.url.endsWith('/overview?commentId=20214'))
+	assert.deepEqual(own({ gone: true }).location, { text: 'src/a.txt:12', url: null }, 'a deleted comment has no address')
+	assert.deepEqual(draw(full()).rows[0].location, { text: 'src/a.txt:12', url: null }, 'none while no list holds the pull request')
+	assert.deepEqual(draw(full(), { listedPrs: [...LISTED, ...LISTED] }).rows[0], row, 'held twice is held once')
+	assert.equal(own({ path: undefined }).location.text, 'Open the comment')
+	assert.equal(draw(full({ rows: [{ ...full().rows[0], path: undefined }] })).rows[0].location, null)
+})
+
+test('a reply says whose words post, what goes with it and whether a row leads to it', opts, () => {
+	const drawn = draw(full())
+	assert.deepEqual(drawn.replies.map(t => [t.whose, t.facts, t.led]), [['current', [`abc Check (${NAME})`], true], ['none', [], false]])
+	for (const gone of ['tasks', 'commits', 'tests']) assert.equal(gone in drawn.replies[0], false, gone)
+	assert.deepEqual([drawn.resets[0].line, drawn.tickets[0].line], [`alee's approval on ${NAME}`, `files a DM ticket: Later (on ${NAME})`])
+	const twice = full()
+	twice.batch.threads[1].rows = ['T1']
+	assert.deepEqual(draw(twice).replies.map(t => t.led), [true, false], 'a row leads to the first that answers it')
+})
+
+test('a round says its ticket\'s address, the pull requests it leaves out and how many rounds came before', opts, () => {
+	const other = PR.replace(/\d+$/, '8')
+	const drawn = draw(full(), { keyPrs: [PR, other] })
+	assert.ok(drawn.ticket_url.endsWith('/browse/DM-7'))
+	assert.deepEqual([drawn.also, drawn.earlier_count, drawn.earlier], [[NAME.replace('#7', '#8')], 2, null])
+	const named = full({ rows: [full().rows[0], { ...full().rows[0], id: 'T2', pr: other }] })
+	assert.deepEqual(draw(named, { keyPrs: [other] }).also, [], 'one a row names is in the round')
+	const byPr = PR.replaceAll('/', '-')
+	assert.equal(draw({ ...full(), key: byPr }, {}, round(byPr, 'replies-ready')).ticket_url, null)
+	assert.deepEqual([draw(whole('DM-7')).also, draw(whole('DM-7')).earlier_count], [[], 0])
+})
+
+/** What `drawn` holds in the page's words, for each part that needs its code. */
+const worded = d => ({
+	said: d.rows.map(x => x.said), location: d.rows.map(x => x.location), facts: d.replies.map(x => x.facts), whose: d.replies.map(x => x.whose), led: d.replies.map(x => x.led),
+	resets: d.resets.map(x => x.line), tickets: d.tickets.map(x => x.line), top: d.top_comment,
+})
+const PLAIN = {
+	said: [[]], location: [null], facts: [[], []], whose: ['current', 'none'], led: [true, false], resets: [`alee's approval on ${PR}`], tickets: [`files a DM ticket: Later (on ${PR})`],
+	top: { id: '@top-comment', rev: 0, pr: PR, text: 'All answered.', own: 'All answered.', whose: 'none' },
+}
+
+test('what a round holds is drawn plain without the page\'s code, or when a call into it throws, which costs it no way out', opts, () => {
+	const c = { listedPrs: LISTED, keyPrs: [PR, `${PR}0`] }
+	const without = draw(full(), { ...c, roundRules: null, roundError: 'x' })
+	assert.deepEqual([worded(without), without.ticket_url, without.also, without.problem], [PLAIN, null, [], null])
+	assert.deepEqual([without.prs[0].details.length, without.rows[0].kind, without.rows[0].reasoning_title, without.earlier_count], [3, 'task', 'Fix reasoning', 2])
+	for (const name of ['prName', 'threadFor', 'ticketUrl', 'roundCommentUrl']) {
+		const drawn = draw(full(), { ...c, line: line(), roundRules: { ...roundRules, [name]: () => { throw new Error('no such field') } } })
+		const { way, next, lines } = draw(full(), { ...c, line: line() })
+		assert.deepEqual([drawn.way, drawn.next, plain(drawn)], [way, next, plain(without)], name)
+		assert.deepEqual(drawn.lines, [...lines, { text: 'Some of this round could not be drawn: no such field', warn: true, dim: false, cut: false }], name)
+	}
+	assert.deepEqual(without.lines, unread('x'), 'with no code at all that is said once')
+})
+
+const past = (over = {}) => ({ ...full({ round: 2, phase: 'sent', updated_at: '2026-12-20T10:00:00Z', summary: 'Two points.', presses: { approve: { by: 'person', at: 'x' } }, report: { text: 'Done.' }, ...over }) })
+const EMPTY = { prs: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null }
+
+test('an earlier round is drawn as the round is, and offers nothing', opts, () => {
+	const ready = past({ phase: 'triage-ready' })
+	assert.equal(draw(ready).rows[0].rulable, true)
+	const drawn = drawPast(rules, roundRules, ready, { listedPrs: LISTED })
+	const { prs, rows, replies, resets, tickets, top_comment, report } = draw(ready, { listedPrs: LISTED })
+	assert.deepEqual(drawn, {
+		round: 2, label: 'Round 2 · triage ready · 2026-12-20 · started from the pane', presses: 'approved in the pane', summary: 'Two points.', problem: null,
+		prs, rows: rows.map(row => ({ ...row, rulable: false })), replies, resets, tickets, top_comment, report,
+	})
+	assert.deepEqual(drawn.report, { text: 'Done.', why_not: [] })
+})
+
+test('an earlier round that cannot be read or drawn says why, and holds nothing', opts, () => {
+	const at = x => drawPast(rules, roundRules, x, { listedPrs: [] })
+	assert.deepEqual(at({ round: 2, error: 'x' }), { round: 2, label: 'Round 2', presses: null, summary: null, problem: 'It could not be read: x', ...EMPTY })
+	const bad = past()
+	bad.rows[0].ask = 7
+	assert.match(at(bad).problem, /T1's ask is 7/)
+	assert.deepEqual({ ...at(bad), problem: null }, { round: 2, label: 'Round 2 · responded · 2026-12-20 · started from the pane', presses: 'approved in the pane', summary: null, problem: null, ...EMPTY })
+	assert.match(at({ ...past(), view: undefined }).problem, /came with no view/)
+	assert.match(at({ ...past(), notes: undefined }).problem, /^It could not be drawn: /)
+})
+
+test('an earlier round whose drawing throws says so and holds nothing, and the round itself keeps its state', opts, () => {
+	const odd = past()
+	odd.batch.threads[0].commits = [{ sha: 'abc', subject: 'x' }]
+	const c = { listedPrs: LISTED }
+	const alone = draw(full(), c)
+	const drawn = draw(full(), { ...c, earlier: { round: 1, rounds: [odd, past({ round: 1 })] } })
+	const { problem, ...rest } = drawn.earlier[0]
+	assert.match(problem, /^It could not be drawn: ./)
+	assert.deepEqual(rest, { round: 2, label: 'Round 2 · responded · 2026-12-20 · started from the pane', presses: null, summary: null, ...EMPTY })
+	assert.equal(drawn.earlier[1].problem, null, 'the others are drawn')
+	assert.deepEqual({ ...drawn, earlier: null }, alone)
+})
+
+test('an earlier round is drawn plain without the page\'s code, which the round itself says', opts, () => {
+	const drawn = drawPast(rules, null, past(), { listedPrs: LISTED })
+	assert.deepEqual([drawn.problem, worded(drawn)], [null, PLAIN])
+})
+
+test('the earlier rounds are drawn only under the round they were read for, newest first', opts, () => {
+	const rounds = [past({ round: 1 }), { round: 3, error: 'x' }, past()]
+	const at = round => draw(full({ round: 4 }), { earlier: { round, rounds } }).earlier
+	assert.deepEqual(at(4).map(x => x.round), [3, 2, 1])
+	assert.deepEqual(rounds.map(x => x.round), [1, 3, 2], 'what is held is left as it is')
+	assert.deepEqual([at(3), draw(full()).earlier], [null, null])
+})
+
+test('whose words post, and which, are told without the page\'s code, or with it failing', opts, () => {
+	const at = edit_stale => {
+		const r = full()
+		r.batch.top_comment = { pr: PR, text: 'All answered.', rev: 3, edit: { text: 'Thank you.', rev: 3 } }
+		return { ...r, view: view(r, { threads: [{ id: 'B1', edited: true, edit_stale }], top_comment: { edited: true, edit_stale } }) }
+	}
+	const throws = () => { throw new Error('x') }
+	for (const rulesOf of [null, { ...roundRules, wayOut: throws }, { ...roundRules, prName: throws }, roundRules]) {
+		const said = stale => {
+			const { replies: [reply], top_comment } = draw(at(stale), { roundRules: rulesOf })
+			return [reply.whose, reply.edit_stale, top_comment.whose, top_comment.text, top_comment.own]
+		}
+		assert.deepEqual(said(false), ['current', false, 'current', 'Thank you.', 'All answered.'])
+		assert.deepEqual(said(true), ['stale', true, 'stale', 'All answered.', 'All answered.'])
+	}
+	assert.deepEqual(draw(at(false)).rows[0].said, ['your edit', 'also T3'], 'and its row says so')
+})
+
+test('a call for the round\'s state that throws leaves what it holds drawn', opts, () => {
+	const c = { listedPrs: LISTED, keyPrs: [PR, `${PR}0`] }
+	const whole = draw(full(), c)
+	for (const name of ['wayOut', 'stateLines']) {
+		const drawn = draw(full(), { ...c, roundRules: { ...roundRules, [name]: () => { throw new Error('no such field') } } })
+		assert.deepEqual([drawn.way, drawn.lines, plain(drawn)], [null, unread('no such field'), plain(whole)], name)
+	}
+	const both = draw(full(), { ...c, roundRules: { ...roundRules, wayOut: () => { throw new Error('a') }, prName: () => { throw new Error('b') } } })
+	assert.deepEqual(both.lines.map(l => l.text), ["The round's state could not be read: a", 'Some of this round could not be drawn: b'])
 })

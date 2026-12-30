@@ -138,9 +138,9 @@ export function createBridge(d) {
 		}
 	}
 
-	/** Every pull request the lists were made from, for the addresses of what a round names. */
+	/** The pull requests the lists were made from that have an address, for those of what a round names. */
 	const listedPrs = () => [...(raw?.live?.my_work ?? []), ...(raw?.live?.open ?? []), ...(raw?.bot?.open ?? [])]
-		.map(({ project, repo, id, url }) => ({ project, repo, id, url: url ?? null }))
+		.filter(p => p.url != null).map(({ project, repo, id, url }) => ({ project, repo, id, url }))
 
 	/**
 	 * The rounds as the phone draws them, and what they newly need of the person; null rounds until they were read once.
@@ -153,6 +153,7 @@ export function createBridge(d) {
 			relay: rounds.relay, seen, nowMs: d.now(), merges: raw?.merges ?? {}, respondOn, woken, untold,
 			roundRules: code.round ?? null, roundError: code.roundError ?? null, listedPrs: listedPrs(),
 		}
+		const keyPrsOf = key => (roundLines?.get(key)?.prs ?? []).map(p => rules.myWorkKey(p))
 		const lineOf = key => {
 			const held = roundLines?.get(key)
 			// One the listing cannot read has a line that says that, and the round may have been read whole all the same.
@@ -162,7 +163,7 @@ export function createBridge(d) {
 		const drawn = Object.fromEntries(wanted.map(listed => {
 			const answer = whole[listed.key] ?? { error: 'it was not read' }
 			try {
-				return [listed.key, drawRound(rules, answer, { ...c, listed, line: lineOf(listed.key) })]
+				return [listed.key, drawRound(rules, answer, { ...c, listed, line: lineOf(listed.key), keyPrs: keyPrsOf(listed.key) })]
 			} catch (err) {
 				d.log(`${listed.key}'s round could not be drawn: ${err.stack ?? err.message}`)
 				return [listed.key, drawRound(rules, { error: err.message }, { ...c, listed, line: null })]
@@ -228,9 +229,11 @@ export function createBridge(d) {
 		const added = (map, key, old) => map[key] !== old[key]
 		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => added(woken, key, before.woken) || want.some(r => r.key === key && r.owner == null)))
 		// It is about one phase of one round: over once the round goes on. One made while the round could not be read, or kept
-		// from before the phase was, takes the phase the round is in now.
+		// from before the phase was, takes the phase the round is in now. A listing that cannot read the round settles neither:
+		// `want` then has its line from an earlier look, which may be from before the press.
+		const unread = key => read.rounds.some(r => r.key === key && 'error' in r)
 		untold = Object.fromEntries(Object.entries(untold).flatMap(([key, u]) => {
-			if (added(untold, key, before.untold)) return [[key, u]]
+			if (added(untold, key, before.untold) || unread(key)) return [[key, u]]
 			const r = want.find(w => w.key === key && untoldOf(untold, w) !== null)
 			return r === undefined ? [] : [[key, { ...u, phase: r.phase }]]
 		}))

@@ -177,3 +177,8 @@ test('the real clone loads every export of the round', { skip: clone === null &&
 	const { rules } = await loadRules(clone, await temp(), { name: 'round', exports: ROUND_EXPORTS })
 	for (const name of Object.values(ROUND_EXPORTS).flat()) assert.notEqual(rules[name], undefined, name)
 })
+
+test('the round\'s bundle asks for nothing the bridge does not call', () => {
+	const code = ['rounds.js', 'round-words.js', 'presses.js', 'bridge.js'].map(n => readFileSync(join(import.meta.dirname, n), 'utf8')).join('\n')
+	for (const name of Object.values(ROUND_EXPORTS).flat()) assert.match(code, new RegExp(`\\b(page|roundRules)\\.${name}\\(`), name)
+})

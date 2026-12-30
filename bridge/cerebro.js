@@ -45,7 +45,7 @@ export const AUTO_EXPORTS = {
  */
 export const ROUND_EXPORTS = {
 	'way-out': ['wayOut', 'ownerIs'],
-	'triage-view': ['stateLines', 'nextShown', 'phaseWords', 'threadFor', 'postedOf'],
+	'triage-view': ['stateLines', 'nextShown', 'phaseWords', 'threadFor'],
 	dispatch: ['envName'],
 	links: ['ticketUrl', 'roundCommentUrl'],
 	resolvable: ['prName'],

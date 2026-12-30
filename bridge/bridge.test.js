@@ -1050,3 +1050,46 @@ test('a round its listing cannot read is not titled by that', opts, async () => 
 	assert.match(w.last().lists.mine[0].status, /unreadable/)
 	assert.deepEqual([w.last().rounds['DM-7'].title, w.last().rounds['DM-7'].problem], [['triage ready', '1 row'], null])
 })
+
+test('a round\'s comments and the pull requests it leaves out come from the lists', opts, async () => {
+	const mine = [workPr(7), workPr(8, { tickets: ['DM-7'], draft: true })]
+	const w = world({ rounds: over('triage-ready'), raw: raw({ live: answer({ my_work: mine, open: [queuePr(7, { url: null })] }) }) })
+	const r = whole('DM-7')
+	w.whole = { 'DM-7': { round: { ...r, rows: [{ ...r.rows[0], path: null }] } } }
+	await w.step()
+	const drawn = w.last().rounds['DM-7']
+	assert.equal(drawn.rows[0].location.url, 'https://example.com/7/overview?commentId=20215')
+	assert.deepEqual(drawn.also.map(pr => pr.split(' ')[1]), ['#8'], 'a hidden one too')
+	assert.equal(JSON.stringify(w.last()).includes('listedPrs'), false)
+})
+
+test('a pull request one list gives with no address has the one another gives', opts, async () => {
+	const live = answer({ my_work: [], open: [queuePr(7, { url: null })] })
+	const w = world({ rounds: over('triage-ready'), raw: raw({ live, bot: answer({ me: BOT, open: [queuePr(7)] }) }) })
+	const r = whole('DM-7')
+	w.whole = { 'DM-7': { round: { ...r, rows: [{ ...r.rows[0], path: null }] } } }
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].rows[0].location.url, 'https://example.com/7/overview?commentId=20215')
+})
+
+test('a press not told is remembered through a look that cannot read its round', opts, async () => {
+	for (const phase of ['approved', null]) {
+		const w = world({ rounds: over('triage-ready') })
+		await w.step()
+		const unreadable = { rounds: [{ key: 'DM-7', error: 'half written' }], relay: relay(), error: null }
+		w.carry = async () => {
+			w.rounds = unreadable
+			return { state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, phase, what: 'triage approved', env: 'WSL' } }
+		}
+		w.commands = [command('c1')]
+		await w.step()
+		assert.deepEqual(w.stored.untold, { 'DM-7': { round: 1, phase, what: 'triage approved', env: 'WSL' } }, `${phase}: as it was made`)
+		w.times = 'b'
+		await w.step()
+		w.rounds = over('approved')
+		w.times = 'c'
+		await w.step()
+		const drawn = w.last().rounds['DM-7']
+		assert.deepEqual([w.stored.untold['DM-7']?.phase, drawn.way.retry, drawn.title[0]], ['approved', true, 'session not reached'], String(phase))
+	}
+})

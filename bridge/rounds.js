@@ -1,7 +1,9 @@
 // The respond rounds the phone shows: which ones, read whole from cerebro's store, and each as the phone draws it. What a
 // press grants, whether it can be made, and what is said of a round's state are cerebro's answers, passed on.
 
-import { phaseWords, pressUnder, titleParts } from './round-words.js'
+import {
+	TOP_COMMENT, pastLabel, phaseWords, postedAs, prDetails, pressUnder, prStop, reasoningTitle, resetLine, rowLocation, rowSaid, threadFacts, ticketLine, titleParts,
+} from './round-words.js'
 
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
 // The environment the bridge runs in, as cerebro names it.
@@ -95,7 +97,23 @@ export function sessionShown(rules, target, relay, seen, nowMs) {
 	return { session: { env: target.env, name: live?.name ?? folderName(target.cwd ?? ''), running: receiver && there !== null ? live !== null : null }, live, receiver }
 }
 
-function drawRow(rules, r, row) {
+/**
+ * The addresses a posted round holds, made here and nowhere else: its ticket's, and each row's comment's among the pull
+ * requests the lists hold (`c.listedPrs`). Null for one that has none, and without the page's functions (`page`).
+ */
+const addresses = (rules, page, c) => ({
+	ticket: key => (page === null || rules.isPrKey(key) ? null : page.ticketUrl(key)),
+	comment: row => (page === null ? null : page.roundCommentUrl(row, c.listedPrs ?? [])),
+})
+
+/** Where a row's comment is, and its address `url`. One whose place the round does not say can still be opened. */
+function drawLocation(page, row, url) {
+	if (page === null) return null
+	const text = rowLocation(row) ?? (url === null ? null : 'Open the comment')
+	return text === null ? null : { text, url }
+}
+
+function drawRow(rules, page, r, row, url) {
 	const seen = r.view.rows.find(v => v.id === row.id)
 	const noteOf = id => r.notes.find(n => n.query === id)?.text ?? null
 	return {
@@ -105,28 +123,88 @@ function drawRow(rules, r, row) {
 		defer: row.defer == null ? null : { ticket: row.defer.ticket ?? null, project: row.defer.project },
 		queries: r.queries.filter(q => q.row === row.id).map(q => ({ id: q.id, text: q.text, note: noteOf(q.id) })),
 		notes: r.notes.filter(n => n.row === row.id && n.query == null).map(n => n.text),
+		said: rowSaid(r, row, seen, page), kind: row.task == null ? 'comment' : 'task', location: drawLocation(page, row, url), reasoning_title: reasoningTitle(row.verdict),
 	}
 }
 
-function drawReply(r, t) {
+function drawReply(page, r, t, led) {
 	return {
-		id: t.id, rev: t.rev, pr: t.pr, rows: t.rows ?? [], reply: t.reply, edit: t.edit?.text ?? null,
-		edit_stale: r.view.threads.find(v => v.id === t.id)?.edit_stale === true,
-		tasks: (t.tasks ?? []).map(({ task, action }) => ({ task, action })), commits: (t.commits ?? []).map(({ sha, subject }) => ({ sha, subject })),
-		tests: t.tests ?? null,
+		id: t.id, rev: t.rev, pr: t.pr, rows: t.rows ?? [], reply: t.reply, edit: t.edit?.text ?? null, edit_stale: r.view.threads?.find(v => v.id === t.id)?.edit_stale === true,
+		whose: postedAs(r, t.id).whose, facts: threadFacts(t, page), led,
 	}
 }
+
+function drawTopComment(r) {
+	const posted = postedAs(r, TOP_COMMENT)
+	return posted === null ? null : { id: TOP_COMMENT, pr: r.batch.top_comment.pr, ...posted }
+}
+
+const drawSummary = r => (r.summary?.trim() ? r.summary : null)
+const drawReport = r => (r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] })
 
 /**
- * The top-level comment as it posts: the person's edit while the store's view calls it current, else the session's words.
- * A store that keeps no edit of it has neither `edit` nor a view of it.
+ * What round `r` holds, the one shown or an earlier one: its pull requests, rows and replies, and what goes out with them.
+ * `page`: the triage page's own functions; with null, what needs them is left out or drawn as the store has it.
  */
-function drawTopComment(r) {
-	const top = r.batch?.top_comment ?? null
-	if (top === null) return null
-	const seen = r.view.top_comment
-	const current = top.edit != null && seen?.edited === true && seen.edit_stale === false
-	return { pr: top.pr, text: current ? top.edit.text : top.text }
+function drawHeld(rules, page, r, c) {
+	const address = addresses(rules, page, c)
+	const threads = r.batch?.threads ?? []
+	// Without the page's code, a reply that names a row of the round counts as led to.
+	const led = page === null ? new Set(threads.filter(t => r.rows.some(row => t.rows?.includes(row.id))).map(t => t.id))
+		: new Set(r.rows.map(row => page.threadFor(r, row.id)?.id))
+	return {
+		prs: r.prs.map(p => {
+			const stop = prStop(r, p.pr)
+			return {
+				pr: p.pr, title: p.title ?? null, source: p.source_branch ?? null, target: p.target_branch ?? null, hold: p.hold === true,
+				hold_struck: p.hold_struck === true, stop: stop?.text ?? null, stop_warn: stop?.warn === true, details: prDetails(r, p.pr), ahead: p.ahead ?? [],
+			}
+		}),
+		rows: r.rows.map(row => drawRow(rules, page, r, row, address.comment(row))),
+		replies: threads.map(t => drawReply(page, r, t, led.has(t.id))),
+		resets: (r.batch?.resets ?? []).map(x => ({
+			id: x.id, pr: x.pr, reviewer: x.reviewer, reason: x.reason ?? null, struck: x.struck === true, line: resetLine(x, page),
+		})),
+		tickets: (r.batch?.tickets ?? []).map(x => ({
+			id: x.id, action: x.action, project: x.project ?? null, summary: x.summary ?? null, key: x.key ?? null, line: ticketLine(r, x, page),
+		})),
+		top_comment: drawTopComment(r),
+	}
+}
+
+/** What stands around the round shown: its ticket's address, and the pull requests on its key (`c.keyPrs`) it does not hold. */
+function drawAround(rules, page, r, c) {
+	const own = new Set([...r.prs, ...r.rows].map(x => x.pr))
+	const also = page === null ? [] : (c.keyPrs ?? []).filter(pr => !own.has(pr)).map(pr => page.prName(pr))
+	return { ticket_url: addresses(rules, page, c).ticket(r.key), also }
+}
+
+const NOTHING_HELD = { prs: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null }
+
+/**
+ * An earlier round of the key, only to be read: `past`, whole or as `{ round, error }`. What it cannot be drawn for is its
+ * own `problem`, never one of the round it is drawn under. `c`: as for drawRound.
+ */
+export function drawPast(rules, roundRules, past, c) {
+	const label = pastLabel(roundRules, past)
+	const none = why => ({ round: past.round, label, presses: null, summary: null, problem: why, ...NOTHING_HELD, report: null })
+	if ('error' in past) return none(`It could not be read: ${past.error}`)
+	try {
+		const presses = rules.pressLine(past)
+		const problem = Array.isArray(past.view?.rows) ? rules.rowProblem(past) : 'This round came with no view, so its rows cannot be drawn.'
+		if (problem !== null) return { ...none(problem), presses }
+		const held = drawHeld(rules, roundRules ?? null, past, c)
+		const rows = held.rows.map(row => ({ ...row, rulable: false }))
+		return { round: past.round, label, presses, summary: drawSummary(past), problem, ...held, rows, report: drawReport(past) }
+	} catch (err) {
+		return none(`It could not be drawn: ${err.message}`)
+	}
+}
+
+/** The earlier rounds, newest first; null until they were asked for under this round (`c.earlier`). */
+function drawEarlier(rules, r, c) {
+	if (c.earlier?.round !== r.round) return null
+	return [...c.earlier.rounds].sort((a, b) => b.round - a.round).map(x => drawPast(rules, c.roundRules, x, c))
 }
 
 /** The one press the round's phase waits for, as the store words and pins it; a resolve only once its merge check passed. */
@@ -136,6 +214,25 @@ function drawPress(rules, r, merges, respondOn) {
 	if (which === 'resolve' && (r.view.labels.resolve == null || merges[rules.resolveKey(r.key, r.round, r.report_rev)]?.ok !== true)) return null
 	const { ok, why } = r.view.can_press[which]
 	return { which, label: r.view.labels[which] ?? null, ok, why: why ?? null, pins: r.view.pins[which], covers_send: which === 'approve' && respondOn, under: pressUnder(r, which, respondOn) }
+}
+
+/** A state line for what went wrong here. */
+const trouble = text => ({ text, warn: true, dim: false, cut: false })
+
+/**
+ * What the round shown holds (drawHeld) and what stands around it (drawAround), guarded apart from its state (drawState),
+ * so that neither costs it the other. When a call into the page's functions throws it is all drawn plain, and `problems`
+ * holds the line that says why; without them it is drawn plain too, which the state's own line says.
+ */
+function drawContent(rules, r, c) {
+	const page = c.roundRules ?? null
+	const drawn = by => ({ ...drawHeld(rules, by, r, c), ...drawAround(rules, by, r, c) })
+	try {
+		return { content: drawn(page), problems: [] }
+	} catch (err) {
+		// What threw may have nothing to do with the page's functions: then this throws too, and the round cannot be drawn.
+		return { content: drawn(null), problems: [trouble(`Some of this round could not be drawn: ${err.message}`)] }
+	}
 }
 
 /**
@@ -171,8 +268,7 @@ function drawState(rules, r, c, s) {
 			lines: lines.map(l => ({ text: l.text, warn: l.warn === true, dim: l.dim === true, cut: l.canCut === true })),
 		}
 	} catch (err) {
-		const lines = [{ text: `The round's state could not be read: ${err.message}`, warn: true, dim: false, cut: false }]
-		return { way: null, approve: true, shown: s.relayed(null), next: null, lines }
+		return { way: null, approve: true, shown: s.relayed(null), next: null, lines: [trouble(`The round's state could not be read: ${err.message}`)] }
 	}
 }
 
@@ -182,7 +278,8 @@ function drawState(rules, r, c, s) {
  * `respondOn`, whether an approval sends the replies too; `woken`, the session the bridge last woke for each key; `untold`,
  * what a session could not be told of, by key; `roundRules`, the triage page's own functions, or null with why
  * (`roundError`); `line`, what the lists hold of the round's key (`{ row, prs, atWork, triage }`), null while they are not
- * read; `listedPrs`, every pull request they hold, `{ project, repo, id, url }`.
+ * read; `listedPrs`, the pull requests they hold that have an address, `{ project, repo, id, url }`; `keyPrs`, yours on the
+ * round's key; `earlier`, the key's earlier rounds once asked for (`{ round, rounds }`, the round they were read under).
  */
 export function drawRound(rules, answer, c) {
 	const { listed, relay, seen, nowMs } = c
@@ -195,7 +292,7 @@ export function drawRound(rules, answer, c) {
 	}
 	if (problem !== null) {
 		return {
-			...head, title: [], lines: [], way: null, next: null, summary: null, prs: [], pushes: [], questions: [], rows: [], replies: [], resets: [], tickets: [], top_comment: null, report: null,
+			...head, title: [], lines: [], way: null, next: null, ticket_url: null, also: [], earlier_count: 0, earlier: null, summary: null, pushes: [], questions: [], ...NOTHING_HELD, report: null,
 			press: null, presses: null, relay: null, session: null, receiver: true,
 		}
 	}
@@ -212,23 +309,16 @@ export function drawRound(rules, answer, c) {
 	// The list goes by the listing, read before the round was: its line says nothing of a round that has moved on since.
 	const line = c.line != null && listed.round === r.round && listed.phase === r.phase ? c.line : null
 	const { way, approve, shown, next, lines } = drawState(rules, r, c, { handoff, stall, req, live, target, relayed, line })
+	const { content, problems } = drawContent(rules, r, c)
 	// Nothing on a round that is over takes the yes a press waits on.
 	const yes = shown === null || rules.isOver(r.phase) ? null : shown.yes
 	const press = drawPress(rules, r, c.merges, c.respondOn)
 	return {
-		...head, title: titleParts(c.roundRules, r, line?.row?.move ?? null), lines, way, next, summary: r.summary?.trim() ? r.summary : null,
-		prs: r.prs.map(p => ({
-			pr: p.pr, title: p.title ?? null, source: p.source_branch ?? null, target: p.target_branch ?? null, hold: p.hold === true,
-			hold_struck: p.hold_struck === true, stop: p.stop ?? null, ahead: p.ahead ?? [],
-		})),
+		...head, title: titleParts(c.roundRules, r, line?.row?.move ?? null), lines: [...lines, ...problems], way, next,
+		earlier_count: Array.isArray(r.view.earlier) ? r.view.earlier.length : 0, earlier: drawEarlier(rules, r, c), summary: drawSummary(r),
 		pushes: r.pushes.map(p => p.branch),
 		questions: r.questions.map(q => ({ id: q.id, row: q.row ?? null, text: q.text, recommendation: q.recommendation ?? null, answer: q.answer ?? null })),
-		rows: r.rows.map(row => drawRow(rules, r, row)),
-		replies: (r.batch?.threads ?? []).map(t => drawReply(r, t)),
-		resets: (r.batch?.resets ?? []).map(({ id, pr, reviewer, reason, struck }) => ({ id, pr, reviewer, reason: reason ?? null, struck: struck === true })),
-		tickets: (r.batch?.tickets ?? []).map(({ id, action, project, summary, key }) => ({ id, action, project: project ?? null, summary: summary ?? null, key: key ?? null })),
-		top_comment: drawTopComment(r),
-		report: r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] },
+		...content, report: drawReport(r),
 		press: press?.which === 'approve' && !approve ? null : press, presses: rules.pressLine(r),
 		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes, no: yes !== null, warn: shown.warn },
 		session: session === null ? null : { id: target.sessionId, ...session }, receiver,
