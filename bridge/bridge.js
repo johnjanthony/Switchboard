@@ -9,7 +9,7 @@ import { AUTO_ACTIONS } from './auto-write.js'
 import { roundEvents } from './events.js'
 import { buildLists } from './lists.js'
 import { offeredRounds } from './reads.js'
-import { drawRound, heldSessions, wantedRounds } from './rounds.js'
+import { drawRound, heldSessions, untoldOf, wantedRounds } from './rounds.js'
 
 export const READ_EVERY_MS = 5 * 60_000
 // How long to wait before sending again what the service answered but did not take (Firebase unreachable, say).
@@ -155,7 +155,9 @@ export function createBridge(d) {
 		}
 		const lineOf = key => {
 			const held = roundLines?.get(key)
-			return held === undefined ? null : { ...held, triage: mine?.find(i => i.round_key === key)?.triage ?? null }
+			// One the listing cannot read has a line that says that, and the round may have been read whole all the same.
+			const unlisted = rounds.rounds?.some(r => r.key === key && 'error' in r) === true
+			return held === undefined || unlisted ? null : { ...held, triage: mine?.find(i => i.round_key === key)?.triage ?? null }
 		}
 		const drawn = Object.fromEntries(wanted.map(listed => {
 			const answer = whole[listed.key] ?? { error: 'it was not read' }
@@ -210,7 +212,7 @@ export function createBridge(d) {
 		publish(fresh, quiet)
 	}
 
-	const holdUntold = ({ key, round, what, env }) => { untold = { ...untold, [key]: { round, what, env } } }
+	const holdUntold = ({ key, round, phase = null, what, env }) => { untold = { ...untold, [key]: { round, phase, what, env } } }
 
 	/**
 	 * Follows up the presses made here, `before` as they stood when `read` was; whether that may have changed a round. What a
@@ -225,8 +227,13 @@ export function createBridge(d) {
 		// Once a round has an owner, that is who works it.
 		const added = (map, key, old) => map[key] !== old[key]
 		woken = Object.fromEntries(Object.entries(woken).filter(([key]) => added(woken, key, before.woken) || want.some(r => r.key === key && r.owner == null)))
-		// It is about one round: over with it, or with the next.
-		untold = Object.fromEntries(Object.entries(untold).filter(([key, u]) => added(untold, key, before.untold) || want.some(r => r.key === key && r.round === u.round)))
+		// It is about one phase of one round: over once the round goes on. One made while the round could not be read, or kept
+		// from before the phase was, takes the phase the round is in now.
+		untold = Object.fromEntries(Object.entries(untold).flatMap(([key, u]) => {
+			if (added(untold, key, before.untold)) return [[key, u]]
+			const r = want.find(w => w.key === key && untoldOf(untold, w) !== null)
+			return r === undefined ? [] : [[key, { ...u, phase: r.phase }]]
+		}))
 		for (const one of left.untold ?? []) holdUntold(one)
 		// A later round, started anywhere, is the answer to it.
 		refused = Object.fromEntries(Object.entries(refused).filter(([key, f]) => !read.rounds.some(r => r.key === key && r.round > f.round)))
@@ -287,7 +294,7 @@ export function createBridge(d) {
 		if (code !== null && raw !== null) {
 			try {
 				const { rules } = code
-				const made = buildLists(rules, raw, rounds, seen, d.now(), woken)
+				const made = buildLists(rules, raw, rounds, seen, d.now(), woken, untold)
 				built = withLast(made)
 				roundLines = made.roundLines
 				seen = made.seen

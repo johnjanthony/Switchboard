@@ -224,7 +224,7 @@ test('a busy store is tried once more', opts, async () => {
 
 test('a press recorded whose session was not told says both', opts, async () => {
 	const { result } = await act('send', { pins: {}, may_resume: false }, { show: thenAt('sending'), 'relay-put': { error: 'disk full', code: 1 } })
-	assert.deepEqual(result, { state: 'failed', text: 'Recorded, but the session was not told: disk full. Retry tells it.', untold: { key: 'DM-7', round: 1, what: 'send pressed', env: 'WSL' } })
+	assert.deepEqual(result, { state: 'failed', text: 'Recorded, but the session was not told: disk full. Retry tells it.', untold: { key: 'DM-7', round: 1, phase: 'sending', what: 'send pressed', env: 'WSL' } })
 })
 
 test('a ticket being handed off is not woken, though the press counts', opts, async () => {
@@ -353,22 +353,24 @@ test('a second resolve says it is under way, though its pull request has merged'
 test('an answer whose round could not be read after it says it was recorded, and can be told by Retry', opts, async () => {
 	const answers = { show: (_a, calls) => (calls.some(c => c.args[0] === 'answer') ? { error: 'disk full', code: 1 } : asking([])) }
 	const { result } = await act('answer', { question: 'Q1', text: 'Yes' }, answers)
-	assert.deepEqual(result, { state: 'failed', text: 'Recorded, but the session was not told: disk full. Retry tells it.', untold: { key: 'DM-7', round: 1, what: 'question answered', env: null } })
+	assert.deepEqual(result, { state: 'failed', text: 'Recorded, but the session was not told: disk full. Retry tells it.', untold: { key: 'DM-7', round: 1, phase: null, what: 'question answered', env: null } })
 })
 
 test('Retry tells a session what it was not told, in a phase that is not at work too', opts, async () => {
-	const untold = { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } }
+	const untold = { 'DM-7': { round: 1, phase: 'triage-ready', what: 'question answered', env: 'WSL' } }
 	const { writes } = await act('retry', { rev: 7 }, {}, { d: { untold } })
 	assert.deepEqual(writes.map(w => w.args), [put('question answered', 'triage-ready')])
 	const later = await act('retry', { rev: 7 }, {}, { d: { untold: { 'DM-7': { ...untold['DM-7'], round: 0 } } } })
 	assert.deepEqual([later.result.state, later.writes], ['refused', []])
+	const moved = await act('retry', { rev: 7 }, {}, { d: { untold: { 'DM-7': { ...untold['DM-7'], phase: 'triaging' } } } })
+	assert.deepEqual([moved.result.state, moved.writes], ['refused', []], 'the round has moved on since')
 })
 
 test('a triage for a new session that nobody was told of is asked for again where it was chosen', opts, async () => {
 	const requested = whole('DM-7', 'requested', { owner: null, rows: [] })
 	const none = { show: { json: requested }, session: { error: 'none', code: 2 } }
 	const lost = await act('triage', { prs: ['DM/rpdmx/7'], env: 'WSL' }, { ...none, 'relay-put': { error: 'disk full', code: 1 } })
-	assert.deepEqual(lost.result.untold, { key: 'DM-7', round: 1, what: 'triage requested', env: 'WSL' })
+	assert.deepEqual(lost.result.untold, { key: 'DM-7', round: 1, phase: 'requested', what: 'triage requested', env: 'WSL' })
 	const stale = request('DM-7', { env: 'WIN', round: 0, target: null, what: 'triage requested', result: { outcome: 'refused', text: 'x', at: 'x', by: 's' } })
 	const again = await act('retry', { rev: 7 }, { ...none, 'relay-list': { json: { ...relay(), requests: [stale] } } }, { d: { untold: { 'DM-7': lost.result.untold } } })
 	assert.deepEqual(again.writes[0].args.slice(0, 4), ['relay-put', 'DM-7', '--env', 'WSL'])
@@ -427,8 +429,10 @@ test('a triage requested though its answer was lost still tells the session', op
 })
 
 test('a repeat says so when its session was never told', opts, async () => {
-	const { result } = await act('approve', { pins: PINS }, { press: { json: { repeat: true } } }, { d: { untold: { 'DM-7': { round: 1, what: 'triage approved', env: 'WSL' } } } })
-	assert.equal(result.text, 'It was already approved, but its session was not told. Retry tells it.')
+	const untold = { 'DM-7': { round: 1, phase: 'approved', what: 'triage approved', env: 'WSL' } }
+	const at = async phase => (await act('approve', { pins: PINS }, { show: { json: whole('DM-7', phase) }, press: { json: { repeat: true } } }, { d: { untold } })).result.text
+	assert.equal(await at('approved'), 'It was already approved, but its session was not told. Retry tells it.')
+	assert.equal(await at('fixing'), 'It was already approved.', 'a session has it now')
 })
 
 test('a press behind one being delivered elsewhere says so once', opts, async () => {

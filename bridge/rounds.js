@@ -12,6 +12,15 @@ const RESOLVED_KEPT_MS = 24 * HOUR_MS
 // The press each phase waits for.
 const PRESS_OF = { 'triage-ready': 'approve', 'replies-ready': 'send', sent: 'resolve' }
 
+/**
+ * What the session of round `r` (whole or as listed) was not told of, from `untold`, by key; null when it was told of all.
+ * It counts only in the phase it was made in: a round that moved on has a session on it. One with no phase yet counts in any.
+ */
+export function untoldOf(untold, r) {
+	const u = untold?.[r.key]
+	return u !== undefined && u.round === r.round && (u.phase == null || u.phase === r.phase) ? u : null
+}
+
 const folderName = path => path.replace(/[\\/]+$/, '').split(/[\\/]/).pop() || path
 
 /**
@@ -133,25 +142,28 @@ function drawPress(rules, r, merges, respondOn) {
  * What the triage page says of round `r` and offers on it: `way`, `next` and `lines` as the phone gets them, `approve`,
  * whether the page draws that press, and `shown`, the relayed press's line (`relayed(way)`). These are the page's own
  * functions, bundled apart from the rest (`c.roundRules`): without them, or when one throws, the line says why and nothing
- * is offered. `s`: what drawRound found of the round's handoff, stall, relayed press and session.
+ * is offered. `s`: what drawRound found of the round's handoff, stall, relayed press and session, and its line in the list.
  */
 function drawState(rules, r, c, s) {
 	const page = c.roundRules
 	try {
 		if (page == null) throw new Error(c.roundError ?? 'its code is not loaded')
-		const untold = c.untold?.[r.key]
 		const way = page.wayOut({
-			round: r, handoff: s.handoff, unwoken: untold?.round === r.round ? untold.what : null, stall: s.stall, relay: s.req, ...page.ownerIs(s.live), nowMs: c.nowMs,
+			round: r, handoff: s.handoff, unwoken: untoldOf(c.untold, r)?.what ?? null, stall: s.stall, relay: s.req, ...page.ownerIs(s.live), nowMs: c.nowMs,
 		})
 		const shown = s.relayed(way)
-		const { row, prs, atWork, triage } = c.line ?? {}
-		const next = c.line == null ? null : page.nextShown(row, prs, c.listed, c.nowMs, atWork)
+		const { row, prs, atWork, triage } = s.line ?? {}
+		const next = s.line === null ? null : page.nextShown(row, prs, c.listed, c.nowMs, atWork)
 		const offersResolve = r.phase === 'sent' && r.report?.resolve?.offered === true
+		const where = s.target === null ? null : page.envName(s.target.env)
+		const neverReported = s.target !== null && c.relay !== null && c.relay.beats[s.target.env] == null
 		const lines = page.stateLines({
-			key: r.key, round: r, error: null, move: row?.move ?? null, canGo: s.target !== null, coversSend: c.respondOn, way, unjudged: null, handoff: s.handoff,
+			key: r.key, round: r, error: null, move: row?.move ?? null, canGo: s.target !== null, coversSend: c.respondOn, way, handoff: s.handoff,
+			unjudged: neverReported ? { read: 'unheard', where } : null,
 			// The page names the session's folder by its whole path, which stays on this machine.
-			owner: s.live === null ? null : { ...s.live, cwd: folderName(s.live.cwd ?? '') }, ownerWhere: s.target === null ? null : page.envName(s.target.env),
-			relay: shown, resolvable: offersResolve ? c.merges[rules.resolveKey(r.key, r.round, r.report_rev)] ?? 'checking' : null, next,
+			owner: s.live === null ? null : { ...s.live, cwd: folderName(s.live.cwd ?? '') }, ownerWhere: where,
+			// A check still missing here is one nobody is making: those that can be made were awaited before the draw.
+			relay: shown, resolvable: offersResolve ? c.merges[rules.resolveKey(r.key, r.round, r.report_rev)] ?? null : null, next,
 		})
 		return {
 			way: { retry: way.retry !== null, drop: way.drop, end_handoff: way.endHandoff }, approve: way.approve, shown,
@@ -197,10 +209,14 @@ export function drawRound(rules, answer, c) {
 	const fresh = req !== null && rules.beatFresh(relay.beats, req.env, nowMs, seen)
 	// It leaves the words that point at a Retry out of the line while none is offered, as none is with the ways out unknown.
 	const relayed = way => rules.relayShown(req, fresh, r, way ?? { retry: null })
-	const { way, approve, shown, next, lines } = drawState(rules, r, c, { handoff, stall, req, live, target, relayed })
+	// The list goes by the listing, read before the round was: its line says nothing of a round that has moved on since.
+	const line = c.line != null && listed.round === r.round && listed.phase === r.phase ? c.line : null
+	const { way, approve, shown, next, lines } = drawState(rules, r, c, { handoff, stall, req, live, target, relayed, line })
+	// Nothing on a round that is over takes the yes a press waits on.
+	const yes = shown === null || rules.isOver(r.phase) ? null : shown.yes
 	const press = drawPress(rules, r, c.merges, c.respondOn)
 	return {
-		...head, title: titleParts(c.roundRules, r, c.line?.row?.move ?? null), lines, way, next, summary: r.summary?.trim() ? r.summary : null,
+		...head, title: titleParts(c.roundRules, r, line?.row?.move ?? null), lines, way, next, summary: r.summary?.trim() ? r.summary : null,
 		prs: r.prs.map(p => ({
 			pr: p.pr, title: p.title ?? null, source: p.source_branch ?? null, target: p.target_branch ?? null, hold: p.hold === true,
 			hold_struck: p.hold_struck === true, stop: p.stop ?? null, ahead: p.ahead ?? [],
@@ -214,7 +230,7 @@ export function drawRound(rules, answer, c) {
 		top_comment: drawTopComment(r),
 		report: r.report == null ? null : { text: r.report.text, why_not: r.report.resolve?.offered === false ? r.report.resolve.why_not ?? [] : [] },
 		press: press?.which === 'approve' && !approve ? null : press, presses: rules.pressLine(r),
-		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes: shown.yes, no: shown.yes !== null, warn: shown.warn },
+		relay: shown === null ? null : { id: req.id ?? null, line: shown.line, yes, no: yes !== null, warn: shown.warn },
 		session: session === null ? null : { id: target.sessionId, ...session }, receiver,
 	}
 }

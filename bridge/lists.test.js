@@ -256,3 +256,15 @@ test('a key\'s line holds the pull requests the list hides, and none is known wh
 	assert.deepEqual([roundLines.get('DM-7').prs.map(p => p.id), roundLines.get('DM-9').prs.map(p => p.id)], [[7, 8], [9]])
 	assert.equal(build({ live: null }).roundLines.size, 0)
 })
+
+test('a round whose session was not told of a press says so on its line, in the phase it was made in', opts, () => {
+	const at = (phase, untold) => {
+		const { lists, roundLines } = buildLists(rules, raw({ live: answer({ my_work: [workPr(7)] }) }), { rounds: [round('DM-7', phase)], relay: relay(), error: null }, {}, NOW, {}, untold)
+		return [lists.mine[0].status, lists.mine[0].yours, roundLines.get('DM-7').row.move]
+	}
+	const untold = { 'DM-7': { round: 1, phase: 'approved', what: 'triage approved', env: 'WSL' } }
+	assert.deepEqual(at('approved', untold), ['session not reached', true, 'session not reached'])
+	assert.doesNotMatch(at('approved', { 'DM-7': { ...untold['DM-7'], round: 0 } })[0], /not reached/)
+	assert.doesNotMatch(at('fixing', untold)[0], /not reached/)
+	assert.doesNotMatch(at('approved', {})[0], /not reached/)
+})

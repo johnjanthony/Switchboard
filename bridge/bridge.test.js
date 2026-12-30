@@ -606,7 +606,7 @@ test('replies that just went by themselves are shown as sent, not announced as w
 test('a session that was not told is remembered, across a restart, until a press reaches it', opts, async () => {
 	const w = world({ rounds: ready() })
 	await w.step()
-	w.carry = async () => ({ state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, what: 'question answered', env: 'WSL' } })
+	w.carry = async () => ({ state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, phase: 'triage-ready', what: 'question answered', env: 'WSL' } })
 	w.commands = [command('c1', 'answer')]
 	await w.step()
 	assert.equal(w.last().rounds['DM-7'].way.retry, true)
@@ -615,7 +615,7 @@ test('a session that was not told is remembered, across a restart, until a press
 	w.carry = async () => ({ state: 'done', text: 'x', made: { key: 'DM-7', id: 'r', env: 'WSL', what: 'question answered', round: 1, target: null } })
 	w.commands = [command('c2', 'retry')]
 	await w.step()
-	assert.deepEqual(w.carried.at(-1)[1].untold, { 'DM-7': { round: 1, what: 'question answered', env: 'WSL' } })
+	assert.deepEqual(w.carried.at(-1)[1].untold, { 'DM-7': { round: 1, phase: 'triage-ready', what: 'question answered', env: 'WSL' } })
 	assert.equal(w.last().rounds['DM-7'].way.retry, false)
 })
 
@@ -1007,4 +1007,46 @@ test('a round shown before the lists were ever read is whole, with no next triag
 	assert.deepEqual([w.last().lists.mine, drawn.problem, drawn.next, drawn.title], [null, null, null, ['responded', '1 row']])
 	open()
 	await w.bridge.settled()
+})
+
+test('a press its session was not told of is over once the round goes on, whoever took it up', opts, async () => {
+	const w = world({ rounds: over('triage-ready') })
+	await w.step()
+	w.carry = async () => {
+		w.rounds = over('approved')
+		return { state: 'failed', text: 'x', untold: { key: 'DM-7', round: 1, phase: 'approved', what: 'triage approved', env: 'WSL' } }
+	}
+	w.commands = [command('c1')]
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].way.retry, w.last().rounds['DM-7'].title[0]], [true, 'session not reached'])
+	w.rounds = over('fixing')
+	w.times = 'b'
+	await w.step()
+	assert.deepEqual([w.last().rounds['DM-7'].way.retry, w.last().rounds['DM-7'].title[0], w.stored.untold], [false, 'fixing', {}])
+	w.rounds = over('approved', { updated_at: new Date(w.now).toISOString() })
+	w.times = 'c'
+	await w.step()
+	assert.equal(w.last().rounds['DM-7'].way.retry, false, 'it does not come back with the phase')
+})
+
+test('a press not told, kept from before its phase was, is held to the phase its round is next seen in', opts, async () => {
+	for (const kept of [{ round: 1, what: 'triage approved', env: 'WSL' }, { round: 1, phase: null, what: 'triage approved', env: 'WSL' }]) {
+		const w = world({ stored: { keys: [], at: 1, shown: null, events: [], untold: { 'DM-7': kept } }, rounds: over('approved') })
+		await w.step()
+		assert.deepEqual([w.last().rounds['DM-7'].way.retry, w.stored.untold], [true, { 'DM-7': { ...kept, phase: 'approved' } }])
+		w.rounds = over('fixing')
+		w.times = 'b'
+		await w.step()
+		assert.deepEqual([w.last().rounds['DM-7'].way.retry, w.stored.untold], [false, {}])
+	}
+})
+
+test('a round its listing cannot read is not titled by that', opts, async () => {
+	const w = world({ rounds: ready() })
+	await w.step()
+	w.rounds = { rounds: [{ key: 'DM-7', error: 'half written' }], relay: relay(), error: null }
+	w.times = 'b'
+	await w.step()
+	assert.match(w.last().lists.mine[0].status, /unreadable/)
+	assert.deepEqual([w.last().rounds['DM-7'].title, w.last().rounds['DM-7'].problem], [['triage ready', '1 row'], null])
 })

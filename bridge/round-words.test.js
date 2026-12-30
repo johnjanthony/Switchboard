@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
 import { whole } from './fixtures.js'
+import { pageOriginals } from './page-originals.js'
 import { roundRules, skip } from './real-rules.js'
 import { phaseWords, pressUnder, titleParts } from './round-words.js'
 
@@ -51,6 +52,7 @@ test('a press that waits on questions says how many to answer, and not the refus
 	const held = open => seen(r, { open_questions: open, ...cannot(r, 'approve', 'question Q1 is open') })
 	assert.deepEqual(pressUnder(held(['Q1']), 'approve', false).slice(1), [{ text: 'answer 1 question first', warn: true }])
 	assert.deepEqual(pressUnder(held(['Q1', 'Q2']), 'approve', false).slice(1), [{ text: 'answer 2 questions first', warn: true }])
+	assert.deepEqual(pressUnder(r, 'approve', false), [{ text: '1 fix, pushes 1 branch', warn: false }], 'it may be made with one open')
 })
 
 test('a press refused for another reason says it, beside the questions', () => {
@@ -76,4 +78,38 @@ test('replies the approval covered say why they wait all the same, once', () => 
 	assert.deepEqual(pressUnder({ ...ready(), presses: {} }, 'send', true), [], 'the approval did not cover them')
 	assert.deepEqual(pressUnder(ready({ auto_send_reasons: undefined }), 'send', true), [], 'a store that gives no reasons')
 	assert.deepEqual(pressUnder(ready({ auto_sendable: true }), 'send', true), [], 'they go by themselves')
+})
+
+const page = await pageOriginals(['titleState', 'leftWhy', 'drawGrants'])
+/** Every combination of one value from each list of `lists`. */
+const each = lists => lists.reduce((all, list) => all.flatMap(so => list.map(one => [...so, one])), [[]])
+const PHASES = ['requested', 'triaging', 'triage-ready', 'approved', 'fixing', 'replies-ready', 'sending', 'sent', 'resolving', 'resolved', 'failed', 'chat', 'done', 'dropped', 'not-known-yet']
+
+test('the title is the page\'s own, whatever the round', opts, () => {
+	const rounds = each([PHASES, ['pane', 'offer'], [[], ['T1'], ['T1', 'T2']], [[], ['Q1'], ['Q1', 'Q2']], [null, 'question · 2', 'can merge']])
+	for (const [phase, mode, ids, open, move] of rounds) {
+		const r = seen(whole('DM-7', phase, { mode, rows: ids.map(row) }), { open_questions: open })
+		assert.deepEqual(titleParts(roundRules, r, move), page.titleState(r, move), JSON.stringify([phase, mode, ids, open, move]))
+	}
+})
+
+test('the lines under a press are the page\'s own, whatever the round', opts, () => {
+	/** The lines of what the page draws under a press, on a surface wide enough to break none. */
+	const linesOf = box => (box === null ? [] : box.children.filter(c => c !== null).map(c => ({ text: c.children.map(t => t.children.join('')).join(' '), warn: c.children[0].props.color !== undefined })))
+	const checks = [{ ok: true }, { ok: true, why: null }, { ok: false }, ...['question Q1 is open', 'a thread changed', 'the batch is stale'].map(why => ({ ok: false, why }))]
+	const presses = [{}, { approve: { by: 'person', at: 'x', covers_send: false } }, { approve: { by: 'person', at: 'x', covers_send: true } }]
+	const reasons = [[], ['a thread changed'], ['question Q1 is open'], ['question Q1 is open', 'a thread changed', 'a row moved']]
+	let said = 0
+	for (const [which, phase, prefix] of [['approve', 'triage-ready', 'APPROVED'], ['send', 'replies-ready', 'SEND'], ['resolve', 'sent', 'RESOLVE']]) {
+		const rounds = each([[null, prefix, `${prefix}: 2 fixes, 1 push back`], checks, presses, reasons, [true, false], [[], ['Q1'], ['Q1', 'Q2']], [true, false]])
+		for (const [label, check, made, auto_send_reasons, auto_sendable, open_questions, respondOn] of rounds) {
+			const r = whole('DM-7', phase, { presses: made })
+			const at = seen(r, { labels: { ...r.view.labels, [which]: label }, can_press: { ...r.view.can_press, [which]: check }, auto_send_reasons, auto_sendable, open_questions })
+			const given = { approve: { respondOn }, send: { left: page.leftWhy(at, null), respondOn }, resolve: {} }[which]
+			const lines = linesOf(page.drawGrants({ Box: 'Box', Text: 'Text' }, at, which, 'terminal', 10_000, given))
+			assert.deepEqual(pressUnder(at, which, respondOn), lines, JSON.stringify([which, label, check, made, auto_send_reasons, auto_sendable, open_questions, respondOn]))
+			said += lines.length
+		}
+	}
+	assert.ok(said > 1000, 'the page drew lines to compare')
 })

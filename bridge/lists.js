@@ -1,7 +1,7 @@
 // The three lists as the findings pane draws them, from one cycle's reads. Which rows show, their order, their words and
 // whose move it is are all cerebro's functions (`rules`); this only arranges their answers for the phone.
 
-import { sessionShown, wantedRounds } from './rounds.js'
+import { sessionShown, untoldOf, wantedRounds } from './rounds.js'
 
 // The round glyphs that mean the round waits on the person.
 const YOURS = new Set(['triage', 'yours', 'send', 'retry', 'resolve'])
@@ -88,7 +88,7 @@ function triageOf(rules, key, drawn, work, record, relay, seen, nowMs) {
  * Your own PRs' lines, each with where its round stands; `all`: with your drafts, parked PRs and those with no reviewers.
  * `roundLines`: what each round key's line was made from, hidden rows included, for the round drawn whole (drawRound).
  */
-function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
+function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken, untold) {
 	const work = raw.live.my_work ?? []
 	const { rounds, relay } = roundsRead
 	// Asked for as another environment's, so sessions listed by a beat long gone count as none, not as still running.
@@ -100,8 +100,9 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
 	const move = (p, drawn) => rules.rowMove(drawn, p, atWork.get(rules.myWorkKey(p)) ?? null, p.review_bot_listed !== false && needsPerson.has(rules.myWorkKey(p)))
 	// Only what the phone is given can be opened there; the pane reads any round when asked.
 	const sent = new Set(wantedRounds(rules, rounds, work, nowMs).map(r => r.key))
+	const unwoken = new Set((rounds ?? []).filter(r => !('error' in r) && untoldOf(untold, r) !== null).map(r => r.key))
 	const itemsOf = rows => {
-		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges, woken })
+		const byKey = rules.rowRounds(rows, rounds, running, nowMs, HERE, { there, relay, seen, resolvable: raw.merges, woken, unwoken })
 		const lines = new Map()
 		const items = rules.groupMyWork(rows, open).map(item => {
 			const members = item.kind === 'pr' ? [{ row: item.row, title: item.row.title }] : item.members.map(m => ({ row: m.row, title: rules.memberTitle(m) }))
@@ -131,8 +132,9 @@ function ownItems(rules, raw, botRows, roundsRead, seen, nowMs, woken) {
  * The lists for the phone, how many rows each hides, each list with those rows in it (`all`, null when it hides none), how many things wait on the person, and what the pane would announce
  * (`moves`, null while your own queue could not be read), and `roundLines` (ownItems), which is not for the phone. A list whose read failed is null. `seen`: the relay beats as
  * this bridge first saw them, handed back for the next call. `raw.startedAt`: when the read of your queue began. `woken`: the session the bridge last woke for each round key.
+ * `untold`: what a session could not be told of, by round key.
  */
-export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
+export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}, untold = {}) {
 	const beats = roundsRead.relay === null ? seen : rules.noteBeats(seen, roundsRead.relay.beats, nowMs)
 	const { joined, botRows } = joinRows(rules, raw)
 	const sections = rules.splitSections(joined, botRows)
@@ -147,7 +149,7 @@ export function buildLists(rules, raw, roundsRead, seen, nowMs, woken = {}) {
 	if (raw.bot !== null) review('bot')
 	if (raw.live === null) return { lists, all, hidden, waiting: 0, moves: null, seen: beats, roundLines: new Map() }
 	review('asked')
-	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs, woken)
+	const own = ownItems(rules, raw, botRows, roundsRead, beats, nowMs, woken, untold)
 	lists.mine = own.items
 	hidden.mine = own.hidden
 	all.mine = own.all

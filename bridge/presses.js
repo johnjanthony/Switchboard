@@ -2,6 +2,7 @@
 // cerebro's store tool from what the phone had drawn, then the work session told through a relay request.
 
 import { mergeable } from './reads.js'
+import { untoldOf } from './rounds.js'
 
 const TRIAGE = 'triage-store-tool/triage_store_tool.py'
 const TICKET = 'ticket-tool/ticket_tool.py'
@@ -135,8 +136,8 @@ export function helpers(d) {
 		if (rev !== undefined && round.rev !== rev) refuse(`${key}'s round changed since you saw it, so nothing was done. Look again.`)
 		return round
 	}
-	/** What a session was not told of on this round, or null. */
-	const untoldOn = (key, n) => (d.untold?.[key]?.round === n ? d.untold[key] : null)
+	/** What a session was not told of on this round as it stands, or null. */
+	const untoldOn = round => untoldOf(d.untold, round)
 	/** The session recorded for a key, null with none. */
 	async function recordOf(key) {
 		const answer = await tool(TICKET, ['session', key])
@@ -168,10 +169,12 @@ export function helpers(d) {
 	 * answer; `n`, the round pressed on. What fails here fails the telling only, and says the press stands.
 	 */
 	async function wake(key, what, said, { mayResume = false, manual = true, n } = {}) {
-		const untold = { key, round: n, what, env: null }
+		// With no phase while the round cannot be read: it is given the one the round is next seen in (bridge.js).
+		const untold = { key, round: n, phase: null, what, env: null }
 		try {
 			const round = await show(key)
 			untold.round = round.round
+			untold.phase = round.phase
 			const record = await recordOf(key)
 			const target = rules.targetOf(round, record)
 			if (rules.handingOffFor(round, record, target)) return { text: `${said} ${key} is being handed off: the new session acts on it once it has taken over.` }
@@ -191,7 +194,7 @@ export function helpers(d) {
 		return answer?.repeat !== true
 	}
 	/** What a press the round was already past says. */
-	const already = (key, n, text) => ({ text: untoldOn(key, n) === null ? `${text}.` : `${text}, but its session was not told. Retry tells it.` })
+	const already = (round, text) => ({ text: untoldOn(round) === null ? `${text}.` : `${text}, but its session was not told. Retry tells it.` })
 	return { ...d, tool, store, write, show, atRound, untoldOn, recordOf, put, wake, press, already, notTold }
 }
 
@@ -204,7 +207,7 @@ async function afterAnswer(key, n, said, h) {
 	try {
 		open = (await h.show(key)).view.open_questions.length
 	} catch (err) {
-		throw h.notTold({ key, round: n, what: 'question answered', env: null }, err.message)
+		throw h.notTold({ key, round: n, phase: null, what: 'question answered', env: null }, err.message)
 	}
 	return open > 0 ? { text: `${said} ${openQuestions(open)}` } : h.wake(key, 'question answered', said, { n })
 }
@@ -248,7 +251,7 @@ const ACTIONS = {
 			const { line, made } = await h.put(key, { env, what: 'triage requested', round: asked.round, phase: 'requested', target, prs, ...resume(args) })
 			return { text: `Triage requested. ${line}`, made }
 		} catch (err) {
-			throw h.notTold({ key, round: asked.round, what: 'triage requested', env }, err.message, 'The triage is requested, but no session was told')
+			throw h.notTold({ key, round: asked.round, phase: 'requested', what: 'triage requested', env }, err.message, 'The triage is requested, but no session was told')
 		}
 	},
 
@@ -294,10 +297,10 @@ const ACTIONS = {
 
 	async approve(args, h) {
 		const { key, round, pins } = args
-		await h.atRound(key, round)
+		const now = await h.atRound(key, round)
 		let covers = args.covers_send === true
 		if (covers) covers = (await h.tool(TRIAGE, ['respond-switch'])).json?.on === true
-		if (!(await h.press(key, round, 'approve', pins, covers ? ['--covers-send'] : []))) return h.already(key, round, 'It was already approved')
+		if (!(await h.press(key, round, 'approve', pins, covers ? ['--covers-send'] : []))) return h.already(now, 'It was already approved')
 		const covered = covers ? { covered: { key, round } } : {}
 		try {
 			const told = await h.wake(key, 'triage approved', 'Approved.', { ...resume(args), n: round })
@@ -309,8 +312,8 @@ const ACTIONS = {
 
 	async send(args, h) {
 		const { key, round, pins } = args
-		await h.atRound(key, round)
-		if (!(await h.press(key, round, 'send', pins))) return h.already(key, round, 'The replies were already sent')
+		const now = await h.atRound(key, round)
+		if (!(await h.press(key, round, 'send', pins))) return h.already(now, 'The replies were already sent')
 		return h.wake(key, 'send pressed', 'Send pressed.', { ...resume(args), n: round })
 	},
 
@@ -318,12 +321,12 @@ const ACTIONS = {
 		const { key, round, pins } = args
 		const now = await h.atRound(key, round)
 		// Looked at before the merge check, which the pull requests a first press merged would fail.
-		if (['resolving', 'resolved'].includes(now.phase)) return h.already(key, round, 'It was already being resolved')
+		if (['resolving', 'resolved'].includes(now.phase)) return h.already(now, 'It was already being resolved')
 		const offered = now.report?.resolve
 		if (offered?.offered !== true) refuse('Resolve waits: the report does not offer it.')
 		const check = await mergeable(h.run, h.rules, offered.prs)
 		if (!check.ok) refuse(`Resolve waits: ${check.why}`)
-		if (!(await h.press(key, round, 'resolve', pins))) return h.already(key, round, 'It was already being resolved')
+		if (!(await h.press(key, round, 'resolve', pins))) return h.already(now, 'It was already being resolved')
 		return h.wake(key, 'resolve pressed', 'Resolve pressed.', { ...resume(args), n: round })
 	},
 
@@ -339,7 +342,7 @@ const ACTIONS = {
 		const relay = await h.store(['relay-list'])
 		const left = rules.relayOf(relay, key, HERE)
 		const held = left?.round === round.round ? left : null
-		const untold = h.untoldOn(key, round.round)
+		const untold = h.untoldOn(round)
 		// A press that did not reach its session is sent again as it was: it is recorded already.
 		const unheard = held !== null && held.phase === round.phase && ['refused', 'failed'].includes(held.result?.outcome)
 		const there = env => rules.liveThere(relay, env, h.now(), h.seen)

@@ -312,7 +312,7 @@ test('a session at a prompt is named with where it runs', opts, () => {
 	Object.assign(held.live.WSL[0], { status: 'waiting', waitingFor: 'permission prompt' })
 	const drawn = draw(working(), { relay: held })
 	assert.deepEqual([drawn.way, drawn.lines[0].warn], [{ ...NO_WAY, drop: true }, true])
-	assert.match(drawn.lines[0].text, /the session in WSL is waiting on permission prompt nobody has answered/)
+	assert.match(drawn.lines[0].text, /the session in WSL is waiting on permission prompt nobody has answered\. Go to the session to answer it\.$/)
 })
 
 test('a stalled round names its session\'s folder, never the path', opts, () => {
@@ -323,7 +323,7 @@ test('a stalled round names its session\'s folder, never the path', opts, () => 
 test('a sent round says how its merge check stands', opts, () => {
 	const sent = whole('DM-7', 'sent', { report: { text: 'Done.', resolve: { offered: true, label: 'x', prs: [], why_not: [] } }, report_rev: 2 })
 	const said = merges => draw(sent, { merges }).lines.map(l => l.text)
-	assert.ok(said({}).some(t => /^Checking whether/.test(t)))
+	assert.deepEqual(said({}), ['The round has responded.'], 'one nobody has checked is not said to be under way')
 	assert.ok(said({ 'DM-7#1#2': { ok: false, why: 'no approval' } }).includes('Resolve waits: no approval'))
 	assert.deepEqual(said({ 'DM-7#1#2': { ok: true } }), ['The round has responded.'])
 })
@@ -402,4 +402,39 @@ test('the lists\' own line of a sent round is what its next triage is drawn from
 	const { roundLines, lists } = buildLists(rules, raw, { rounds: [listed], relay: relay(), error: null }, {}, NOW)
 	const drawn = draw(whole('DM-7', 'sent'), { line: { ...roundLines.get('DM-7'), triage: lists.mine[0].triage } }, listed)
 	assert.deepEqual([drawn.next.busy, drawn.next.triage.key], [null, 'DM-7'])
+})
+
+test('a press its session was not told of counts only in the phase it was made in', opts, () => {
+	const untold = { 'DM-7': { round: 1, phase: 'approved', what: 'triage approved', env: 'WSL' } }
+	const busy = relay()
+	busy.live.WSL[0].status = 'busy'
+	const taken = draw(working(), { relay: busy, untold })
+	assert.deepEqual([taken.way, taken.lines.length], [NO_WAY, 1])
+	assert.match(taken.lines[0].text, /^Claude is making the approved fixes/)
+	const done = draw(whole('DM-7', 'replies-ready'), { untold })
+	assert.deepEqual([done.way, done.lines.length], [{ ...NO_WAY, drop: true }, 1])
+	assert.match(done.lines[0].text, /^Your move: the fixes are pushed/)
+	assert.equal(draw(whole('DM-7', 'approved'), { untold }).way.retry, true)
+})
+
+test('the list\'s line is left out while the round read is not where the list has it', opts, () => {
+	const starts = draw(whole('DM-7', 'triaging', { round: 2 }), { line: line() }, round('DM-7', 'sent'))
+	assert.deepEqual([starts.next, starts.lines.some(l => /^New feedback/.test(l.text))], [null, false])
+	const lead = line({ row: { glyph: 'yours', move: 'triage ready', press: 'open', title: 'open' } })
+	assert.equal(draw(whole('DM-7', 'fixing'), { line: lead }, round('DM-7', 'triage-ready')).title[0], 'fixing')
+	assert.equal(draw(whole('DM-7', 'triage-ready', { round: 2 }), { line: line({ row: { ...lead.row, move: 'x' } }) }, round('DM-7', 'triage-ready')).title[0], 'triage ready')
+})
+
+test('an environment that never reported is said to be that, not a list that failed', opts, () => {
+	const never = relay()
+	delete never.beats.WSL
+	assert.match(draw(working(), { relay: never }).lines[0].text, /session in WSL has reported to this store/)
+	assert.equal(draw(working(), { relay: null }).lines[0].text, 'The running sessions could not be listed.')
+})
+
+test('a press that waits on a yes takes none once the round is over', opts, () => {
+	const asks = { outcome: 'needs-yes', text: 'It is not running.', at: 'x', by: 's', asks: ['resume'] }
+	const at = phase => draw(whole('DM-7', phase), { relay: listing([request('DM-7', { phase, result: asks })]) }).relay
+	assert.deepEqual([at('sent').yes, at('sent').no], [null, false])
+	assert.deepEqual([typeof at('approved').yes, at('approved').no], ['string', true])
 })
