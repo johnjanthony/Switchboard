@@ -434,3 +434,33 @@ async def test_ref_less_join_bound_to_ended_conv_applies_fallback_then_joins(cfg
 	assert "s-r3" in new_conv.members_active
 
 
+@pytest.mark.asyncio
+async def test_a_title_given_when_a_room_is_minted_is_the_agents(cfg, logger):
+	registry = Registry()
+	handlers = _handlers(cfg, registry, RecordingBackend(), logger)
+
+	data = json.loads(await handlers.join_conversation("A", title="Refactor collab", cli_session_id="s-a", cwd="C:/Work/A"))
+
+	conv = registry.conversations[data["conversation_id"]]
+	assert (conv.title, conv.title_source, conv.agent_title) == ("Refactor collab", "agent", "Refactor collab")
+
+
+@pytest.mark.asyncio
+async def test_a_new_conversation_starts_under_the_name_its_session_already_has(cfg, logger):
+	"""Not at the next sweep, up to a minute later."""
+	from server.conversation_ops import _create_active_conversation_for
+	from server.session_registry import SessionRegistry
+	registry = Registry()
+	registry.sessions = SessionRegistry()
+	for sid in ("s-a", "s-b", "s-c"):
+		registry.sessions.touch_mcp(sid, cwd="C:/Work/A")
+	for sid in ("s-a", "s-b"):
+		registry.sessions.get(sid).name = "ABC-1 - Fix undo"
+
+	named = registry.conversations[await _create_active_conversation_for(registry, "s-a", "C:/Work/A", "A", title="Refactor collab")]
+	plain = registry.conversations[await _create_active_conversation_for(registry, "s-b", "C:/Work/A", "B")]
+	unnamed = registry.conversations[await _create_active_conversation_for(registry, "s-c", "C:/Work/A", "C")]
+
+	assert (named.title, named.title_source, named.agent_title) == ("ABC-1 - Fix undo", "session", "Refactor collab")
+	assert (plain.title, plain.title_source, plain.agent_title) == ("ABC-1 - Fix undo", "session", None)
+	assert (unnamed.title, unnamed.title_source) == ("C · C:/Work/A", "default")

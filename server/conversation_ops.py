@@ -66,12 +66,31 @@ def effective_title_source(conv) -> str:
 	overwritable ONLY when it still matches the "sender · cwd" placeholder a
 	member would have produced. Anything else is assumed deliberate, so the sync
 	can never clobber a title someone chose."""
-	if conv.title_source in ("default", "session", "explicit"):
+	if conv.title_source in ("default", "session", "agent", "explicit"):
 		return conv.title_source
 	for member in conv.members_active.values():
 		if conv.title == default_title_for(member.sender, member.cwd):
 			return "default"
 	return "explicit"
+
+
+def set_agent_title(conv, backend, title: str | None) -> None:
+	"""Take a title an agent gave its conversation. It shows at once, unless the
+	agent is alone under its session's own title; it then waits for a second
+	member (sync_session_titles). The write goes out in the background."""
+	from server.gateway.bg_tasks import _spawn_bg
+	title = (title or "").strip()[:MAX_CONVERSATION_TITLE_CHARS]
+	if not title:
+		return
+	conv.agent_title = title
+	source = effective_title_source(conv)
+	if source != "session" or len(conv.members_active) != 1:
+		conv.title = title
+		conv.title_source = "explicit" if source == "explicit" else "agent"
+	_spawn_bg(
+		backend.write_conversation_title(conv.id, conv.title, conv.title_source, agent_title=title),
+		label=f"fb_write_title:{conv.id}",
+	)
 
 
 async def sync_session_titles(registry: Registry, backend, titles: dict) -> list[str]:
@@ -86,9 +105,9 @@ async def sync_session_titles(registry: Registry, backend, titles: dict) -> list
 	death and the 72h roster prune.
 
 	Single-member is the gate for ADOPTING a title, not for keeping one: a title
-	synced while a conversation was solo stays put if a second agent later joins
-	(it remains the best description of the room, and an explicit title still
-	overrides it). Returns the conversation ids actually updated.
+	synced while a conversation was solo stays put if a second agent later joins,
+	unless an agent named the room: that title, which says why the room exists,
+	then takes its place. Returns the conversation ids actually updated.
 	"""
 	updated: list[str] = []
 	for session_id, entry in (titles or {}).items():
@@ -103,17 +122,20 @@ async def sync_session_titles(registry: Registry, backend, titles: dict) -> list
 		conv = registry.conversations.get(conv_id)
 		if conv is None or conv.state != "active":
 			continue
-		if len(conv.members_active) != 1:
-			continue
 		if effective_title_source(conv) == "explicit":
 			continue
-		new_title = name.strip()[:MAX_CONVERSATION_TITLE_CHARS]
-		if conv.title == new_title and conv.title_source == "session":
+		if len(conv.members_active) == 1:
+			new_title, source = name.strip()[:MAX_CONVERSATION_TITLE_CHARS], "session"
+		elif conv.agent_title and conv.title_source == "session":
+			new_title, source = conv.agent_title, "agent"
+		else:
+			continue
+		if conv.title == new_title and conv.title_source == source:
 			continue  # no-change: never spend an RTDB write re-asserting the same title
 		conv.title = new_title
-		conv.title_source = "session"
+		conv.title_source = source
 		if backend is not None:
-			await backend.write_conversation_title(conv_id, new_title, "session")
+			await backend.write_conversation_title(conv_id, new_title, source)
 		updated.append(conv_id)
 	return updated
 
@@ -206,11 +228,20 @@ async def _create_active_conversation_for_locked(
 		raise ValueError(f"illegal sender name {sender!r}: {reason}")
 	from server.gateway.bg_tasks import _spawn_bg
 	conv_id = "conv-" + uuid.uuid4().hex
-	resolved_title = title if title else default_title_for(sender, cwd)
+	agent_title = (title or "").strip()[:MAX_CONVERSATION_TITLE_CHARS] or None
+	# As sync_session_titles would have it, without the wait for its next offer.
+	record = registry.sessions.get(cli_session_id) if registry.sessions is not None else None
+	if record is not None and record.name:
+		shown, source = record.name.strip()[:MAX_CONVERSATION_TITLE_CHARS], "session"
+	elif agent_title:
+		shown, source = agent_title, "agent"
+	else:
+		shown, source = default_title_for(sender, cwd), "default"
 	conv = Conversation(
 		id=conv_id,
-		title=resolved_title,
-		title_source="explicit" if title else "default",
+		title=shown,
+		title_source=source,
+		agent_title=agent_title,
 		origin=origin,
 	)
 	now = time.time()
@@ -244,6 +275,7 @@ async def _create_active_conversation_for_locked(
 				hidden=False,
 				origin=origin,
 				title_source=conv.title_source,
+				agent_title=conv.agent_title,
 			),
 			label=f"fb_write_conv_meta:{conv_id}",
 		)

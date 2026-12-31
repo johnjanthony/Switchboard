@@ -568,6 +568,7 @@ async def test_hydrate_restores_title_source():
 		"conversations": {
 			"conv-ts": conv_snapshot("conv-ts", extra_meta={"title_source": "explicit"}),
 			"conv-legacy": conv_snapshot("conv-legacy"),
+			"conv-agent": conv_snapshot("conv-agent", extra_meta={"title_source": "session", "agent_title": "Refactor collab"}),
 		},
 	}
 	mock_db = make_firebase_db_mock(snapshot)
@@ -576,6 +577,7 @@ async def test_hydrate_restores_title_source():
 		from server.hydration import hydrate_from_firebase
 		await hydrate_from_firebase(registry, None, logger)
 
+	assert registry.conversations["conv-agent"].agent_title == "Refactor collab"
 	assert registry.conversations["conv-ts"].title_source == "explicit"
 	assert registry.conversations["conv-legacy"].title_source is None
 

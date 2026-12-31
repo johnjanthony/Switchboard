@@ -70,15 +70,11 @@ Within a single conversation, **no two members need unique senders by rule**, bu
 
 ## Your `title`
 
-`title` is your session label — displayed as the conversation tab name on John's phone. It's optional on every messaging tool, but **first call must set one**.
+The conversation's name on John's phone is your Claude Code session's own title. It follows by itself, so never pass `title` to set it.
 
-**First call in a fresh session:** synthesize from your task. If you've been doing meaningful work already, use a noun phrase or verb-ing form like `"Reviewing PR #1234"` or `"Fixing flaky FCM tests"`. If you're brand new with no task underway, use the leaf folder name from your cwd (`c:/work/switchboard` → `"Switchboard"`).
-
-**Subsequent calls:** Omit `title` unless your scope has materially changed. The server treats omitted title as "no change." Don't repeat the same title every call — that's just noise. Update when you genuinely shift focus (e.g. `"Reviewing PR #1234"` → `"Implementing PR #1234 review feedback"`).
-
-**Constraints:**
-- Length: ≤80 chars (server truncates excess).
-- Style: noun phrase or verb-ing form. No trailing punctuation.
+- **On `ask_human`, `notify_human` and `send_document_human`,** `title` is an optional heading over that one message. Leave it out unless a heading helps him, for example when several topics share one conversation.
+- **On `join_conversation`, `message_and_await_agent` and `post_agent_message`,** `title` names the room you share with other agents. Give one when you open a room for a joint task (`"Refactor collab"`), and another only when the room's purpose changes. While you are alone in it John sees your session's title, and yours takes its place within a minute once a second agent joins. `lookup_conversation_ids` finds the room by either.
+- Style: a noun phrase or verb-ing form of 80 characters or fewer, with no full stop.
 
 ## Response conventions
 

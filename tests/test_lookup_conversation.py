@@ -223,3 +223,20 @@ async def test_lookup_returns_metadata_rows_sorted_desc(cfg, logger):
 	assert rows[0]["origin"] == "join"
 	assert rows[0]["members"] == [{"sender": "Claude Win", "state": "alive"}]
 	assert "conversation_ids" not in result
+
+
+@pytest.mark.asyncio
+async def test_a_room_is_found_by_the_title_its_agent_gave_it(cfg, logger):
+	"""While its agent is alone the room shows the session's title, and a peer looks for the other."""
+	registry = Registry()
+	conv = _make_conv("conv-1", "ABC-1 - Fix undo", _make_member("s-1", "Claude-A", "C:/X"))
+	conv.agent_title = "Refactor collab"
+	registry.conversations["conv-1"] = conv
+	registry.conversations["conv-2"] = _make_conv("conv-2", "Something else", _make_member("s-2", "Claude-B", "C:/Y"))
+	handlers = build_tool_handlers(cfg, registry, RecordingBackend(), logger)
+
+	for words in ("refactor", "fix undo"):
+		rows = json.loads(await handlers.lookup_conversation_ids(title_contains=words, cli_session_id="s-x", cwd="C:/X"))["conversations"]
+		assert [(r["conversation_id"], r["title"], r["agent_title"]) for r in rows] == [("conv-1", "ABC-1 - Fix undo", "Refactor collab")]
+	rows = json.loads(await handlers.lookup_conversation_ids(title_contains="something", cli_session_id="s-x", cwd="C:/X"))["conversations"]
+	assert "agent_title" not in rows[0]

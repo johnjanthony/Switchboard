@@ -799,7 +799,7 @@ def build_tool_handlers(
 			await logger.rate_limited(conversation_id, "message_and_await_agent")
 			suppress_push = True
 
-		from server.conversation_ops import _peers_payload, _wake_one_from
+		from server.conversation_ops import _peers_payload, _wake_one_from, set_agent_title
 		import time
 
 		# Computed before any side effect: float(requested) raises on garbage
@@ -822,15 +822,7 @@ def build_tool_handlers(
 			conv.messages.append(speak_msg)
 			conv.last_activity_at = now_ts
 			caller_member.last_spoke_at = now_ts
-			if title is not None:
-				# An agent-supplied title is a choice, not a placeholder: mark it
-				# explicit so the session-title sync stops overwriting.
-				conv.title = title
-				conv.title_source = "explicit"
-				_spawn_bg(
-					backend.write_conversation_title(conversation_id, title, "explicit"),
-					label=f"fb_write_title:{conversation_id}",
-				)
+			set_agent_title(conv, backend, title)
 
 			# Write to /messages/<id>
 			_spawn_bg(
@@ -937,7 +929,7 @@ def build_tool_handlers(
 			await logger.rate_limited(conversation_id, "post_agent_message")
 			suppress_push = True
 
-		from server.conversation_ops import _compose_wake_payload, _peers_payload, _wake_one_from
+		from server.conversation_ops import _compose_wake_payload, _peers_payload, _wake_one_from, set_agent_title
 		import time
 
 		async with conv.lock:
@@ -957,15 +949,7 @@ def build_tool_handlers(
 			conv.messages.append(speak_msg)
 			conv.last_activity_at = now_ts
 			caller_member.last_spoke_at = now_ts
-			if title is not None:
-				# An agent-supplied title is a choice, not a placeholder: mark it
-				# explicit so the session-title sync stops overwriting.
-				conv.title = title
-				conv.title_source = "explicit"
-				_spawn_bg(
-					backend.write_conversation_title(conversation_id, title, "explicit"),
-					label=f"fb_write_title:{conversation_id}",
-				)
+			set_agent_title(conv, backend, title)
 			_spawn_bg(
 				backend.set_conversation_last_activity(conversation_id, now_ts),
 				label=f"fb_last_activity:{conversation_id}",
@@ -1013,7 +997,8 @@ def build_tool_handlers(
 		for conv_id, conv in registry.conversations.items():
 			if conv.state != "active":
 				continue
-			if title_contains and title_contains.lower() not in conv.title.lower():
+			titles = (conv.title, conv.agent_title or "")
+			if title_contains and not any(title_contains.lower() in t.lower() for t in titles):
 				continue
 			if sender_contains:
 				if not any(sender_contains.lower() in m.sender.lower() for m in conv.members_active.values()):
@@ -1024,6 +1009,7 @@ def build_tool_handlers(
 			results.append({
 				"conversation_id": conv_id,
 				"title": conv.title,
+				**({"agent_title": conv.agent_title} if conv.agent_title and conv.agent_title != conv.title else {}),
 				"last_activity_at": conv.last_activity_at,
 				"created_at": conv.created_at,
 				"origin": conv.origin,

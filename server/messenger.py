@@ -229,6 +229,7 @@ class ConversationStore:
 		hidden: bool,
 		origin: str | None = None,
 		title_source: str | None = None,
+		agent_title: str | None = None,
 	) -> None:
 		"""Write the top-level conversation fields (everything except members and messages)."""
 		pass
@@ -299,7 +300,7 @@ class ConversationStore:
 		"""Update /conversations/<id>/meta/last_activity_at."""
 		pass
 
-	async def write_conversation_title(self, conv_id: str, title: str, title_source: str | None = None) -> None:
+	async def write_conversation_title(self, conv_id: str, title: str, title_source: str | None = None, agent_title: str | None = None) -> None:
 		"""Update /conversations/<id>/meta/title, optionally with its provenance
 		(see FirebaseBackend for why they share one write). No-op default."""
 		pass

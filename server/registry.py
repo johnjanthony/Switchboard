@@ -88,10 +88,14 @@ class Conversation:
 	# Provenance of `title`, and the guard the session-title sync reads
 	# (conversation_ops.sync_session_titles): "default" = the creation-time
 	# "sender · cwd" placeholder, "session" = a synced Claude Code session title,
-	# "explicit" = agent-supplied or convene-supplied and never overwritten again.
+	# "agent" = given by an agent: gives way to the session's title while the
+	# conversation has one member, "explicit" = convene-supplied, never overwritten.
 	# None on records hydrated from a pre-title_source Firebase node; the sync
 	# infers a value for those rather than assuming one.
 	title_source: str | None = None
+	# The last title an agent gave, kept while the session's is shown: it returns
+	# when a second member joins, and a lookup by title finds it meanwhile.
+	agent_title: str | None = None
 	state: Literal["active", "ended"] = "active"
 	continued_from: str | None = None
 	origin: str | None = None  # join|spawn|resume|convene|fallback; None = pre-origin record, never a join candidate

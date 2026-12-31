@@ -468,10 +468,10 @@ def titles(t: Trial):
 	x.ask("/clear")
 	fresh = until("a new id", lambda: next((sid for sid in t.rig.db("sessions") if sid != x.id), None), 10)
 	t.check("the fresh session has the old one's name at first", until("the name", lambda: named(fresh) == old, 15))
-	x.ask('TAKE ABC-2: call switchboard join_conversation with sender "Harbor" and no title. Then run the shell command: sleep 25. Then say BETA.')
+	x.ask('TAKE ABC-2: call switchboard join_conversation with sender "Harbor" and title "Harbor room". Then run the shell command: sleep 25. Then say BETA.')
 	t.check("its new name is known", until("the name", lambda: named(fresh) == new, 25))
 	t.check("while its turn still runs", (t.rig.db(f"sessions/{fresh}") or {}).get("state") == "active")
-	t.check("and is its conversation's title", until("the title", lambda: any(
+	t.check("and is its conversation's title, over the one the agent gave", until("the title", lambda: any(
 		(c.get("meta") or {}).get("title") == new for c in (t.rig.db("conversations") or {}).values()
 	), 25))
 	t.check("the old session keeps its own", named(x.id) == old)

@@ -988,7 +988,7 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		when no reply can arrive.
 
 		sender: your display name (kebab-case recommended).
-		title: optional session label shown on John's phone tab.
+		title: optional heading over this message. It does not name the conversation.
 		format: 'plain' (default) or 'markdown'.
 		suggestions: optional quick-reply options. MUST be a JSON array of
 		strings, e.g. ["Yes", "No", "Ship it"]; any other shape is rejected.
@@ -1068,6 +1068,8 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		control - do other work and poll or re-enter the wait - not the
 		pause-and-record timeout protocol.
 
+		title: optional name for the room, when its purpose changed.
+
 		cli_session_id and cwd identify your session. The switchboard mod
 		injects both automatically; do not pass them."""
 		# Keepalive: blocks until a collab partner speaks, which can be hours.
@@ -1093,6 +1095,8 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		on the ok envelope means peers were woken but the phone-history write
 		failed - do NOT re-post. It never supersedes or disturbs a parked
 		message_and_await_agent wait from your own session.
+
+		title: optional name for the room, when its purpose changed.
 
 		cli_session_id and cwd identify your session. The switchboard mod
 		injects both automatically; do not pass them."""
@@ -1130,6 +1134,9 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 		cwd: str | None = None,
 	) -> str:
 		"""Join a conversation. Never blocks; idempotent.
+
+		title: names a NEW room by its joint task. Until a second agent joins,
+		John sees your session's own title in its place.
 
 		ref: a conversation_id (from lookup_conversation_ids, a convene notice,
 		or John's prompt) to join that conversation - migrating you out of your
@@ -1170,7 +1177,8 @@ def _build_fastmcp(handlers, host: str = "127.0.0.1") -> FastMCP:
 
 		cwd_filter: exact case-insensitive match against members' cwd.
 		sender_contains: case-insensitive substring match.
-		title_contains: case-insensitive substring match.
+		title_contains: case-insensitive substring match, on the title shown and
+		on the one an agent gave the room ("agent_title", present when it differs).
 
 		cli_session_id and cwd identify your session. The switchboard mod
 		injects both automatically; do not pass them."""

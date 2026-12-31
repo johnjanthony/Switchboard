@@ -971,6 +971,7 @@ class FirebaseBackend(
 		hidden: bool,
 		origin: str | None = None,
 		title_source: str | None = None,
+		agent_title: str | None = None,
 	) -> None:
 		"""Write the top-level conversation fields (everything except members and messages)."""
 		ref = db.reference(f"conversations/{conv_id}/meta")
@@ -991,6 +992,8 @@ class FirebaseBackend(
 			payload["origin"] = origin
 		if title_source is not None:
 			payload["title_source"] = title_source
+		if agent_title is not None:
+			payload["agent_title"] = agent_title
 		await asyncio.to_thread(lambda: ref.update(payload))
 
 	async def remove_conversation_member(self, conv_id: str, sender: str) -> None:
@@ -1229,7 +1232,7 @@ class FirebaseBackend(
 		ref = db.reference(f"conversations/{conv_id}/meta/last_activity_at")
 		await asyncio.to_thread(ref.set, ts)
 
-	async def write_conversation_title(self, conv_id: str, title: str, title_source: str | None = None) -> None:
+	async def write_conversation_title(self, conv_id: str, title: str, title_source: str | None = None, agent_title: str | None = None) -> None:
 		"""Update /conversations/<id>/meta/title without touching sibling fields.
 		Targeted update (not a full meta set) so a post-creation title change
 		from message_and_await_agent reaches the phone without clobbering
@@ -1242,6 +1245,8 @@ class FirebaseBackend(
 		payload = {"title": title[:MAX_CONVERSATION_TITLE_CHARS]}
 		if title_source is not None:
 			payload["title_source"] = title_source
+		if agent_title is not None:
+			payload["agent_title"] = agent_title
 		await asyncio.to_thread(lambda: ref.update(payload))
 
 	def _schedule_command_delete(self, node: str, cmd_id: str) -> None:

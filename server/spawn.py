@@ -534,7 +534,7 @@ class SpawnHandler:
 		# Inherit the source's title AND its provenance: a resumed conversation is
 		# as free (or as frozen) to adopt a session title as the one it continues.
 		new_conv = Conversation(
-			id=new_id, title=source.title, title_source=source.title_source,
+			id=new_id, title=source.title, title_source=source.title_source, agent_title=source.agent_title,
 			continued_from=source_id, origin="resume",
 		)
 		resume_msg = {
@@ -562,6 +562,7 @@ class SpawnHandler:
 				hidden=False,
 				origin="resume",
 				title_source=new_conv.title_source,
+				agent_title=new_conv.agent_title,
 			),
 			label=f"fb_write_conv_meta:{new_id}",
 		)

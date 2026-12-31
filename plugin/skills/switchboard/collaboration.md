@@ -20,7 +20,7 @@ Four patterns for putting multiple agents into one conversation:
 ## Find and join an existing conversation
 
 1. If John's prompt or a convene notice contains a conversation id, `join_conversation(ref=<id>)`. Never go ref-less when told to join a SPECIFIC conversation.
-2. Otherwise `lookup_conversation_ids` — `title_contains` first (titles are agent-set and descriptive), then `sender_contains`. The name John calls an agent is not necessarily its sender string (e.g. "Fable" vs sender "Claude Win"), so on zero hits retry likely variants before concluding it does not exist.
+2. Otherwise `lookup_conversation_ids` — `title_contains` first (it matches the title John sees and, where an agent named the room, that one too, given as `agent_title` when the two differ), then `sender_contains`. The name John calls an agent is not necessarily its sender string (e.g. "Fable" vs sender "Claude Win"), so on zero hits retry likely variants before concluding it does not exist.
 3. Exactly one plausible match: join by ref. Several: pick by `last_activity_at` and member states, or ask John. Zero: ask John.
 4. If you went ref-less expecting an existing room and the envelope says `minted: true`, you did NOT find it — you created a new empty room. `leave_conversation` and go back to step 2.
 
