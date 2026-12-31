@@ -16,6 +16,9 @@ from typing import Any, AsyncIterator
 
 CorrelationToken = Any
 
+# A conversation's title is cut here, in memory and in Firebase alike. Room for a ticket's key and its whole summary.
+MAX_CONVERSATION_TITLE_CHARS = 200
+
 
 @dataclass
 class IncomingResponse:

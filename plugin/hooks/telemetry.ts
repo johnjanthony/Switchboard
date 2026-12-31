@@ -1,5 +1,5 @@
 // The pure half of the session telemetry the mod reports: what goes in a
-// report, how a title is read out of a transcript, and where transcripts live.
+// report, and how a title is read out of a transcript.
 // The calls themselves live in switchboard.ts, because the engine follows `$`
 // only into functions declared in the hooks module.
 
@@ -12,6 +12,9 @@ export type MeasureLike = {
 	rateLimits: ReadonlyArray<{ kind: string; percentUsed: number; resetsAt?: string }>
 	changed: readonly string[]
 }
+
+// How often a polling session looks for a new title: anything may rename it at any time.
+export const TITLE_EVERY_MS = 10_000
 
 // A wait is sent again this often, since the server forgets it when it takes the session for lost.
 export const WAIT_REPEAT_MS = 60_000
@@ -52,24 +55,26 @@ export function effortLevel(effort: string | number | undefined): string | null 
 	return typeof effort === 'string' && (EFFORT_LEVELS as readonly string[]).includes(effort) ? effort : null
 }
 
-const TITLE_ROWS = [
-	{ type: 'custom-title', field: 'customTitle' },
-	{ type: 'ai-title', field: 'aiTitle' },
-] as const
-
 // What the desktop app writes as a custom title until it has named the session.
 const PLACEHOLDER_TITLE = 'New session'
 
-// The session's latest title: the last custom-title row (a /rename) wins over
-// the last ai-title row, and the desktop app's placeholder is no title. Rows are
-// found by string search, not by parsing every line, since a transcript can run
-// to megabytes.
-export function latestTitle(transcript: string): Title | undefined {
-	for (const row of TITLE_ROWS) {
-		const name = lastRowField(transcript, row.type, row.field)
-		if (name !== undefined) return { name, source: row.type }
+// The last title of each kind a transcript has shown so far.
+export type TitlesSeen = { custom?: string; ai?: string }
+
+// Those in the next part of a transcript, over those seen before it. Rows are found by
+// string search, not by parsing every line, since a transcript can run to megabytes.
+export function titlesIn(part: string, before: TitlesSeen): TitlesSeen {
+	return {
+		custom: lastRowField(part, 'custom-title', 'customTitle') ?? before.custom,
+		ai: lastRowField(part, 'ai-title', 'aiTitle') ?? before.ai,
 	}
-	return undefined
+}
+
+// A custom title (a /rename, another plugin's hook, the desktop app's own) wins over
+// Claude Code's generated one, whichever came last. The app's placeholder is no title.
+export function bestTitle(seen: TitlesSeen): Title | undefined {
+	if (seen.custom !== undefined) return { name: seen.custom, source: 'custom-title' }
+	return seen.ai === undefined ? undefined : { name: seen.ai, source: 'ai-title' }
 }
 
 // The field of the last row of this type that parses, searching backwards so a
@@ -96,19 +101,4 @@ function rowField(line: string, type: string, field: string): string | undefined
 	} catch {
 		return undefined
 	}
-}
-
-// Where Claude Code may keep its transcripts: CLAUDE_CONFIG_DIR alone when set,
-// else ~/.claude under HOME and under USERPROFILE. Node's os.homedir() takes
-// USERPROFILE first on Windows and HOME elsewhere, and the mod cannot tell which
-// platform it runs on, so the caller tries each root in turn.
-export function claudeConfigRoots(configDir: string | undefined, home: string | undefined, userProfile: string | undefined): string[] {
-	if (configDir) return [configDir]
-	const roots: string[] = []
-	for (const base of [home, userProfile]) {
-		if (!base) continue
-		const root = `${base}/.claude`
-		if (!roots.includes(root)) roots.push(root)
-	}
-	return roots
 }

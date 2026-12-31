@@ -12,7 +12,7 @@ import type { DownState, LinkState } from './connection'
 import { canAsk, linkState, mcpDownNotice, NOTICE_RETRY_MS, OWED_MS, REDIAL_MS, SERVER_NAME } from './connection'
 import type { ControlRequest, Pick } from './control'
 import { afterTurn, cleared, failedText, isActive, newPick } from './control'
-import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
+import { absolutePosix, documentRoots, isInside, MAX_DOCUMENT_BYTES, notFileText, notFoundText, outsideText, READ_RANGE_BYTES, readRanges, readsInSession, selfAndParents, SEND_DOCUMENT_TOOL, tooLargeText, unreadableText } from './document'
 import type { ModFile } from './fingerprint'
 import { fromBase64, modFingerprint } from './fingerprint'
 import type { Handoff } from './handoff'
@@ -24,8 +24,8 @@ import type { LastWords } from './last-words'
 import { lastWordsReport } from './last-words'
 import { isOwnCall, preToolState, reportsStatus } from './status'
 import { abortedTaskId, STOP_NOTE, unstoppedText, wakeUpTaskId } from './stop'
-import type { Title } from './telemetry'
-import { claudeConfigRoots, effortLevel, latestTitle, measureReport, WAIT_REPEAT_MS, waitingWord } from './telemetry'
+import type { Title, TitlesSeen } from './telemetry'
+import { bestTitle, effortLevel, measureReport, TITLE_EVERY_MS, titlesIn, WAIT_REPEAT_MS, waitingWord } from './telemetry'
 import { askedJohn, AWAY_NOTE, carriesHisAnswer, failureText, isBlockingAsk, isHandedBack, isOwnSubmit, NOTE_AFTER_MS, overtakenText, turnEndPlan } from './turn-end'
 
 const SWITCHBOARD_TOOL = /^mcp__switchboard__/
@@ -133,25 +133,27 @@ type Sent = {
 type Telemetry = {
 	sessionId: string
 	sent: Sent
-	// No more reads after turns: a title was found, or the transcript could not be read.
-	titleDone: boolean
-	// A scan is reading the transcript now; a second plain scan would only repeat it.
-	titleScanning: boolean
+	// How far the transcript has been read for titles, and those seen in it.
+	transcript: { path: string; offset: number; titles: TitlesSeen }
+	// A look for a new title is under way: two would read the same part.
+	isTitleSought: boolean
+	// When the poller last looked for one.
+	titleSoughtAt?: number
 	// A model request has run since the rate limits were last sent, so the next
 	// measurement's rate limits come from a fresh API response.
 	freshLimits: boolean
-	transcript?: string
 	// The effort the session itself asked for on its last main-loop request.
 	ownEffort?: string | null
 }
 
 let telemetry: Telemetry | undefined
 let telemetryFailing = false
+let titleFailing = false
 
 async function telemetryFor($: EngineInterface): Promise<Telemetry> {
 	const sessionId = await $.session.id()
 	if (telemetry?.sessionId !== sessionId) {
-		telemetry = { sessionId, sent: {}, titleDone: false, titleScanning: false, freshLimits: false }
+		telemetry = { sessionId, sent: {}, transcript: { path: '', offset: 0, titles: {} }, isTitleSought: false, freshLimits: false }
 		void reportFingerprint($, sessionId)
 	}
 	return telemetry
@@ -234,49 +236,62 @@ function noteModel($: EngineInterface, t: Telemetry, model: string, effort: stri
 	postTelemetry($, t.sessionId, { model, effort })
 }
 
-async function findTranscript($: EngineInterface, sessionId: string): Promise<string | undefined> {
-	const roots = claudeConfigRoots(await $.env.get('CLAUDE_CONFIG_DIR'), await $.env.get('HOME'), await $.env.get('USERPROFILE'))
-	for (const base of roots) {
-		const entries = await $.fs.list(`${base}/projects`).catch((error: unknown) => {
-			$.ui.log(`switchboard: could not list ${base}/projects: ${String(error)}`, { to: 'debug' })
-			return []
-		})
-		for (const entry of entries) {
-			if (entry.kind !== 'dir') continue
-			const path = `${base}/projects/${entry.name}/${sessionId}.jsonl`
-			if (await $.fs.exists(path)) return path
-		}
+// Reads what the session's transcript gained since the last look, whole rows only, in
+// ranges, since $.fs.read refuses more than 4 MiB at once.
+async function readTitles($: EngineInterface, t: Telemetry): Promise<void> {
+	const path = (await $.session.info()).transcriptPath
+	// None is kept, or the process has just moved on to another session.
+	if (!path.includes(t.sessionId) || !(await $.fs.exists(path))) return
+	const { size } = await $.fs.stat(path)
+	if (path !== t.transcript.path || size < t.transcript.offset) t.transcript = { path, offset: 0, titles: {} }
+	const seen = t.transcript
+	while (seen.offset < size) {
+		const length = Math.min(READ_RANGE_BYTES, size - seen.offset)
+		const { base64 } = await $.fs.read(path, { as: 'bytes', offset: seen.offset, length })
+		const bytes = fromBase64(base64)
+		const rowsEnd = bytes.lastIndexOf(NEWLINE) + 1
+		// The last row is still being written. One that fills a whole range is no title.
+		if (rowsEnd === 0 && bytes.length < READ_RANGE_BYTES) return
+		const taken = rowsEnd === 0 ? bytes.length : rowsEnd
+		seen.titles = titlesIn(new TextDecoder().decode(bytes.subarray(0, taken)), seen.titles)
+		seen.offset += taken
 	}
-	return undefined
 }
 
-// Reads the transcript for the session's latest title. $.fs.read refuses a file
-// over 4 MiB, which ends the search for this session (the server keeps the name
-// a resumed session already had). A /rename falls back to its own args when the
-// transcript cannot be found or read. Only one plain scan runs at a time
-// (session.start and the first turn end can both ask); a /rename always scans,
-// since it must read the row it just wrote.
-async function refreshTitle($: EngineInterface, renamedTo = ''): Promise<void> {
+const NEWLINE = 10
+
+// Tells the server the session's title when it is not the one it last accepted. A
+// session is renamed by more than /rename: a /clear carries the old title over and
+// another plugin's hook may then set a new one, and the desktop app names a session
+// late. The engine raises no event for any of them, so the poller looks too.
+async function reportTitle($: EngineInterface): Promise<void> {
 	const t = await telemetryFor($)
-	const renamed = renamedTo.trim()
-	if (renamed === '' && t.titleScanning) return
-	t.titleScanning = true
-	let title: Title | undefined
+	if (t.isTitleSought) return
+	t.isTitleSought = true
 	try {
-		t.transcript ??= await findTranscript($, t.sessionId)
-		if (t.transcript !== undefined) title = latestTitle(await $.fs.read(t.transcript))
+		await readTitles($, t)
+		const title = bestTitle(t.transcript.titles)
+		const { sent } = t
+		if (title !== undefined && (sent.title?.source !== title.source || sent.title.name !== title.name)) {
+			const res = await postJson($, `/sessions/${encodeURIComponent(t.sessionId)}/telemetry`, { title })
+			if (!res.ok) throw new Error(`answered ${res.status}`)
+			sent.title = title
+		}
+		titleFailing = false
 	} catch (error) {
-		t.titleDone = true
-		$.ui.log(`switchboard: could not read the transcript for its title: ${String(error)}`, { to: 'debug' })
+		if (!titleFailing) $.ui.log(`switchboard: could not report the session's title: ${String(error)}`, { to: 'debug' })
+		titleFailing = true
 	} finally {
-		t.titleScanning = false
+		t.isTitleSought = false
 	}
-	if (title === undefined && renamed !== '') title = { name: renamed, source: 'custom-title' }
-	if (title === undefined) return
-	t.titleDone = true
-	if (t.sent.title?.source === title.source && t.sent.title.name === title.name) return
-	t.sent.title = title
-	postTelemetry($, t.sessionId, { title })
+}
+
+// From the poller, which does not wait for it: a long transcript is read in several steps.
+async function followTitle($: EngineInterface, now: number): Promise<void> {
+	const t = await telemetryFor($)
+	if (t.titleSoughtAt !== undefined && now - t.titleSoughtAt < TITLE_EVERY_MS) return
+	t.titleSoughtAt = now
+	void reportTitle($)
 }
 
 // Argument hints by command, as the engine last described each one. The command
@@ -350,7 +365,7 @@ async function reportSeen($: EngineInterface, sessionId: string, resumed: boolea
 		return
 	}
 	reportAfresh($, sessionId)
-	void refreshTitle($)
+	void reportTitle($)
 	void reportCommands($)
 }
 
@@ -522,6 +537,7 @@ async function tick($: EngineInterface): Promise<void> {
 		await deliverIfIdle($)
 		await watchConnection($, answer, now)
 		if (answer.keep_warm) await keepWarm($, now)
+		await followTitle($, now)
 		await reportWaiting($, now)
 		await sendLastWords($)
 	} catch (error) {
@@ -1325,7 +1341,7 @@ export const register: Register = on => {
 			$.ui.log(`switchboard: session start post failed: ${String(error)}`, { to: 'debug' })
 		}
 		// A resumed session's transcript may already hold its title.
-		void refreshTitle($)
+		void reportTitle($)
 		void reportCommands($)
 		if (e.isInteractive || (await $.session.surfaces()).length > 0) startPoller($)
 		return next(e)
@@ -1457,8 +1473,8 @@ export const register: Register = on => {
 		hasHisWords = false
 		await judgePick($, e.reason, e.usage?.model)
 		postStatus($, { session_id: await $.session.id(), cwd: await $.session.cwd(), event: 'Stop', state: 'clear' })
-		// Claude Code writes the AI title after the first turn; read until found.
-		if (!(await telemetryFor($)).titleDone) void refreshTitle($)
+		// Claude Code writes the AI title after the first turn, and a -p run never polls.
+		void reportTitle($)
 		void reportCommands($)
 		const due = handoff
 		handoff = null
@@ -1541,7 +1557,7 @@ export const register: Register = on => {
 	// A /rename has written its custom-title row by the time its command returns.
 	on('command.run', { command: 'rename' }, async ($, e, next) => {
 		const ran = await next(e)
-		void refreshTitle($, e.args)
+		void reportTitle($)
 		return ran
 	})
 

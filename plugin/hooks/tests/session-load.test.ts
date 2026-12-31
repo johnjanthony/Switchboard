@@ -4,7 +4,6 @@ import type { World } from './harness'
 import { inboxPolls, LOADED, postsTo, runCommand, startSession, step, world } from './harness'
 
 type $ = Parameters<typeof startSession>[0]
-const HOME = { HOME: 'C:/Users/J' }
 const PATH = 'C:/Users/J/.claude/projects/C--Work-X/S1.jsonl'
 const TITLE = { name: 'Fix undo', source: 'ai-title' }
 const ROW = `${JSON.stringify({ type: 'ai-title', aiTitle: 'Fix undo', sessionId: 'S1' })}\n`
@@ -249,8 +248,7 @@ test('a swap goes through although the hook fails, and the failure is logged', a
 })
 
 test('the title and the commands follow the answer, and wait for the next turn when the server refuses', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+	const w = world(on)
 	w.commands = [{ name: 'simplify', description: 'Tidy the code' }]
 	w.skills = ['simplify']
 	w.files[PATH] = ROW
@@ -268,8 +266,7 @@ test('the title and the commands follow the answer, and wait for the next turn w
 })
 
 test('what was reported before the server knew of the resume is reported again', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+	const w = world(on)
 	w.commands = [{ name: 'simplify', description: 'Tidy the code' }]
 	w.skills = ['simplify']
 	w.modFiles = { 'a.ts': 'one' }
@@ -278,7 +275,7 @@ test('what was reported before the server knew of the resume is reported again',
 	await step($, { model: 'claude-opus-5-5', effort: 'high' })
 	await $.session.measure({ context: { tokens: 5, window: 100 }, rateLimits: [], changed: ['context'] })
 	await $.session.measure({ context: { tokens: 5, window: 100 }, rateLimits: [], changed: ['cost'] })
-	// A title the transcript does not hold: only the report itself can go again.
+	w.files[PATH] = `${JSON.stringify({ type: 'custom-title', customTitle: 'Mine', sessionId: 'S1' })}\n`
 	await runCommand($, 'rename', 'Mine')
 	await $.turn.complete({ answer: '', durationMs: 1, isAborted: false, turnId: 'T1', reason: 'answer' })
 	await poll(w)
@@ -331,8 +328,7 @@ test('the effort the session itself asked for is kept', async ($, on) => {
 })
 
 test('a title search under way goes on alone, and its title is reported', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+	const w = world(on)
 	const answer = await resumeUnanswered($, w)
 	w.files[PATH] = ROW
 	const [shut, open] = gate()

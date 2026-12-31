@@ -93,7 +93,8 @@ export type World = {
 	logs: Array<{ text: string; to: string }>
 	mcpCalls: Array<{ server: string; tool: string; args: Record<string, unknown> }>
 	toolInputs: Array<Record<string, unknown>>
-	dirs: string[]
+	// The transcript's path, as $.session.info() gives it (undefined: the usual one for the session's id).
+	transcript: string | undefined
 	files: Record<string, string>
 	// Folders $.fs.stat finds, by full path.
 	folders: string[]
@@ -104,6 +105,8 @@ export type World = {
 	modFiles: Record<string, string>
 	readError: string | null
 	reads: string[]
+	// The range of each byte read.
+	readRanges: Array<{ offset?: number; length?: number }>
 	sessionIdReads: number
 	readGate: Promise<void> | null
 	toolGate: Promise<void> | null
@@ -219,7 +222,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		logs: [],
 		mcpCalls: [],
 		toolInputs: [],
-		dirs: [],
+		transcript: undefined,
 		files: {},
 		folders: [],
 		links: {},
@@ -227,6 +230,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		modFiles: {},
 		readError: null,
 		reads: [],
+		readRanges: [],
 		sessionIdReads: 0,
 		readGate: null,
 		toolGate: null,
@@ -266,7 +270,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 	on('session.root', () => ({ value: w.root }))
 	on('session.info', () => {
 		if (w.infoError !== null) return { deny: w.infoError }
-		return { value: { transcriptPath: '', ...(w.state === undefined ? {} : { state: w.state }) } }
+		return { value: { transcriptPath: w.transcript ?? `C:/Users/J/.claude/projects/C--Work-X/${w.sessionId}.jsonl`, ...(w.state === undefined ? {} : { state: w.state }) } }
 	})
 	on('session.messages', (_$, e) => {
 		if (w.rowsError !== null) return { deny: w.rowsError }
@@ -457,7 +461,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 		if (slashed(e.path).endsWith('/hooks')) {
 			return { value: Object.entries(w.modFiles).map(([name, text]) => ({ name, kind: 'file' as const, size: text.length, mtimeMs: 0, isLink: false })) }
 		}
-		return { value: w.dirs.map(name => ({ name, kind: 'dir' as const, size: 0, mtimeMs: 0, isLink: false })) }
+		return { value: [] }
 	})
 	on('fs.exists', (_$, e) => ({ value: slashed(e.path) in w.files }))
 	on('fs.stat', (_$, e) => {
@@ -482,6 +486,7 @@ export function world(on: On, env: Record<string, string> = {}): World {
 			if (text === undefined) return { deny: `no such file: ${path}` }
 			// Test files hold ASCII text, so a character stands for a byte.
 			if (e.as === 'bytes') {
+				w.readRanges.push({ offset: e.offset, length: e.length })
 				const offset = e.offset ?? 0
 				const bytes = text.slice(offset, e.length === undefined ? undefined : offset + e.length)
 				// The engine refuses a read over 4 MiB.

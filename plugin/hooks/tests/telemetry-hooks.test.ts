@@ -4,9 +4,7 @@ import { expect, test } from 'claude-code/testing'
 import type { World } from './harness'
 import { inboxPolls, postsTo, runCommand, startSession, step, world } from './harness'
 
-const HOME = { HOME: 'C:/Users/J' }
 const PATH = 'C:/Users/J/.claude/projects/C--Work-X/S1.jsonl'
-const REFUSED = 'refused: the file is over the 4194304-byte limit'
 const LIMITS = [{ kind: 'five_hour', percentUsed: 10, resetsAt: '2026-10-10T23:20:00.000Z' }]
 const REPORTED = [{ kind: 'five_hour', percent_used: 10, resets_at: '2026-10-10T23:20:00.000Z' }]
 const ai = (name: string) => `${JSON.stringify({ type: 'ai-title', aiTitle: name, sessionId: 'S1' })}\n`
@@ -104,36 +102,121 @@ test('after /clear the new session id reports its model afresh', async ($, on) =
 	expect(telemetry(w, 'S2')).toEqual([{ model: 'claude-opus-5-5', effort: 'high' }])
 })
 
-test('the title is read after a turn, posted once, and not read again', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Other', 'C--Work-X']
+test('the title is read after a turn, and posted once', async ($, on) => {
+	const w = world(on)
 	await startSession($, w) // the transcript is not written yet
 	expect(telemetry(w)).toEqual([])
 	w.files[PATH] = ai('Fix undo')
 	await turn($, w, 'T1')
 	await turn($, w, 'T2')
 	expect(telemetry(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
+})
+
+test('a title changed with no /rename is reported while the turn still runs', async ($, on) => {
+	// As after a handoff: /clear carries the old title over, and another plugin's hook
+	// names the session as its first prompt goes in.
+	const w = world(on)
+	w.files[PATH] = custom('The old ticket')
+	await startSession($, w)
+	await $.turn.start({ text: 'go', turnId: 'T1' })
+	w.files[PATH] += custom('The new ticket')
+	await w.clock.advance(12_000)
+	expect(titles(w)).toEqual([
+		{ title: { name: 'The old ticket', source: 'custom-title' } },
+		{ title: { name: 'The new ticket', source: 'custom-title' } },
+	])
+})
+
+test('only what was added to the transcript is read again, and nothing while it stands still', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = custom('One')
+	await startSession($, w)
+	await w.clock.advance(30_000)
 	expect(w.reads).toEqual([PATH])
+	const old = w.files[PATH]
+	w.files[PATH] += custom('Two')
+	await w.clock.advance(12_000)
+	expect(w.reads).toEqual([PATH, PATH])
+	expect(w.readRanges.at(-1)).toEqual({ offset: old.length, length: custom('Two').length })
+	expect(titles(w).at(-1)).toEqual({ title: { name: 'Two', source: 'custom-title' } })
 })
 
-test('a transcript over 4 MiB ends the title search for the session', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
-	w.files[PATH] = ''
-	w.readError = REFUSED
-	await turn($, w, 'T1')
-	await turn($, w, 'T2')
-	expect(w.reads).toHaveLength(1)
+test('a transcript over 4 MiB is read in ranges, a row across two of them included', async ($, on) => {
+	const w = world(on)
+	const filler = `${JSON.stringify({ type: 'user', text: 'x'.repeat(1024 * 1024) })}\n`
+	const start = filler.repeat(2)
+	const cut = 3 * 1024 * 1024 - start.length - 20
+	w.files[PATH] = `${start}${'y'.repeat(cut - 1)}\n${custom('Across')}${filler.repeat(2)}`
+	await startSession($, w)
+	expect(titles(w)).toEqual([{ title: { name: 'Across', source: 'custom-title' } }])
+})
+
+test('a row longer than a range does not stop the search', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = `${'z'.repeat(7 * 1024 * 1024)}\n${custom('Behind')}`
+	await startSession($, w)
+	expect(titles(w)).toEqual([{ title: { name: 'Behind', source: 'custom-title' } }])
+})
+
+test('a row still being written is read once it is whole', async ($, on) => {
+	const w = world(on)
+	const row = custom('Whole')
+	w.files[PATH] = ai('First') + row.slice(0, 25)
+	await startSession($, w)
+	expect(titles(w)).toEqual([{ title: { name: 'First', source: 'ai-title' } }])
+	w.files[PATH] = ai('First') + row
+	await w.clock.advance(12_000)
+	expect(titles(w).at(-1)).toEqual({ title: { name: 'Whole', source: 'custom-title' } })
+})
+
+test('a custom title outlives an ai-title that comes after it', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = custom('Mine')
+	await startSession($, w)
+	w.files[PATH] += ai('Generated')
+	await w.clock.advance(12_000)
+	expect(titles(w)).toEqual([{ title: { name: 'Mine', source: 'custom-title' } }])
+})
+
+test('a transcript that became shorter is read from its start', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = custom('The first and longer one')
+	await startSession($, w)
+	w.files[PATH] = custom('Short')
+	await w.clock.advance(12_000)
+	expect(titles(w).at(-1)).toEqual({ title: { name: 'Short', source: 'custom-title' } })
+})
+
+test('a transcript that cannot be read is tried again, and logged once', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = custom('Mine')
+	w.readError = 'EBUSY: resource busy or locked'
+	await startSession($, w)
+	await w.clock.advance(30_000)
 	expect(titles(w)).toEqual([])
-	expect(w.logs.some(l => l.to === 'debug' && l.text.includes('could not read the transcript'))).toBe(true)
+	expect(w.logs.filter(l => l.to === 'debug' && l.text.includes("could not report the session's title"))).toHaveLength(1)
+	w.readError = null
+	await w.clock.advance(12_000)
+	expect(titles(w)).toEqual([{ title: { name: 'Mine', source: 'custom-title' } }])
 })
 
-test('/rename reads the transcript again and posts the custom title', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+test('a title the server did not take goes again', async ($, on) => {
+	const w = world(on)
+	w.files[PATH] = custom('Mine')
+	w.telemetryStatus = 503
+	await startSession($, w)
+	const refused = titles(w).length
+	expect(refused).toBe(1)
+	w.telemetryStatus = 200
+	await w.clock.advance(30_000)
+	expect(titles(w)).toHaveLength(refused + 1)
+})
+
+test('a /rename is reported at once', async ($, on) => {
+	const w = world(on)
 	w.files[PATH] = ai('Generated')
 	await turn($, w, 'T1')
-	w.files[PATH] = ai('Generated') + custom('Mine')
+	w.files[PATH] += custom('Mine')
 	await runCommand($, 'rename', 'Mine')
 	await w.clock.settle()
 	expect(titles(w)).toEqual([
@@ -143,8 +226,7 @@ test('/rename reads the transcript again and posts the custom title', async ($, 
 })
 
 test('a title goes again when its name or its source changed, and only then', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+	const w = world(on)
 	w.files[PATH] = ai('One')
 	await turn($, w, 'T1')
 	for (const name of ['One', 'Two', 'Two']) {
@@ -159,35 +241,26 @@ test('a title goes again when its name or its source changed, and only then', as
 	])
 })
 
-test('/rename on a transcript over 4 MiB falls back to its args', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
-	w.files[PATH] = ''
-	w.readError = REFUSED
-	await runCommand($, 'rename', '  From args  ')
-	await w.clock.settle()
-	expect(telemetry(w)).toEqual([{ title: { name: 'From args', source: 'custom-title' } }])
+test('a session that keeps no transcript reports no title and logs nothing', async ($, on) => {
+	const w = world(on)
+	w.transcript = ''
+	await startSession($, w)
+	await w.clock.advance(30_000)
+	expect(titles(w)).toEqual([])
+	expect(w.logs.filter(l => l.text.includes('title'))).toEqual([])
 })
 
-test('/rename falls back to its args when no transcript is found', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
-	await runCommand($, 'rename', 'From args')
-	await w.clock.settle()
-	expect(telemetry(w)).toEqual([{ title: { name: 'From args', source: 'custom-title' } }])
+test("another session's transcript names no session but its own", async ($, on) => {
+	// The engine has moved on to another session while this one's title was asked for.
+	const w = world(on)
+	w.transcript = PATH.replace('S1', 'S2')
+	w.files[w.transcript] = custom('Not mine')
+	await startSession($, w)
+	expect(titles(w)).toEqual([])
 })
 
-test('the transcript is found under USERPROFILE when HOME holds none', async ($, on) => {
-	const w = world(on, { HOME: 'C:/Users/H', USERPROFILE: 'C:/Users/J' })
-	w.dirs = ['C--Work-X']
-	w.files[PATH] = ai('Fix undo')
-	await turn($, w, 'T1')
-	expect(titles(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
-})
-
-test('a title scan already running is not started again by the first turn end', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+test('one title search runs at a time', async ($, on) => {
+	const w = world(on)
 	w.files[PATH] = ai('Fix undo')
 	let open: () => void = () => {}
 	w.readGate = new Promise<void>(resolve => {
@@ -195,29 +268,11 @@ test('a title scan already running is not started again by the first turn end', 
 	})
 	await $.session.start({ cwd: 'C:/Work/X', surface: 'terminal', isInteractive: true })
 	await turn($, w, 'T1')
+	await w.clock.advance(12_000)
 	expect(w.reads).toEqual([PATH])
 	open()
 	await w.clock.settle()
-	expect(telemetry(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
-})
-
-test('/rename scans even while another scan is reading', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
-	w.files[PATH] = ai('Generated')
-	let open: () => void = () => {}
-	w.readGate = new Promise<void>(resolve => {
-		open = resolve
-	})
-	await $.session.start({ cwd: 'C:/Work/X', surface: 'terminal', isInteractive: true })
-	await w.clock.settle()
-	await runCommand($, 'rename', 'Mine')
-	await w.clock.settle()
-	expect(w.reads).toEqual([PATH, PATH])
-	w.files[PATH] = ai('Generated') + custom('Mine')
-	open()
-	await w.clock.settle()
-	expect(telemetry(w)).toEqual([{ title: { name: 'Mine', source: 'custom-title' } }])
+	expect(titles(w)).toEqual([{ title: { name: 'Fix undo', source: 'ai-title' } }])
 })
 
 test('a main-thread model request reads the session id once', async ($, on) => {
@@ -227,15 +282,6 @@ test('a main-thread model request reads the session id once', async ($, on) => {
 	const before = w.sessionIdReads
 	await step($, { model: 'claude-opus-5-5', effort: 'xhigh' })
 	expect(w.sessionIdReads - before).toBe(1)
-})
-
-test('another command does not read the transcript', async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
-	w.files[PATH] = ai('Generated')
-	await runCommand($, 'compact')
-	await w.clock.settle()
-	expect(w.reads).toEqual([])
 })
 
 test('a failing server is logged once per failure streak', async ($, on) => {
@@ -480,8 +526,7 @@ test('a telemetry route that hangs holds up neither a phone message nor the poll
 })
 
 test("the desktop app's placeholder title does not end the search for the real one", async ($, on) => {
-	const w = world(on, HOME)
-	w.dirs = ['C--Work-X']
+	const w = world(on)
 	w.files[PATH] = custom('New session')
 	await startSession($, w)
 	await turn($, w, 'T1')

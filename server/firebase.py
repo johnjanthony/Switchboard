@@ -22,6 +22,7 @@ from server.messenger import (
 	ConversationStore,
 	IncomingResponse,
 	CorrelationToken,
+	MAX_CONVERSATION_TITLE_CHARS,
 )
 from server.push_text import MAX_BODY_CHARS, push_data
 from server.push_tokens import PushTokens
@@ -978,7 +979,7 @@ class FirebaseBackend(
 		# conversation (F-80). All current callers are creation-only, but the
 		# partial write makes the method safe to call post-creation too.
 		payload = {
-			"title": title[:80],
+			"title": title[:MAX_CONVERSATION_TITLE_CHARS],
 			"state": state,
 			"continued_from": continued_from,
 			"created_at": created_at,
@@ -1238,7 +1239,7 @@ class FirebaseBackend(
 		across two writes, a crash between them would leave a title whose
 		provenance says something else, and the sync guard reads that provenance."""
 		ref = db.reference(f"conversations/{conv_id}/meta")
-		payload = {"title": title[:80]}
+		payload = {"title": title[:MAX_CONVERSATION_TITLE_CHARS]}
 		if title_source is not None:
 			payload["title_source"] = title_source
 		await asyncio.to_thread(lambda: ref.update(payload))

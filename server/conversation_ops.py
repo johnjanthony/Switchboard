@@ -14,6 +14,7 @@ import uuid
 from typing import TYPE_CHECKING
 
 from server.clock import now_iso
+from server.messenger import MAX_CONVERSATION_TITLE_CHARS
 from server.registry import Conversation, ConversationMember, Registry
 
 
@@ -106,7 +107,7 @@ async def sync_session_titles(registry: Registry, backend, titles: dict) -> list
 			continue
 		if effective_title_source(conv) == "explicit":
 			continue
-		new_title = name.strip()[:80]
+		new_title = name.strip()[:MAX_CONVERSATION_TITLE_CHARS]
 		if conv.title == new_title and conv.title_source == "session":
 			continue  # no-change: never spend an RTDB write re-asserting the same title
 		conv.title = new_title

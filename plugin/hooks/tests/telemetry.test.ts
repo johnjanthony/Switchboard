@@ -1,6 +1,8 @@
 import { describe, expect, test } from 'claude-code/testing'
 
-import { claudeConfigRoots, effortLevel, latestTitle, measureReport } from '../telemetry'
+import { bestTitle, effortLevel, measureReport, titlesIn } from '../telemetry'
+
+const latestTitle = (transcript: string) => bestTitle(titlesIn(transcript, {}))
 
 const LIMITS = [
 	{ kind: 'five_hour', percentUsed: 10, resetsAt: '2026-10-10T23:20:00.000Z' },
@@ -91,25 +93,5 @@ describe('latestTitle', () => {
 
 	test('CRLF rows parse', () => {
 		expect(latestTitle(`${ai('Windows')}\r\n`)).toEqual({ name: 'Windows', source: 'ai-title' })
-	})
-})
-
-describe('claudeConfigRoots', () => {
-	test('CLAUDE_CONFIG_DIR alone when set', () => {
-		expect(claudeConfigRoots('D:/cc', 'C:/Users/J', 'C:/Users/J')).toEqual(['D:/cc'])
-	})
-
-	test('else HOME then USERPROFILE, each plus /.claude', () => {
-		expect(claudeConfigRoots(undefined, 'C:/Users/H', 'C:/Users/J')).toEqual(['C:/Users/H/.claude', 'C:/Users/J/.claude'])
-	})
-
-	test('a root named twice is tried once', () => {
-		expect(claudeConfigRoots(undefined, 'C:/Users/J', 'C:/Users/J')).toEqual(['C:/Users/J/.claude'])
-	})
-
-	test('only one set, or none', () => {
-		expect(claudeConfigRoots(undefined, '/home/j', undefined)).toEqual(['/home/j/.claude'])
-		expect(claudeConfigRoots(undefined, undefined, 'C:\\Users\\J')).toEqual(['C:\\Users\\J/.claude'])
-		expect(claudeConfigRoots(undefined, undefined, undefined)).toEqual([])
 	})
 })

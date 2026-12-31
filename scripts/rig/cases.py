@@ -444,6 +444,40 @@ def clear_and_resume(t: Trial):
 
 
 @case
+def titles(t: Trial):
+	"""The phone's name for a session and its conversation follows the session's own, however it is renamed."""
+	old = "ABC-1 - The old ticket"
+	new = "ABC-2 - The new ticket, whose summary is long enough to run well past the eightieth character of a title"
+	settings = OUT / "cwd" / t.name / ".claude" / "settings.json"
+	settings.parent.mkdir(parents=True, exist_ok=True)
+	# Another plugin's hook, which names the session when a prompt takes a ticket.
+	hook = settings.with_name("name_it.py")
+	hook.write_text(
+		"import json, sys\n"
+		"if 'TAKE ABC-2' in json.loads(sys.stdin.buffer.read())['prompt']:\n"
+		f"\tprint(json.dumps({{'hookSpecificOutput': {{'hookEventName': 'UserPromptSubmit', 'sessionTitle': {new!r}}}}}))\n"
+	)
+	command = f'"{Path(sys.executable).as_posix()}" "{hook.as_posix()}"'
+	settings.write_text(json.dumps({"hooks": {"UserPromptSubmit": [{"hooks": [{"type": "command", "command": command}]}]}}))
+	x = t.open()
+
+	def named(sid):
+		return (t.rig.db(f"sessions/{sid}") or {}).get("name")
+	x.ask(f"/rename {old}")
+	t.check("a /rename is known", until("the name", lambda: named(x.id) == old, 15))
+	x.ask("/clear")
+	fresh = until("a new id", lambda: next((sid for sid in t.rig.db("sessions") if sid != x.id), None), 10)
+	t.check("the fresh session has the old one's name at first", until("the name", lambda: named(fresh) == old, 15))
+	x.ask('TAKE ABC-2: call switchboard join_conversation with sender "Harbor" and no title. Then run the shell command: sleep 25. Then say BETA.')
+	t.check("its new name is known", until("the name", lambda: named(fresh) == new, 25))
+	t.check("while its turn still runs", (t.rig.db(f"sessions/{fresh}") or {}).get("state") == "active")
+	t.check("and is its conversation's title", until("the title", lambda: any(
+		(c.get("meta") or {}).get("title") == new for c in (t.rig.db("conversations") or {}).values()
+	), 25))
+	t.check("the old session keeps its own", named(x.id) == old)
+
+
+@case
 def handoff(t: Trial):
 	"""Hand off, from the phone: a fresh session in the same window takes the old one's place."""
 	x = t.open()

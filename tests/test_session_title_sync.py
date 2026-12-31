@@ -152,17 +152,29 @@ async def test_blank_or_missing_name_is_skipped():
 
 @pytest.mark.asyncio
 async def test_title_is_truncated_to_the_firebase_write_limit():
-	"""write_conversation_title truncates at 80; truncate in memory too so the
-	in-memory title and the persisted one cannot disagree."""
+	"""write_conversation_title cuts a title at the limit; cut it in memory too so
+	the in-memory title and the persisted one cannot disagree."""
 	conv = make_active_conversation(conversation_id="conv-1", member_session_id="s-1")
 	conv.title_source = "default"
 	registry = _registry_with_conv(conv)
 	backend = TitleBackend()
 
-	await sync_session_titles(registry, backend, {"s-1": {"name": "T" * 200}})
+	await sync_session_titles(registry, backend, {"s-1": {"name": "T" * 300}})
 
-	assert conv.title == "T" * 80
-	assert backend.titles_written == [("conv-1", "T" * 80, "session")]
+	assert conv.title == "T" * 200
+	assert backend.titles_written == [("conv-1", "T" * 200, "session")]
+
+
+@pytest.mark.asyncio
+async def test_a_ticket_summary_is_kept_whole():
+	"""Session titles are often a Jira key and its summary, well over 80 characters."""
+	conv = make_active_conversation(conversation_id="conv-1", member_session_id="s-1")
+	conv.title_source = "session"
+	name = "ABC-212 - Import: rows with an empty key are dropped without a word, and the summary counts them as loaded"
+
+	await sync_session_titles(_registry_with_conv(conv), TitleBackend(), {"s-1": {"name": name}})
+
+	assert conv.title == name
 
 
 @pytest.mark.asyncio
